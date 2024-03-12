@@ -268,7 +268,7 @@ NDObject* Kernel::Reduce(int op_type, NDObject* input, ShapeRef *dims, bool keep
   if (input->type_id_ != DType::kFloat32) {
     return nullptr;
   }
-  auto obj = new ReduceOp(input, ReduceOp::SUM, dims, keepdims);
+  auto obj = new ReduceOp(input, op_type, dims, keepdims);
   kernel_->Append(obj);
   return obj;
 }

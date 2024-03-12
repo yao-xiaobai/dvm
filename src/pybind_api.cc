@@ -110,6 +110,12 @@ static std::unordered_map<std::string, BinaryOpType> binary_map = {{"Add", Binar
                                                                    {"LogicalAnd", BinaryOpType::kLogicalAnd},
                                                                    {"LogicalOr", BinaryOpType::kLogicalOr}};
 
+static std::unordered_map<std::string, ReduceOpType> reduce_map = {
+  {"sum", ReduceOpType::kSum},
+  {"max", ReduceOpType::kMax},
+  {"min", ReduceOpType::kMin},
+};
+
 KernelPy::KernelPy(int dev_id,  const std::string &type_str) {
   KernelType type = type_str != "parallel" ? kStaticShape : kStaticParallel;
   uint32_t dev_count = 0;
@@ -162,7 +168,7 @@ py::object KernelPy::Reduce(const std::string &type, const py::object &input, co
   auto in_obj = input.cast<NDOpPyPtr>()->Get();
   std::vector<int64_t> &dim_vec = shape_vec_.emplace_back(GetVector(dims));
   auto dims_ref = shape_.emplace_back(new ShapeRef(dim_vec));
-  auto op = kernel_.Reduce(ReduceOpType::kSum, in_obj, dims_ref, keepdims);
+  auto op = kernel_.Reduce(reduce_map[type], in_obj, dims_ref, keepdims);
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 

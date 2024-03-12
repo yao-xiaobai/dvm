@@ -42,6 +42,16 @@ __aicore_inline__ uint64_t GetBlock(uint64_t stride, uint64_t type_size) {
   return (stride * type_size + 31) >> 5;
 }
 
+__aicore_inline__ float GetReduceVal(uint64_t red_op) {
+  if (red_op == 0) {
+    return 0;
+  } else if (red_op == 1) {
+    return -FLT_MAX;
+  } else {
+    return FLT_MAX;
+  }
+}
+
 __aicore_inline__ void SetVectorMask(uint64_t simd_width) {
   if (simd_width > 64) {
     set_vector_mask(0xffffffffffffffffllu >> (128 - simd_width), 0xffffffffffffffffllu);
@@ -164,6 +174,14 @@ __aicore_inline__ void vMax(__ubuf__ half *dst, __ubuf__ half *src0, __ubuf__ ha
   vmax(dst, src0, src1, repeat, 1, 1, 1, repeatStride, repeatStride, repeatStride);
 }
 
+__aicore_inline__ void vMin(__ubuf__ float *dst, __ubuf__ float *src0, __ubuf__ float *src1, uint8_t repeat, uint8_t repeatStride) {
+  vmin(dst, src0, src1, repeat, 1, 1, 1, repeatStride, repeatStride, repeatStride);
+}
+
+__aicore_inline__ void vMin(__ubuf__ half *dst, __ubuf__ half *src0, __ubuf__ half *src1, uint8_t repeat, uint8_t repeatStride) {
+  vmin(dst, src0, src1, repeat, 1, 1, 1, repeatStride, repeatStride, repeatStride);
+}
+
 __aicore_inline__ void vReducev2(__ubuf__ uint16_t *dst, __ubuf__ uint16_t *src0, __ubuf__ uint16_t *src1, uint16_t repeat, uint8_t src0BlockStride, uint8_t patternMode, uint16_t src0RepeatStride, uint8_t src1RepeatStride) {
   vreducev2(dst, src0, src1, repeat, src0BlockStride, patternMode, src0RepeatStride, src1RepeatStride);
 }
@@ -210,6 +228,19 @@ __aicore_inline__ void vCMax(__ubuf__ half *dst, __ubuf__ half *src, uint8_t rep
   vmin(dst, dst, (__ubuf__ half *)WORKSPACE, repeat, 1, 1, 1, srcRepeatStride, srcRepeatStride, 0);
 #endif
 }
+
+__aicore_inline__ void vCMin(__ubuf__ float *dst, __ubuf__ float *src, uint8_t repeat, uint16_t dstRepeatStride, uint16_t srcRepeatStride) {
+#ifdef AICORE_ARCH_C220
+  vcmin(dst, src, repeat, dstRepeatStride, 1, srcRepeatStride, ONLY_VALUE);
+#endif
+}
+
+__aicore_inline__ void vCMin(__ubuf__ half *dst, __ubuf__ half *src, uint8_t repeat, uint16_t dstRepeatStride, uint16_t srcRepeatStride) {
+#ifdef AICORE_ARCH_C220
+  vcmin(dst, src, repeat, dstRepeatStride, 1, srcRepeatStride, ONLY_VALUE);
+#endif
+}
+
 
 // other
 __aicore_inline__ void vDup(__ubuf__ float*dst, float src, uint8_t repeat, uint16_t repeatStride) {
@@ -871,111 +902,127 @@ static inline [aicore] void BroadcastY(__ubuf__ uint64_t *pc, uint64_t head) {
     xd += op.dup_stride << 5;
   }
 }
+#define DELCARE_REDUCEX(name, builtin, val)                                                     \
+  __aicore_inline__ void Reduce##name##X(__ubuf__ uint64_t *pc, uint64_t head, uint64_t tile) { \
+    vReduceX op;                                                                                \
+    vReduceX::Decode(pc, head, op);                                                             \
+    if (IsLastTile(tile)) {                                                                     \
+      op.red_size = op.red_tail;                                                                \
+    }                                                                                           \
+    __ubuf__ float *xn = (__ubuf__ float *)(op.xn);                                             \
+    __ubuf__ float *xd = (__ubuf__ float *)(op.xd);                                             \
+    uint64_t red_size = op.red_size;                                                            \
+    uint64_t simd_width = TileSimdWidth(tile);                                                  \
+    uint16_t srcRepeatStride = simd_width >> SIMD_WIDTH_SHIFT(xn);                              \
+    while (true) {                                                                              \
+      uint64_t mod = red_size % simd_width;                                                     \
+      if (mod) {                                                                                \
+        uint64_t simd_mask = 0xffffffffffffffffllu >> (64 - simd_width);                        \
+        set_vector_mask(0, simd_mask &(0xffffffffffffffffllu << mod));                          \
+        for (uint64_t i = 0; i < op.dup_size; ++i) {                                            \
+          vDup(xn + op.red_size * i + red_size / simd_width * simd_width, val, 1, 8);           \
+        }                                                                                       \
+        set_vector_mask(0, simd_mask);                                                          \
+        red_size = red_size + simd_width - mod;                                                 \
+        pipe_barrier(PIPE_V);                                                                   \
+      }                                                                                         \
+      red_size = red_size / simd_width;                                                         \
+      if (red_size == 1) {                                                                      \
+        break;                                                                                  \
+      }                                                                                         \
+      for (uint64_t dup = 0; dup < op.dup_size; ++dup) {                                        \
+        __ubuf__ float *next_xn = xn + op.red_size;                                             \
+        __ubuf__ float *next_xd = xd + op.red_size;                                             \
+        uint64_t iter_num = red_size;                                                           \
+        for (; iter_num > 255; iter_num -= 255) {                                               \
+          builtin(xd, xn, 255, 1, srcRepeatStride);                                             \
+          xd += 255;                                                                            \
+          xn += 255 * simd_width;                                                               \
+          pipe_barrier(PIPE_V);                                                                 \
+        }                                                                                       \
+        builtin(xd, xn, iter_num, 1, srcRepeatStride);                                          \
+        xn = next_xn;                                                                           \
+        xd = next_xd;                                                                           \
+      }                                                                                         \
+      xn = xd = (__ubuf__ float *)(head >> (V_HEAD_EXT_OFFSET + V_X_BITS));                     \
+      pipe_barrier(PIPE_V);                                                                     \
+    }                                                                                           \
+    vReduceX::DecodeBlock(pc, op);                                                              \
+    for (uint64_t dup = 0; dup < op.dup_size / op.dup_block; ++dup) {                           \
+      for (uint64_t block = 0; block < op.dup_block; ++block) {                                 \
+        if (val == 0) {                                                                         \
+          builtin(xd, xn, 1, 1, srcRepeatStride);                                               \
+        } else {                                                                                \
+          builtin((__ubuf__ float *)WORKSPACE, xn, 1, 1, srcRepeatStride);                      \
+          set_flag(PIPE_V, PIPE_S, EVENT_ID0);                                                  \
+          wait_flag(PIPE_V, PIPE_S, EVENT_ID0);                                                 \
+          (*xd) = ((__ubuf__ float *)WORKSPACE)[0];                                             \
+        }                                                                                       \
+        xd++;                                                                                   \
+        xn += op.red_size;                                                                      \
+        pipe_barrier(PIPE_V);                                                                   \
+      }                                                                                         \
+      xd += op.dup_pad;                                                                         \
+    }                                                                                           \
+  }
 
-__aicore_inline__ void ReduceSumX(__ubuf__ uint64_t *pc, uint64_t head, uint64_t tile) {
-  vReduceX op;
-  vReduceX::Decode(pc, head, op);
-  if (IsLastTile(tile)) {
-    op.red_size = op.red_tail;
-  }
-  __ubuf__ float *xn = (__ubuf__ float*)(op.xn);
-  __ubuf__ float *xd = (__ubuf__ float*)(op.xd);
-  uint64_t red_size = op.red_size;
-  uint64_t simd_width = TileSimdWidth(tile);
-  uint16_t srcRepeatStride =  simd_width >> SIMD_WIDTH_SHIFT(xn); // simd_width /8
-  while (true) {
-    uint64_t mod = red_size % simd_width;
-    if (mod) {
-      uint64_t simd_mask = 0xffffffffffffffffllu >> (64 - simd_width);
-      set_vector_mask(0, simd_mask & (0xffffffffffffffffllu << mod));
-      for (uint64_t i = 0; i < op.dup_size; ++i) {
-        vDup(xn + op.red_size * i + red_size / simd_width * simd_width, 0.0f, 1, 8);
-      }
-      set_vector_mask(0, simd_mask);
-      red_size = red_size + simd_width - mod;
-      pipe_barrier(PIPE_V);
-    }
-    red_size = red_size / simd_width;
-    if (red_size == 1) {
-      break;
-    }
-    for (uint64_t dup = 0; dup < op.dup_size; ++dup) {
-      __ubuf__ float* next_xn = xn + op.red_size;
-      __ubuf__ float* next_xd = xd + op.red_size;
-      uint64_t iter_num = red_size;
-      for (; iter_num > 255; iter_num -= 255) {
-        vCAdd(xd, xn, 255, 1, srcRepeatStride);
-        xd += 255;
-        xn += 255 * simd_width;
-        pipe_barrier(PIPE_V);
-      }
-      vCAdd(xd, xn, iter_num, 1, srcRepeatStride);
-      xn = next_xn;
-      xd = next_xd;
-    }
-    xn = xd = (__ubuf__ float*)(head >> (V_HEAD_EXT_OFFSET + V_X_BITS));
-    pipe_barrier(PIPE_V);
-  }
-  vReduceX::DecodeBlock(pc, op);
-  for (uint64_t dup = 0; dup < op.dup_size / op.dup_block; ++dup) {
-    for (uint64_t block = 0; block < op.dup_block; ++block) {
-      vCAdd(xd, xn, 1, 1, srcRepeatStride);
-      xd++;
-      xn += op.red_size;
-      pipe_barrier(PIPE_V);
-    }
-    xd += op.dup_pad;
-  }
-}
+DELCARE_REDUCEX(Sum, vCAdd, 0.0f)
+DELCARE_REDUCEX(Max, vCMax, -FLT_MAX)   
+DELCARE_REDUCEX(Min, vCMin, FLT_MAX)
 
-__aicore_inline__ void ReduceSumY(__ubuf__ uint64_t *pc, uint64_t head, uint64_t tile) {
-  vReduceY op;
-  vReduceY::Decode(pc, head, op);
-  __ubuf__ float *xn = (__ubuf__ float*)(op.xn);
-  __ubuf__ float *xd = (__ubuf__ float*)(op.xd);
-  uint64_t red_size = IsLastTile(tile) ? op.red_tail : op.red_size;
-  if (red_size == 1) {
-    uint64_t lenburst = op.dup_num * op.iter_size * sizeof(float) / 32;
-    copy_ubuf_to_ubuf(xd, xn, 0, 1, lenburst, 0, 0);
-    return;
+#define DELCARE_REDUCEY(name, builtin)                                            \
+  __aicore_inline__ void Reduce##name##Y(__ubuf__ uint64_t *pc, uint64_t head, uint64_t tile) { \
+    vReduceY op;                                                                           \
+    vReduceY::Decode(pc, head, op);                                                        \
+    __ubuf__ float *xn = (__ubuf__ float *)(op.xn);                                        \
+    __ubuf__ float *xd = (__ubuf__ float *)(op.xd);                                        \
+    uint64_t red_size = IsLastTile(tile) ? op.red_tail : op.red_size;                      \
+    if (red_size == 1) {                                                                   \
+      uint64_t lenburst = op.dup_num * op.iter_size * sizeof(float) / 32;                  \
+      copy_ubuf_to_ubuf(xd, xn, 0, 1, lenburst, 0, 0);                                     \
+      return;                                                                              \
+    }                                                                                      \
+    uint64_t simd_width = TileSimdWidth(tile);                                             \
+    uint64_t repeat_stride = simd_width >> SIMD_WIDTH_SHIFT(xn);                           \
+    while (red_size > 1) {                                                                 \
+      uint64_t iter_tail = red_size & 1ul;                                                 \
+      red_size >>= 1;                                                                      \
+      uint64_t dup_stride = op.iter_size * red_size;                                       \
+      for (uint64_t dup = 0; dup < op.dup_num; ++dup) {                                    \
+        for (uint64_t iter = 0; iter < red_size; ++iter) {                                 \
+          uint64_t repeat = op.iter_size / simd_width;                                     \
+          for (; repeat > 255; repeat -= 255) {                                            \
+            builtin(xd, xn, xn + dup_stride, 255, repeat_stride);                             \
+            xd += 255 * simd_width;                                                        \
+            xn += 255 * simd_width;                                                        \
+          }                                                                                \
+          builtin(xd, xn, xn + dup_stride, repeat, repeat_stride);                            \
+          xd += repeat * simd_width;                                                       \
+          xn += repeat * simd_width;                                                       \
+        }                                                                                  \
+        if (iter_tail) {                                                                   \
+          xd -= op.iter_size;                                                              \
+          uint64_t repeat = op.iter_size / simd_width;                                     \
+          pipe_barrier(PIPE_V);                                                            \
+          for (; repeat > 255; repeat -= 255) {                                            \
+            builtin(xd, xd, xn + dup_stride, 255, repeat_stride);                             \
+            xd += 255 * simd_width;                                                        \
+            xn += 255 * simd_width;                                                        \
+          }                                                                                \
+          builtin(xd, xd, xn + dup_stride, repeat, repeat_stride);                            \
+          xd += repeat * simd_width;                                                       \
+          xn += repeat * simd_width;                                                       \
+        }                                                                                  \
+        xn += dup_stride;                                                                  \
+        pipe_barrier(PIPE_V);                                                              \
+      }                                                                                    \
+      xn = xd = (__ubuf__ float *)(head >> (V_HEAD_EXT_OFFSET + V_X_BITS));                \
+    }                                                                                      \
   }
-  uint64_t simd_width = TileSimdWidth(tile);
-  uint64_t repeat_stride = simd_width >> SIMD_WIDTH_SHIFT(xn);
-  while (red_size > 1) {
-    uint64_t iter_tail = red_size & 1ul;
-    red_size >>= 1; // op.red_size /= 2
-    uint64_t dup_stride = op.iter_size * red_size;
-    for (uint64_t dup = 0; dup < op.dup_num; ++dup) {
-      for (uint64_t iter = 0; iter < red_size; ++iter) {
-        uint64_t repeat = op.iter_size / simd_width;
-        for (; repeat > 255; repeat -= 255) {
-          vAdd(xd, xn, xn + dup_stride, 255, repeat_stride);
-          xd += 255 * simd_width;
-          xn += 255 * simd_width;
-        }
-        vAdd(xd, xn, xn + dup_stride, repeat, repeat_stride);
-        xd += repeat * simd_width;
-        xn += repeat * simd_width;
-      }
-      if (iter_tail) {
-        xd -= op.iter_size;
-        uint64_t repeat = op.iter_size / simd_width;
-        pipe_barrier(PIPE_V);
-        for (; repeat > 255; repeat -= 255) {
-          vAdd(xd, xd, xn + dup_stride, 255, repeat_stride);
-          xd += 255 * simd_width;
-          xn += 255 * simd_width;
-        }
-        vAdd(xd, xd, xn + dup_stride, repeat, repeat_stride);
-        xd += repeat * simd_width;
-        xn += repeat * simd_width;
-      }
-      xn += dup_stride;
-      pipe_barrier(PIPE_V);
-    } // end for dup
-    xn = xd = (__ubuf__ float*)(head >> (V_HEAD_EXT_OFFSET + V_X_BITS));
-  } // end while iter_num
-}
+
+DELCARE_REDUCEY(Sum, vAdd)
+DELCARE_REDUCEY(Max, vMax)
+DELCARE_REDUCEY(Min, vMin)
 
 template <typename T>
 __aicore_inline__ void Select(__ubuf__ uint64_t *pc, uint64_t head) {
@@ -1038,9 +1085,10 @@ static inline [aicore] void ClearPad(__ubuf__ uint64_t *pc, uint64_t head) {
   uint64_t simd_mask = 0xffffffffffffffffllu >> (64 - op.simd_width);
   uint64_t simd_valid = op.iter_size - (op.iter_stride - op.simd_width);
   set_vector_mask(0, simd_mask & (0xffffffffffffffffllu << simd_valid));
-  __ubuf__ float *fill = (__ubuf__ float*)(op.xd) + op.iter_size - simd_valid;
+  __ubuf__ float *fill = (__ubuf__ float *)(op.xd) + op.iter_size - simd_valid;
+  float val = GetReduceVal(op.red_op);
   for (uint64_t i = 0; i < op.iter_num; ++i) {
-    vector_dup(fill, 0.0f, 1, 1, 1, 8, 8);
+    vector_dup(fill, val, 1, 1, 1, 8, 8);
     fill += op.iter_stride;
   }
   set_vector_mask(0, simd_mask);
@@ -1251,6 +1299,15 @@ static inline [aicore] void Store2(__ubuf__ uint64_t *pc, uint64_t head, uint64_
 static inline [aicore] void StoreAtomic(__ubuf__ uint64_t *pc, uint64_t head, uint64_t tile) {
   vStoreAtomic op;
   vStoreAtomic::Decode(pc, head, op);
+#ifdef AICORE_ARCH_C220
+  if (op.red_op == 0) {
+    set_atomic_add();
+  } else if (op.red_op == 1) {
+    set_atomic_max();
+  } else {
+    set_atomic_min();
+  }
+#endif
   set_atomic_f32();
   uint64_t tile_idx = TileIdx(tile);
   if (IsLastTile(tile)) {
@@ -1320,6 +1377,10 @@ static inline [aicore] void Dispatch_SIMD(__ubuf__ uint64_t *pc, uint64_t head, 
     DISPATCH(V_CAST_FP32_TO_INT32, CAST(pc, vconv_f322s32z, head, tile, float, int32_t));
 #ifdef AICORE_ARCH_C220
     DISPATCH(V_CAST_FP32_TO_BF16, CAST(pc, vconv_f322bf16r, head, tile, float, bfloat16_t));
+    DISPATCH(V_RMAX_X, ReduceMaxX(pc, head, tile));
+    DISPATCH(V_RMAX_Y, ReduceMaxY(pc, head, tile));
+    DISPATCH(V_RMIN_X, ReduceMinX(pc, head, tile));
+    DISPATCH(V_RMIN_Y, ReduceMinY(pc, head, tile));
 #endif
     DISPATCH(V_RSUM_X, ReduceSumX(pc, head, tile));
     DISPATCH(V_RSUM_Y, ReduceSumY(pc, head, tile));

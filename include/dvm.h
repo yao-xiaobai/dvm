@@ -62,6 +62,8 @@ enum BinaryOpType {
 
 enum ReduceOpType {
   kSum = 0,
+  kMax,
+  kMin,
   kReduceOpEnd,
 };
 

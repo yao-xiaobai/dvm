@@ -153,6 +153,8 @@ void DumpStoreAtomic(const DumpInfo &dump_info, std::ostringstream &oss) {
   DumpVal("round", op.round, oss);
   oss << ", ";
   DumpVal("factor", op.factor, oss);
+  oss << ", ";
+  DumpVal("red_op", op.red_op, oss);
 }
 
 void DumpStoreStatus(const DumpInfo &dump_info, std::ostringstream &oss) {
@@ -393,6 +395,10 @@ std::unordered_map<uint64_t, std::tuple<DumpFunc *, std::string, std::string>> o
   {V_SEL_INT32, {&DumpSelect, "Select", "int32"}},
   {V_RSUM_X, {&DumpReduceX, "SumX", "fp32"}},
   {V_RSUM_Y, {&DumpReduceY, "SumY", "fp32"}},
+  {V_RMAX_X, {&DumpReduceX, "MaxX", "fp32"}},
+  {V_RMAX_Y, {&DumpReduceY, "MaxY", "fp32"}},
+  {V_RMIN_X, {&DumpReduceX, "MinX", "fp32"}},
+  {V_RMIN_Y, {&DumpReduceY, "MinY", "fp32"}},
   {V_CLR_PAD, {&DumpClearPad, "ClrPad", "fp32"}},
   {V_ELEMENT_ANY, {&DumpElementAny, "ElementAny", "fp32"}},
   {V_ELEMENT_ANY_FP16, {&DumpElementAny, "ElementAny", "fp16"}},

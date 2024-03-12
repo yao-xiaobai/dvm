@@ -18,6 +18,7 @@
 #define _DVM_ISA_H_
 
 #include <stdint.h>
+#include <float.h>
 
 #ifdef _CCE_KERNEL_
 #define INSN_ATTR __attribute__((device_immutable))
@@ -301,6 +302,7 @@ struct vClearPad {
   uint64_t iter_size;
   uint64_t iter_stride;
   uint64_t simd_width;
+  uint64_t red_op;
   // pc[0]: xd
   // pc[1]: simd_width(8) << 48 | iter_stride(16) << 32 | iter_size(16) << 16 | iter_num(16)
   __aicore_inline__ void Decode(bcode_t pc, uint64_t head, vClearPad &op) {
@@ -310,11 +312,14 @@ struct vClearPad {
     op.iter_stride = (data >> 32) & 0xfffful;
     op.iter_size = (data >> 16) & 0xfffful;
     op.iter_num = data & 0xfffful;
+    data = pc[2];
+    op.red_op = data;
   }
   __aicore_inline__ uint32_t Encode(bcode_t pc, uint64_t id, const vClearPad &op) {
-    uint32_t size = 2;
+    uint32_t size = 3;
     pc[0] = vMakeHead(id, op.xd, size, 1);
     pc[1] = op.simd_width << 48 | op.iter_stride << 32 | op.iter_size << 16 | op.iter_num;
+    pc[2] = op.red_op;
     return size;
   }
 };
@@ -471,10 +476,11 @@ struct vStoreAtomic {
   uint64_t tile_stride;
   uint64_t round;
   uint64_t factor;
+  uint64_t red_op;
   // pc[0]: tile_stride(18) << 18 | xn(18)
   // pc[1]: pad_size(8) << 50 | iter_size(18) << 32 | iter_tail(16) << 16 | iter_num(16)
-  // pc[2]: round(32) << 32 | factor(32)
-  // pc[4]: to
+  // pc[2]: round(32) << 32 | factor(30) << 2 | red_op(2)
+  // pc[3]: to
   __aicore_inline__ void Decode(bcode_t pc, uint64_t head, vStoreAtomic &op) {
     op.tile_stride = head >> (V_HEAD_EXT_OFFSET + V_X_BITS);
     op.xn = (head >> V_HEAD_EXT_OFFSET) & V_X_MASK;
@@ -485,7 +491,8 @@ struct vStoreAtomic {
     op.iter_num = data & 0xfffful;
     data = pc[2];
     op.round = data >> 32;
-    op.factor = data & 0xfffffffful;
+    op.factor = (data >> 2) & 0x3ffffffful;
+    op.red_op = data & 0x3ul;
     op.to = pc[3];
   }
   __aicore_inline__ uint32_t Encode(bcode_t pc, uint64_t id, const vStoreAtomic &op) {
@@ -493,7 +500,7 @@ struct vStoreAtomic {
     uint64_t ext = op.tile_stride << V_X_BITS | op.xn;
     pc[0] = vMakeHead(id, ext, size, 0);
     pc[1] = op.pad_size << 50 | op.iter_size << 32 | op.iter_tail << 16 | op.iter_num;
-    pc[2] = op.round << 32 | op.factor;
+    pc[2] = op.round << 32 | op.factor << 2 | op.red_op;
     pc[3] = op.to;
     return size;
   }
@@ -571,6 +578,10 @@ enum vOpInsnID {
   V_CAST_FP32_TO_BF16,
   V_RSUM_X,
   V_RSUM_Y,
+  V_RMAX_X,
+  V_RMAX_Y,
+  V_RMIN_X,
+  V_RMIN_Y,
   V_SEL,
   V_POW,
   V_ISFINITE,

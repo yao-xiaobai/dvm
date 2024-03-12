@@ -81,7 +81,7 @@ NDObject* InsertImplicitBroadcast(NDObject *obj, const std::vector<int64_t> &dst
   return last_broadcast_op;
 }
 
-uint32_t EmitClearPad(uint64_t *pc, NDObject *op, uint64_t simd_width) {
+uint32_t EmitClearPad(uint64_t *pc, NDObject *op, uint64_t simd_width, int red_op = 0) {
   vClearPad clr_op;
   auto lead_dim = op->lead_dim_;
   clr_op.xd = op->xbuf_;
@@ -89,6 +89,7 @@ uint32_t EmitClearPad(uint64_t *pc, NDObject *op, uint64_t simd_width) {
   clr_op.iter_stride = op->strides_[lead_dim];
   clr_op.iter_num = op->strides_.back() / op->strides_[lead_dim];
   clr_op.simd_width = simd_width;
+  clr_op.red_op = red_op;
   return vClearPad::Encode(pc, V_CLR_PAD, clr_op);
 }
 }  // namespace
@@ -362,6 +363,7 @@ int NDStore::Emit(Code &code) {
       op.iter_size = nd_[lead_dim_] * ITEM_SIZE[type_id_];
       op.pad_size = lead_align * ITEM_SIZE[type_id_] - op.iter_size;
       op.iter_num = strides_.back() / lead_align;
+      op.red_op = red_op->red_op_;
       if (tail_dim_ < 0 || red_op->InRange(tail_dim_)) {
         op.iter_tail = op.iter_num;
       } else {
@@ -377,7 +379,13 @@ int NDStore::Emit(Code &code) {
         clear_kernel_ = new VKernelD();
         auto dummy_load = new NDLoadDummy(type_id_);
         clear_kernel_->Append(dummy_load);
-        auto broadcast_scalar_op = new BroadcastScalarOp<float>(0.0, shape_ref_, type_id_, dummy_load);
+        float val = 0;
+        if (op.red_op == ReduceOp::MAX) {
+          val = -FLT_MAX;
+        } else if (op.red_op == ReduceOp::MIN) {
+          val = FLT_MAX;
+        }
+        auto broadcast_scalar_op = new BroadcastScalarOp<float>(val, shape_ref_, type_id_, dummy_load);
         clear_kernel_->Append(broadcast_scalar_op);
         clear_store_ = new NDStore(dst_, broadcast_scalar_op);
         clear_kernel_->Append(clear_store_);
@@ -967,12 +975,12 @@ void _ReduceOp::Tile(const TileParam &tp) {
 }
 
 int _ReduceOp::Emit(Code &code) {
-  ASSERT(red_op_ == ReduceOp::SUM);
   if (start_dim_ <= lhs_->lead_dim_) { // reduce x
+    const static vOpInsnID op_list[kReduceOpEnd] = {V_RSUM_X, V_RMAX_X, V_RMIN_X};
     uint32_t size = 0;
     uint32_t insn_num = 1;
     if (lhs_->nd_[lhs_->lead_dim_] != lhs_->strides_[lhs_->lead_dim_]) {
-      size = EmitClearPad(insn_, lhs_, code.simd_width_);
+      size = EmitClearPad(insn_, lhs_, code.simd_width_, red_op_);
       tail_insn_ = insn_ + size;
       insn_num++;
     }
@@ -993,13 +1001,14 @@ int _ReduceOp::Emit(Code &code) {
       op.dup_block = op.dup_size;
       op.dup_pad = 0;
     }
-    size += vReduceX::Encode(tail_insn_, V_RSUM_X, op);
+    size += vReduceX::Encode(tail_insn_, op_list[red_op_], op);
     if (insn_num > 1) {
       *(tail_insn_) |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
     }
     code.insn_num_ += insn_num;
     return size;
   } else {
+    const static vOpInsnID op_list[kReduceOpEnd] = {V_RSUM_Y, V_RMAX_Y, V_RMIN_Y};
     vReduceY op;
     op.xd = xbuf_;
     op.xn = lhs_->xbuf_;
@@ -1012,7 +1021,7 @@ int _ReduceOp::Emit(Code &code) {
     }
     op.dup_num = strides_.back() / strides_[end_dim_];
     code.insn_num_++;
-    return vReduceY::Encode(insn_, V_RSUM_Y, op);
+    return vReduceY::Encode(insn_, op_list[red_op_], op);
   }
 }
 
@@ -1130,7 +1139,7 @@ int ReduceOp::Emit(Code &code) {
   if (DeviceInfo::Instance().Arch() != kAiCore_C220 && factor_ > 0 &&
       nd_[lead_dim_] != strides_[lead_dim_]) {
     tail_insn_ = insn_ + num;
-    auto size = EmitClearPad(tail_insn_, this, code.simd_width_);
+    auto size = EmitClearPad(tail_insn_, this, code.simd_width_, red_op_);
     *(tail_insn_) |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
     num += size;
     code.insn_num_++;

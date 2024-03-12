@@ -73,16 +73,17 @@ def test_reduce_atomic(dim):
     t.store_expect(y, 0.01*64)
     assert(t.run_check())
 
+@pytest.mark.parametrize("dvm_op, np_op", [("sum", np.sum), ("min", np.min), (("max", np.max))])
 @pytest.mark.parametrize('in_shape, dims', [[[511, 1024],(1,)], [[521, 1024],(1,)],
     [[35053], (0,)],
     [[120, 1], (0,)], # lead 1 not include
     [[11, 6000], (0,)]]) # reducey red_size = 1
-def test_reduce(in_shape, dims):
+def test_reduce(dvm_op, np_op, in_shape, dims):
     t = Tester()
     a = np.random.normal(-0.5, 0.5, in_shape).astype(np.float32)
     x = t.load(a)
-    y = t.reduce("sum", x, dims, True)
-    res = np.sum(a, dims, keepdims=True)
+    y = t.reduce(dvm_op, x, dims, True)
+    res = np_op(a, dims, keepdims=True)
     t.store_expect(y, res, 1e-4)
     assert(t.run_check())
 
@@ -96,7 +97,7 @@ def test_reduce_store_with_lead_dim_tiling():
     y = t.reduce("sum", x, dims, True)
     res = np.sum(a, dims, keepdims=True)
     t.store_expect(y, res, 1e-4)
-    t.tile(1, 1, 20);
+    t.tile(1, 1, 20)
     assert(t.run_check())
 
 def test_reduce_x_tail():
@@ -120,5 +121,5 @@ def test_reduce_y_tail():
     y = t.reduce("sum", x, dims, True)
     res = np.sum(a, dims, keepdims=True)
     t.store_expect(y, res, 1e-4)
-    t.tile(1, 1, 122);
+    t.tile(1, 1, 122)
     assert(t.run_check())
