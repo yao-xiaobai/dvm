@@ -22,6 +22,7 @@
 #ifdef _CCE_KERNEL_
 #define INSN_ATTR __attribute__((device_immutable))
 #define __aicore_inline__ static inline [aicore]
+#define __aicore_noinline__ __attribute__((used)) static  __noinline__ [aicore]
 #ifdef AICORE_ARCH_C100
 #define __bcode__ __ubuf__
 #else
@@ -69,8 +70,6 @@ enum vSimdInsnID {
   V_REC,
   V_ADDS,
   V_MULS,
-  V_MAXS,
-  V_MINS,
   V_ADD,
   V_SUB,
   V_MUL,
@@ -80,16 +79,12 @@ enum vSimdInsnID {
   V_CMP,
   V_CAST_FP32_TO_FP16,
   V_CAST_FP32_TO_INT32,
-  V_CAST_FP32_TO_BF16,
   V_RSUM_X,
   V_RSUM_Y,
   V_SEL,
   V_POW,
-  V_ISFINITE,
   V_CLR_PAD,
   V_ELEMENT_ANY,
-  V_REMOVEPAD,
-  // float16
   V_BROADCAST_X_FP16,
   V_BROADCAST_S_FP16,
   V_SQRT_FP16,
@@ -99,8 +94,6 @@ enum vSimdInsnID {
   V_REC_FP16,
   V_ADDS_FP16,
   V_MULS_FP16,
-  V_MAXS_FP16,
-  V_MINS_FP16,
   V_ADD_FP16,
   V_SUB_FP16,
   V_MUL_FP16,
@@ -115,19 +108,12 @@ enum vSimdInsnID {
   V_POW_FP16,
   V_ISFINITE_FP16,
   V_ELEMENT_ANY_FP16,
-  V_REMOVEPAD_U16,
-  // int8
   V_CAST_INT8_TO_FP16,
   V_NOT_INT8,
   V_OR_INT8,
   V_AND_INT8,
-  // int32
   V_BROADCAST_X_INT32,
   V_BROADCAST_S_INT32,
-  V_ADDS_INT32,
-  V_MULS_INT32,
-  V_MAXS_INT32,
-  V_MINS_INT32,
   V_ADD_INT32,
   V_SUB_INT32,
   V_MUL_INT32,
@@ -136,7 +122,19 @@ enum vSimdInsnID {
   V_SEL_INT32,
   V_CAST_INT32_TO_FP16,
   V_CAST_INT32_TO_FP32,
-  // bfloat16
+  // Ascend 910B
+  V_ISFINITE,
+  V_MAXS,
+  V_MINS,
+  V_MAXS_FP16,
+  V_MINS_FP16,
+  V_ADDS_INT32,
+  V_MULS_INT32,
+  V_MAXS_INT32,
+  V_MINS_INT32,
+  V_REMOVEPAD_U16,
+  V_REMOVEPAD,
+  V_CAST_FP32_TO_BF16,
   V_CAST_BF16_TO_FP32,
   V_CAST_BF16_TO_INT32,
   V_NONE,

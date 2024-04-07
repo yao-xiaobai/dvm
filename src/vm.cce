@@ -36,6 +36,7 @@ const uint64_t UB_WORKSPACE_SIZE = 1024;
 #define TileSimdWidth(tile)   (tile >> 42)
 #define GetRepeatStride(tile, x)  (tile >> (42 + BlockDataShift(x)))
 
+typedef void (*OpFunc) (__bcode__ uint64_t *pc, uint64_t head, uint64_t tile);
 __aicore_inline__ uint64_t GetBlock(uint64_t stride, uint64_t type_size) {
   return (stride * type_size + 31) >> 5;
 }
@@ -397,7 +398,7 @@ DELCARE_BINARYS(vadds, int16_t)
 #endif
 
 template <typename T>
-__aicore_inline__ void Reciprocal(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+__aicore_noinline__ void Reciprocal(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vUnary op;
   vUnary::Decode(pc, head, op);
   uint64_t rs = GetRepeatStride(tile, T);
@@ -414,7 +415,7 @@ __aicore_inline__ void Reciprocal(bcodeptr_t pc, uint64_t head, uint64_t tile) {
 }
 
 template <typename T>
-__aicore_inline__ void ElementAny(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+__aicore_noinline__ void ElementAny(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vElementAny op;
   vElementAny::Decode(pc, head, op);
   uint64_t simd_width = op.rs * TYPE_SHIFT(T);
@@ -570,7 +571,7 @@ __aicore_inline__ void ElementAny(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   } while (0)
 
 template <typename T>
-__aicore_inline__ void BinCompare(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+__aicore_noinline__ void BinCompare(bcodeptr_t pc, uint64_t head, uint64_t tile) {
 #define CMP_DISPATCH(op_type, builtin) case op_type : do {                     \
     for (uint64_t i = 0; i < op.repeat; i++) {                                 \
       builtin(xn, xm, 1, rs);                                                  \
@@ -657,7 +658,7 @@ static inline[aicore] void IsFinite(bcodeptr_t pc, uint64_t head, uint64_t tile)
 #endif
 
 template <typename T>
-__aicore_inline__ void Power(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+__aicore_noinline__ void Power(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vBinary op;
   vBinary::Decode(pc, head, op);
   uint64_t rs = GetRepeatStride(tile, T);
@@ -712,7 +713,7 @@ enum BinLogicType {
   kBinOr,
 };
 
-__aicore_inline__ void vBinLogic(__ubuf__ uint16_t *dst, __ubuf__ uint16_t *src0, __ubuf__ uint16_t *src1, uint8_t repeat, uint8_t repeatStride, BinLogicType type) {
+__aicore_noinline__ void vBinLogic(__ubuf__ uint16_t *dst, __ubuf__ uint16_t *src0, __ubuf__ uint16_t *src1, uint8_t repeat, uint8_t repeatStride, BinLogicType type) {
   if (type == kBinAnd) {
     vand(dst, src0, src1, repeat, 1, 1, 1, repeatStride, repeatStride, repeatStride);
   } else {
@@ -721,7 +722,7 @@ __aicore_inline__ void vBinLogic(__ubuf__ uint16_t *dst, __ubuf__ uint16_t *src0
 }
 
 template <BinLogicType type>
-__aicore_inline__ void LogicalBinary(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+__aicore_noinline__ void LogicalBinary(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vBinary op;
   vBinary::Decode(pc, head, op);
   uint64_t rs = GetRepeatStride(tile, uint8_t);
@@ -783,7 +784,7 @@ static inline[aicore] void LogicalNot(bcodeptr_t pc, uint64_t head, uint64_t til
 }
 
 template <typename T>
-__aicore_inline__ void BroadcastS(bcodeptr_t pc, uint64_t head) {
+__aicore_noinline__ void BroadcastS(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   __bcode__ vBroadcastS<float> * __restrict__ op = (__bcode__ vBroadcastS<float> *)pc;
   uint64_t data = static_cast<uint64_t>(op->data);
   uint64_t rs = data >> 18;
@@ -803,7 +804,7 @@ __aicore_inline__ void BroadcastS(bcodeptr_t pc, uint64_t head) {
 }
 
 template <typename T>
-__aicore_inline__ void BroadcastS_Int(bcodeptr_t pc, uint64_t head) {
+__aicore_noinline__ void BroadcastS_Int(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   __bcode__ vBroadcastS<int32_t> *__restrict__ op = (__bcode__ vBroadcastS<int32_t> *)pc;
   uint64_t data = static_cast<uint64_t>(op->data);
   uint64_t rs = data >> 18;
@@ -823,7 +824,7 @@ __aicore_inline__ void BroadcastS_Int(bcodeptr_t pc, uint64_t head) {
 }
 
 template <typename T>
-__aicore_inline__ void BroadcastX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+__aicore_noinline__ void BroadcastX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vBroadcastX op;
   vBroadcastX::Decode(pc, head, op);
   set_flag(PIPE_V, PIPE_S, EVENT_ID0);
@@ -856,7 +857,7 @@ __aicore_inline__ void BroadcastX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   }
 }
 
-static inline [aicore] void BroadcastY(bcodeptr_t pc, uint64_t head) {
+__aicore_noinline__ void BroadcastY(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vBroadcastY op;
   vBroadcastY::Decode(pc, head, op);
   __ubuf__ uint8_t *xd = (__ubuf__ uint8_t*)(op.xd);
@@ -867,7 +868,7 @@ static inline [aicore] void BroadcastY(bcodeptr_t pc, uint64_t head) {
   }
 }
 
-__aicore_inline__ void ReduceSumX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+__aicore_noinline__ void ReduceSumX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vReduceX op;
   vReduceX::Decode(pc, head, op);
   if (IsLastTile(tile)) {
@@ -923,7 +924,7 @@ __aicore_inline__ void ReduceSumX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   }
 }
 
-__aicore_inline__ void ReduceSumY(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+__aicore_noinline__ void ReduceSumY(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vReduceY op;
   vReduceY::Decode(pc, head, op);
   __ubuf__ float *xn = (__ubuf__ float*)(op.xn);
@@ -973,7 +974,7 @@ __aicore_inline__ void ReduceSumY(bcodeptr_t pc, uint64_t head, uint64_t tile) {
 }
 
 template <typename T>
-__aicore_inline__ void Select(bcodeptr_t pc, uint64_t head) {
+__aicore_noinline__ void Select(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   __bcode__ vSelect *__restrict__ op = (__bcode__ vSelect *)pc;
   uint64_t data = op->data;
   uint64_t rs = data >> 60;
@@ -996,7 +997,7 @@ __aicore_inline__ void Select(bcodeptr_t pc, uint64_t head) {
   }
 }
 
-__aicore_inline__ void Select_Int(bcodeptr_t pc, uint64_t head) {
+__aicore_noinline__ void Select_Int(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   __bcode__ vSelect * __restrict__ op = (__bcode__ vSelect *)pc;
   uint64_t data = op->data;
   uint64_t rs = data >> 60;
@@ -1020,14 +1021,14 @@ __aicore_inline__ void Select_Int(bcodeptr_t pc, uint64_t head) {
   }
 }
 
-static inline [aicore] void Copy(bcodeptr_t pc, uint64_t head) {
+__aicore_noinline__ void Copy(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   __bcode__ vCopy * __restrict__ op = (__bcode__ vCopy*)pc;
   __ubuf__ void *xd = (__ubuf__ void*)((head >> (V_HEAD_EXT_OFFSET + V_X_BITS)) & V_X_MASK);
   __ubuf__ void *xn = (__ubuf__ void*)((head >> V_HEAD_EXT_OFFSET) & V_X_MASK);
   copy_ubuf_to_ubuf(xd, xn, op->config);
 }
 
-static inline [aicore] void ClearPad(bcodeptr_t pc, uint64_t head) {
+__aicore_noinline__ void ClearPad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vClearPad op;
   vClearPad::Decode(pc, head, op);
   uint64_t simd_mask = 0xffffffffffffffffllu >> (64 - op.simd_width);
@@ -1149,7 +1150,7 @@ static inline[aicore] void SliceLoad(bcodeptr_t pc, uint64_t head, uint64_t tile
 
 #ifdef AICORE_ARCH_C220
 template <typename T>
-static inline[aicore] void RemovePad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+__aicore_noinline__ void RemovePad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vRemovePad op;
   vRemovePad::Decode(pc, head, op);
   __ubuf__ T *xd = (__ubuf__ T *)(op.xd);
@@ -1306,108 +1307,72 @@ __aicore_inline__ void StoreStatus(bcodeptr_t pc, uint64_t head) {
   }
 }
 
-#define DISPATCH(op, func)  case op: do { func; } while (0); break
+#define DEF_FUNC(func_name, func) \
+  __aicore_noinline__ void func_name(bcodeptr_t pc, uint64_t head, uint64_t tile) { func; }
 
-static __noinline__ [aicore] void Dispatch_SIMD(bcodeptr_t pc, uint64_t head, uint64_t tile) {
-  switch ((head >> V_HEAD_ID_OFFSET) & V_HEAD_ID_MASK) {
-    DISPATCH(V_COPY, Copy(pc, head));
-    DISPATCH(V_BROADCAST_X, BroadcastX<float>(pc, head, tile));
-    DISPATCH(V_BROADCAST_Y, BroadcastY(pc, head));
-    DISPATCH(V_BROADCAST_S, BroadcastS<float>(pc, head));
-    DISPATCH(V_SQRT, UNARY(pc, vsqrt, head, tile, float));
-    DISPATCH(V_ABS, UNARY(pc, vabs, head, tile, float));
-    DISPATCH(V_LOG, UNARY(pc, vln, head, tile, float));
-    DISPATCH(V_EXP, UNARY(pc, vexp, head, tile, float));
-    DISPATCH(V_REC, Reciprocal<float>(pc, head, tile));
-    DISPATCH(V_ADDS, BINARYS(pc, vadds, head, float));
-    DISPATCH(V_MULS, BINARYS(pc, vmuls, head, float));
+DEF_FUNC(SqrtHalf, UNARY(pc, vsqrt, head, tile, half))
+DEF_FUNC(AbsHalf, UNARY(pc, vabs, head, tile, half))
+DEF_FUNC(LogHalf, UNARY(pc, vln, head, tile, half))
+DEF_FUNC(ExpHalf, UNARY(pc, vexp, head, tile, half))
+DEF_FUNC(AddSHalf, BINARYS(pc, vadds, head, half))
+DEF_FUNC(MulSHalf, BINARYS(pc, vmuls, head, half))
+DEF_FUNC(AddHalf, BINARY(pc, vadd, head, tile, half))
+DEF_FUNC(SubHalf, BINARY(pc, vsub, head, tile, half))
+DEF_FUNC(MulHalf, BINARY(pc, vmul, head, tile, half))
+DEF_FUNC(DivHalf, BINARY(pc, vdiv, head, tile, half))
+DEF_FUNC(MaxHalf, BINARY(pc, vmax, head, tile, half))
+DEF_FUNC(MinHalf, BINARY(pc, vmin, head, tile, half))
+
+DEF_FUNC(SqrtFloat, UNARY(pc, vsqrt, head, tile, float))
+DEF_FUNC(AbsFloat, UNARY(pc, vabs, head, tile, float))
+DEF_FUNC(LogFloat, UNARY(pc, vln, head, tile, float))
+DEF_FUNC(ExpFloat, UNARY(pc, vexp, head, tile, float))
+DEF_FUNC(AddSFloat, BINARYS(pc, vadds, head, float))
+DEF_FUNC(MulSFloat, BINARYS(pc, vmuls, head, float))
+DEF_FUNC(AddFloat, BINARY(pc, vadd, head, tile, float))
+DEF_FUNC(SubFloat, BINARY(pc, vsub, head, tile, float))
+DEF_FUNC(MulFloat, BINARY(pc, vmul, head, tile, float))
+DEF_FUNC(DivFloat, BINARY(pc, vdiv, head, tile, float))
+DEF_FUNC(MaxFloat, BINARY(pc, vmax, head, tile, float))
+DEF_FUNC(MinFloat, BINARY(pc, vmin, head, tile, float))
+
+DEF_FUNC(AddInt32, BINARY(pc, vadd, head, tile, int32_t))
+DEF_FUNC(SubInt32, BINARY(pc, vsub, head, tile, int32_t))
+DEF_FUNC(MulInt32, BINARY(pc, vmul, head, tile, int32_t))
+DEF_FUNC(MaxInt32, BINARY(pc, vmax, head, tile, int32_t))
+DEF_FUNC(MinInt32, BINARY(pc, vmin, head, tile, int32_t))
+
+DEF_FUNC(CastF32ToF16, CAST(pc, vconv_f322f16, head, tile, float, half))
+DEF_FUNC(CastF32ToS32, CAST(pc, vconv_f322s32z, head, tile, float, int32_t))
+DEF_FUNC(CastF16ToS8, CAST(pc, vconv_f162s8, head, tile, half, int8_t))
+DEF_FUNC(CastF16ToF32, CAST(pc, vconv_f162f32, head, tile, half, float))
+DEF_FUNC(CastF16ToS32, CAST(pc, vconv_f162s32z, head, tile, half, int32_t))
+DEF_FUNC(CastS8ToF16, CAST(pc, vconv_s82f16, head, tile, int8_t, half))
+DEF_FUNC(CastS32ToF32, CAST(pc, vconv_s322f32, head, tile, int32_t, float))
+
 #ifdef AICORE_ARCH_C220
-    DISPATCH(V_ISFINITE, IsFinite(pc, head, tile));
-    DISPATCH(V_MAXS, BINARYS(pc, vmaxs, head, float));
-    DISPATCH(V_MINS, BINARYS(pc, vmins, head, float));
+DEF_FUNC(MaxSFloat, BINARYS(pc, vmaxs, head, float))
+DEF_FUNC(MinSFloat, BINARYS(pc, vmins, head, float))
+DEF_FUNC(MaxSHalf, BINARYS(pc, vmaxs, head, half))
+DEF_FUNC(MinSHalf, BINARYS(pc, vmins, head, half))
+DEF_FUNC(MaxSInt32, BINARYS_INT(pc, vmaxs, head, int32_t))
+DEF_FUNC(MinSInt32, BINARYS_INT(pc, vmins, head, int32_t))
+DEF_FUNC(AddSInt32, BINARYS_INT(pc, vadds, head, int32_t))
+DEF_FUNC(MulSInt32, BINARYS_INT(pc, vmuls, head, int32_t))
+DEF_FUNC(CastBF16ToF32, CAST(pc, vconv_bf162f32, head, tile, bfloat16_t, float))
+DEF_FUNC(CastBF16ToS32, CAST(pc, vconv_bf162s32z, head, tile, bfloat16_t, int32_t))
+DEF_FUNC(CastF32ToBF16, CAST(pc, vconv_f322bf16r, head, tile, float, bfloat16_t))
 #endif
-    DISPATCH(V_ADD, BINARY(pc, vadd, head, tile, float));
-    DISPATCH(V_SUB, BINARY(pc, vsub, head, tile, float));
-    DISPATCH(V_MUL, BINARY(pc, vmul, head, tile, float));
-    DISPATCH(V_DIV, BINARY(pc, vdiv, head, tile, float));
-    DISPATCH(V_MIN, BINARY(pc, vmin, head, tile, float));
-    DISPATCH(V_MAX, BINARY(pc, vmax, head, tile, float));
-    DISPATCH(V_CAST_FP32_TO_FP16, CAST(pc, vconv_f322f16, head, tile, float, half));
-    DISPATCH(V_CAST_FP32_TO_INT32, CAST(pc, vconv_f322s32z, head, tile, float, int32_t));
-#ifdef AICORE_ARCH_C220
-    DISPATCH(V_CAST_FP32_TO_BF16, CAST(pc, vconv_f322bf16r, head, tile, float, bfloat16_t));
-#endif
-    DISPATCH(V_RSUM_X, ReduceSumX(pc, head, tile));
-    DISPATCH(V_RSUM_Y, ReduceSumY(pc, head, tile));
-    DISPATCH(V_CMP, BinCompare<float>(pc, head, tile));
-    DISPATCH(V_SEL, Select<float>(pc, head));
-    DISPATCH(V_POW, Power<float>(pc, head, tile));
-    DISPATCH(V_CLR_PAD, ClearPad(pc, head));
-    DISPATCH(V_ELEMENT_ANY, ElementAny<float>(pc, head, tile));
-    // float16
-    DISPATCH(V_BROADCAST_X_FP16, BroadcastX<half>(pc, head, tile));
-    DISPATCH(V_BROADCAST_S_FP16, BroadcastS<half>(pc, head));
-    DISPATCH(V_SQRT_FP16, UNARY(pc, vsqrt, head, tile, half));
-    DISPATCH(V_ABS_FP16, UNARY(pc, vabs, head, tile, half));
-    DISPATCH(V_LOG_FP16, UNARY(pc, vln, head, tile, half));
-    DISPATCH(V_EXP_FP16, UNARY(pc, vexp, head, tile, half));
-    DISPATCH(V_REC_FP16, Reciprocal<half>(pc, head, tile));
-    DISPATCH(V_ADDS_FP16, BINARYS(pc, vadds, head, half));
-    DISPATCH(V_MULS_FP16, BINARYS(pc, vmuls, head, half));
-#ifdef AICORE_ARCH_C220
-    DISPATCH(V_MAXS_FP16, BINARYS(pc, vmaxs, head, half));
-    DISPATCH(V_MINS_FP16, BINARYS(pc, vmins, head, half));
-    DISPATCH(V_REMOVEPAD_U16, RemovePad<uint16_t>(pc, head, tile));
-#endif
-    DISPATCH(V_ADD_FP16, BINARY(pc, vadd, head, tile, half));
-    DISPATCH(V_SUB_FP16, BINARY(pc, vsub, head, tile, half));
-    DISPATCH(V_MUL_FP16, BINARY(pc, vmul, head, tile, half));
-    DISPATCH(V_DIV_FP16, BINARY(pc, vdiv, head, tile, half));
-    DISPATCH(V_MIN_FP16, BINARY(pc, vmin, head, tile, half));
-    DISPATCH(V_MAX_FP16, BINARY(pc, vmax, head, tile, half));
-    DISPATCH(V_CAST_FP16_TO_INT8, CAST(pc, vconv_f162s8, head, tile, half, int8_t));
-    DISPATCH(V_CAST_FP16_TO_FP32, CAST(pc, vconv_f162f32, head, tile, half, float));
-    DISPATCH(V_CAST_FP16_TO_INT32, CAST(pc, vconv_f162s32z, head, tile, half, int32_t));
-    DISPATCH(V_CMP_FP16, BinCompare<half>(pc, head, tile));
-    DISPATCH(V_SEL_FP16, Select<half>(pc, head));
-    DISPATCH(V_POW_FP16, Power<half>(pc, head, tile));
-    DISPATCH(V_ISFINITE_FP16, IsFiniteFp16(pc, head, tile));
-    DISPATCH(V_ELEMENT_ANY_FP16, ElementAny<half>(pc, head, tile));
-    // int8
-    DISPATCH(V_NOT_INT8, LogicalNot(pc, head, tile));
-    DISPATCH(V_OR_INT8, LogicalBinary<kBinOr>(pc, head, tile));
-    DISPATCH(V_AND_INT8, LogicalBinary<kBinAnd>(pc, head, tile));
-    DISPATCH(V_CAST_INT8_TO_FP16, CAST(pc, vconv_s82f16, head, tile, int8_t, half));
-    // int32
-    DISPATCH(V_BROADCAST_X_INT32, BroadcastX<int32_t>(pc, head, tile));
-    DISPATCH(V_BROADCAST_S_INT32, BroadcastS_Int<int32_t>(pc, head));
-#ifdef AICORE_ARCH_C220
-    DISPATCH(V_ADDS_INT32, BINARYS_INT(pc, vadds, head, int32_t));
-    DISPATCH(V_MULS_INT32, BINARYS_INT(pc, vmuls, head, int32_t));
-    DISPATCH(V_MAXS_INT32, BINARYS_INT(pc, vmaxs, head, int32_t));
-    DISPATCH(V_MINS_INT32, BINARYS_INT(pc, vmins, head, int32_t));
-    DISPATCH(V_REMOVEPAD, RemovePad<uint32_t>(pc, head, tile));
-#endif
-    DISPATCH(V_ADD_INT32, BINARY(pc, vadd, head, tile, int32_t));
-    DISPATCH(V_SUB_INT32, BINARY(pc, vsub, head, tile, int32_t));
-    DISPATCH(V_MUL_INT32, BINARY(pc, vmul, head, tile, int32_t));
-    DISPATCH(V_MIN_INT32, BINARY(pc, vmin, head, tile, int32_t));
-    DISPATCH(V_MAX_INT32, BINARY(pc, vmax, head, tile, int32_t));
-    DISPATCH(V_SEL_INT32, Select_Int(pc, head));
-    DISPATCH(V_CAST_INT32_TO_FP16, set_deqscale((half)1.0); CAST(pc, vconv_deq, head, tile, int32_t, half));
-    DISPATCH(V_CAST_INT32_TO_FP32, CAST(pc, vconv_s322f32, head, tile, int32_t, float));
-    // bfloat16
-#ifdef AICORE_ARCH_C220
-    DISPATCH(V_CAST_BF16_TO_FP32, CAST(pc, vconv_bf162f32, head, tile, bfloat16_t, float));
-    DISPATCH(V_CAST_BF16_TO_INT32, CAST(pc, vconv_bf162s32z, head, tile, bfloat16_t, int32_t));
-#endif
-    default:
-      trap();
-      break;
-  }
+
+__aicore_noinline__ void CastS32ToF16(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+  set_deqscale((half)1.0);
+  CAST(pc, vconv_deq, head, tile, int32_t, half);
 }
 
-extern "C"  __global__ [aicore] void vmain_mix_aiv(uint64_t config) {
+#define DISPATCH(op, func)  case op: do { func; } while (0); break
+
+
+extern "C" __global__ [aicore] void vmain_mix_aiv(uint64_t config) {
   __gm__ uint8_t * base_addr = (__gm__ uint8_t*)(get_para_base());
   uint64_t tile_start, tile_end;
   bcodeptr_t pc_base;
@@ -1438,7 +1403,7 @@ extern "C"  __global__ [aicore] void vmain_mix_aiv(uint64_t config) {
     tile_fill |= simd_width << 42 | tile_end_idx << 21;
     tile_start = tile_fill | tile_start_idx;
     tile_end = tile_fill | tile_end_idx;
-  } else { // parallel fusion
+} else { // parallel fusion
     // bytecode format:
     // config(1) + summary[BLOCK_NUM] + codeseg[KERNEL_NUM]
     // config = parallel(1) << 63 | simdwidth7(7) << 56 | .. | simdwidth1(7) << 7 | simdwidth0(7)
@@ -1471,6 +1436,87 @@ extern "C"  __global__ [aicore] void vmain_mix_aiv(uint64_t config) {
 #ifdef AICORE_ARCH_C100
   pipe_barrier(PIPE_ALL);
 #endif
+  OpFunc const simd_table[] = {Copy,
+                               BroadcastX<float>,
+                               BroadcastY,
+                               BroadcastS<float>,
+                               SqrtFloat,
+                               AbsFloat,
+                               LogFloat,
+                               ExpFloat,
+                               Reciprocal<float>,
+                               AddSFloat,
+                               MulSFloat,
+                               AddFloat,
+                               SubFloat,
+                               MulFloat,
+                               DivFloat,
+                               MinFloat,
+                               MaxFloat,
+                               BinCompare<float>,
+                               CastF32ToF16,
+                               CastF32ToS32,
+                               ReduceSumX,
+                               ReduceSumY,
+                               Select<float>,
+                               Power<float>,
+                               ClearPad,
+                               ElementAny<float>,
+                               BroadcastX<half>,
+                               BroadcastS<half>,
+                               SqrtHalf,
+                               AbsHalf,
+                               LogHalf,
+                               ExpHalf,
+                               Reciprocal<half>,
+                               AddSHalf,
+                               MulSHalf,
+                               AddHalf,
+                               SubHalf,
+                               MulHalf,
+                               DivHalf,
+                               MinHalf,
+                               MaxHalf,
+                               CastF16ToS8,
+                               CastF16ToF32,
+                               CastF16ToS32,
+                               BinCompare<half>,
+                               Select<half>,
+                               Power<half>,
+                               IsFiniteFp16,
+                               ElementAny<half>,
+                               CastS8ToF16,
+                               LogicalNot,
+                               LogicalBinary<kBinOr>,
+                               LogicalBinary<kBinAnd>,
+                               BroadcastX<int32_t>,
+                               BroadcastS_Int<int32_t>,
+                               AddInt32,
+                               SubInt32,
+                               MulInt32,
+                               MinInt32,
+                               MaxInt32,
+                               Select_Int,
+                               CastS32ToF16,
+                               CastS32ToF32,
+#ifdef AICORE_ARCH_C220
+                               IsFinite,
+                               MaxSFloat,
+                               MinSFloat,
+                               MaxSHalf,
+                               MinSHalf,
+                               AddSInt32,
+                               MulSInt32,
+                               MaxSInt32,
+                               MinSInt32,
+                               RemovePad<uint16_t>,
+                               RemovePad<uint32_t>,
+                               CastF32ToBF16,
+                               CastBF16ToF32,
+                               CastBF16ToS32
+#endif
+  };
+
   for (uint64_t tile = tile_start; tile <= tile_end; ++tile) {
     set_flag(PIPE_MTE3, PIPE_V, EVENT_ID0);
     bcodeptr_t pc = pc_base;
@@ -1487,7 +1533,7 @@ extern "C"  __global__ [aicore] void vmain_mix_aiv(uint64_t config) {
           event_t event = event_t((head >> V_HEAD_WAIT_EVENT_OFFSET) & V_HEAD_EVENT_MASK);
           wait_flag(PIPE_MTE2, PIPE_V, event);
         }
-        Dispatch_SIMD(pc, head, tile);
+        simd_table[(head >> V_HEAD_ID_OFFSET) & V_HEAD_ID_MASK](pc, head, tile);
         if (head & (0x1ul << V_HEAD_SET_FLAG_OFFSET)) {
           event_t event = event_t((head >> V_HEAD_SET_EVENT_OFFSET) & V_HEAD_EVENT_MASK);
           set_flag(PIPE_V, PIPE_MTE3, event);
@@ -1501,7 +1547,8 @@ extern "C"  __global__ [aicore] void vmain_mix_aiv(uint64_t config) {
           DISPATCH(V_LOAD_2, Load2(pc, head, tile));
           DISPATCH(V_LOAD_DUMMY, void(0));
           DISPATCH(V_SLICE_LOAD, SliceLoad(pc, head, tile));
-          default: goto INSN_END;
+          default:
+            goto INSN_END;
         }
         if (head & (0x1ul << V_HEAD_SET_FLAG_OFFSET)) {
           event_t event = event_t((head >> V_HEAD_SET_EVENT_OFFSET) & V_HEAD_EVENT_MASK);
@@ -1513,16 +1560,18 @@ extern "C"  __global__ [aicore] void vmain_mix_aiv(uint64_t config) {
           wait_flag(PIPE_V, PIPE_MTE3, event);
         }
         switch ((head >> V_HEAD_ID_OFFSET) & V_HEAD_ID_MASK) {
+        STORE_MARK:
           DISPATCH(V_STORE, Store(pc, head, tile));
           DISPATCH(V_STORE_2, Store2(pc, head, tile));
           DISPATCH(V_STORE_ATOMIC, StoreAtomic(pc, head, tile));
           DISPATCH(V_STORE_STATUS, StoreStatus(pc, head));
-          default: goto INSN_END;
+          default:
+            goto INSN_END;
         }
       }
       pc += (head >> V_HEAD_SIZE_OFFSET) & V_HEAD_SIZE_MASK;
     }
-INSN_END:
+  INSN_END:
     wait_flag(PIPE_V, PIPE_MTE2, EVENT_ID0);
   }
   pipe_barrier(PIPE_ALL);
