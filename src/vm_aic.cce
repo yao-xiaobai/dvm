@@ -17,6 +17,7 @@ constexpr uint32_t L1_PINGPONG_BUFFER_LEN = 131072;
 constexpr uint32_t L0_PINGPONG_BUFFER_SIZE = 32768;   // 64KB / 2
 constexpr uint32_t L1_PINGPONG_BUFFER_SIZE = 262144;  // 512KB / 2
 constexpr int32_t BLOCK_SIZE = 16;
+constexpr uint64_t ND2NZ_STRIDE_LIMIT = 65536;
 
 // TODO: only support fp16 now
 template <typename T>
@@ -41,72 +42,131 @@ class MatMul {
 
   __force_inline__ __aicore__ void LoadA(__cbuf__ T *__restrict__ dst, __gm__ T *__restrict__ src, int64_t midx, int64_t kidx) {
     // load GM to L1: ND -> zN
+    uint64_t offset_a = trans_a ? (kidx * k0 * m + midx * m0) : (midx * m0 * k + kidx * k0);
+    if (m == 1) {  // TODO: m0_real is 1 and trans_a is false
+      copy_gm_to_cbuf(dst,
+                      src + offset_a,
+                      0,        // sid
+                      1,        // nBurst
+                      k0 / 16,  // lenBurst
+                      0,        // srcGap
+                      0,        // dstGap
+                      PAD_NONE  // padMode
+      );
+      return;
+    }
+    uint64_t nValue;
+    uint64_t dValue;
+    uint64_t srcDValue;
+    uint64_t dstNzC0Stride;
     if (trans_a) {
-      copy_gm_to_cbuf_multi_nd2nz_b16(
-        dst,
-        src + kidx * k0 * m + midx * m0,
-        0,                                 // sid
-        1,                                 // ndNum
-        k0,                                // nValue
-        m0,                                // dValue
-        0,                                 // srcNdMatrixStride, unused if nd_num=1
-        m,                                 // srcDValue
-        k0,                                // dstNzC0Stride
-        1,                                 // dstNzNStride
-        0                                  // dstNzMatrixStride, unused if nd_num=1
+      nValue = k0;
+      dValue = m0;
+      srcDValue = m;
+      dstNzC0Stride = k0;
+    } else {
+      nValue = m0;
+      dValue = k0;
+      srcDValue = k;
+      dstNzC0Stride = m0;
+    }
+    if (srcDValue < ND2NZ_STRIDE_LIMIT) {
+      copy_gm_to_cbuf_multi_nd2nz_b16(dst,
+                                      src + offset_a,
+                                      0,              // sid
+                                      1,              // ndNum
+                                      nValue,         // nValue
+                                      dValue,         // dValue
+                                      0,              // srcNdMatrixStride, unused if nd_num=1
+                                      srcDValue,      // srcDValue
+                                      dstNzC0Stride,  // dstNzC0Stride
+                                      1,              // dstNzNStride
+                                      0               // dstNzMatrixStride, unused if nd_num=1
       );
     } else {
-      copy_gm_to_cbuf_multi_nd2nz_b16(
-        dst,
-        src + midx * m0 * k + kidx * k0,
-        0,                                 // sid
-        1,                                 // ndNum
-        m0,                                // nValue
-        k0,                                // dValue
-        0,                                 // srcNdMatrixStride, unused if nd_num=1
-        k,                                 // srcDValue
-        m0,                                // dstNzC0Stride
-        1,                                 // dstNzNStride
-        0                                  // dstNzMatrixStride, unused if nd_num=1
-      );
+      for (uint64_t i = 0; i < nValue; ++i) {
+        copy_gm_to_cbuf_multi_nd2nz_b16(dst + i * 16,
+                                        src + offset_a + i * srcDValue,
+                                        0,              // sid
+                                        1,              // ndNum
+                                        1,              // nValue
+                                        dValue,         // dValue
+                                        0,              // srcNdMatrixStride, unused if nd_num=1
+                                        0,              // srcDValue
+                                        dstNzC0Stride,  // dstNzC0Stride
+                                        1,              // dstNzNStride
+                                        0               // dstNzMatrixStride, unused if nd_num=1
+        );
+      }
     }
   }
 
   __force_inline__ __aicore__ void LoadB(__cbuf__ T *__restrict__ dst, __gm__ T *__restrict__ src, int64_t kidx, int64_t nidx) {
     // load GM to L1: ND -> zN
+    uint64_t nValue;
+    uint64_t dValue;
+    uint64_t srcDValue;
+    uint64_t dstNzC0Stride;
+    uint64_t offset_b;
     if (trans_b) {
-      copy_gm_to_cbuf_multi_nd2nz_b16(
-        dst,
-        src + nidx * n0 * k + kidx * k0,
-        0,                                 // sid
-        1,                                 // ndNum
-        n0,                                // nValue
-        k0,                                // dValue
-        0,                                 // srcNdMatrixStride, unused if nd_num=1
-        k,                                 // srcDValue
-        n0,                                // dstNzC0Stride
-        1,                                 // dstNzNStride
-        0                                  // dstNzMatrixStride, unused if nd_num=1
+      nValue = n0;
+      dValue = k0;
+      srcDValue = k;
+      dstNzC0Stride = n0;
+      offset_b = nidx * n0 * k + kidx * k0;
+    } else {
+      nValue = k0;
+      dValue = n0;
+      srcDValue = n;
+      dstNzC0Stride = k0;
+      offset_b = kidx * k0 * n + nidx * n0;
+    }
+    if (srcDValue < ND2NZ_STRIDE_LIMIT) {
+      copy_gm_to_cbuf_multi_nd2nz_b16(dst,
+                                      src + offset_b,
+                                      0,              // sid
+                                      1,              // ndNum
+                                      nValue,         // nValue
+                                      dValue,         // dValue
+                                      0,              // srcNdMatrixStride, unused if nd_num=1
+                                      srcDValue,      // srcDValue
+                                      dstNzC0Stride,  // dstNzC0Stride
+                                      1,              // dstNzNStride
+                                      0               // dstNzMatrixStride, unused if nd_num=1
       );
     } else {
-      copy_gm_to_cbuf_multi_nd2nz_b16(
-        dst,
-        src + kidx * k0 * n + nidx * n0,
-        0,                                 // sid
-        1,                                 // ndNum
-        k0,                                // nValue
-        n0,                                // dValue
-        0,                                 // srcNdMatrixStride, unused if nd_num=1
-        n,                                 // srcDValue
-        k0,                                // dstNzC0Stride
-        1,                                 // dstNzNStride
-        0                                  // dstNzMatrixStride, unused if nd_num=1
-      );
+      for (uint64_t i = 0; i < nValue; ++i) {
+        copy_gm_to_cbuf_multi_nd2nz_b16(dst + i * 16,
+                                        src + offset_b + i * srcDValue,
+                                        0,              // sid
+                                        1,              // ndNum
+                                        1,              // nValue
+                                        dValue,         // dValue
+                                        0,              // srcNdMatrixStride, unused if nd_num=1
+                                        0,              // srcDValue
+                                        dstNzC0Stride,  // dstNzC0Stride
+                                        1,              // dstNzNStride
+                                        0               // dstNzMatrixStride, unused if nd_num=1
+        );
+      }
     }
   }
 
   __force_inline__ __aicore__ void LoadL0A(__ca__ T *__restrict__ dst, __cbuf__ T *__restrict__ src, int64_t total_k, int64_t k_part) {
     // load L1 to L0A: zN -> zZ
+    if (m == 1) {  // TODO: m0_real is 1 and trans_a is false
+      load_cbuf_to_ca(dst,
+                      src + k_part * k0_part_len,
+                      0,                 // baseIdx
+                      (k0 + 255) / 256,  // repeat
+                      1,                 // srcStride
+                      0,                 // dstStride
+                      0,                 // sid
+                      false,             // transpose
+                      inc
+      );
+      return;
+    }
     if (trans_a) {
       for (size_t i = 0; i < m0 / BLOCK_SIZE; i++) {
         load_cbuf_to_ca(
