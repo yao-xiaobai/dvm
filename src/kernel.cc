@@ -1115,8 +1115,8 @@ void VKernelS::CodeGen() {
   EXCEPTION_IF(code_.data_size_ > 4096, "kernel code size exceed limit(4096)");
 }
 
-void VKernelD::Optimize() {
-  auto bb = pass::BasicBlock(objects_, build_ops_);
+void VKernelD::Optimize(std::vector<NDObject*> &new_objs) {
+  auto bb = pass::BasicBlock(objects_, new_objs);
   for (auto pass : pass::dynamic_passes) {
     pass(bb);
   }
@@ -1126,7 +1126,6 @@ void VKernelD::Optimize() {
 
 void VKernelD::CodeGen() {
   if (pd_nexts_.empty()) { // first
-    Optimize();
     BuildDomain(build_ops_);
     for (auto op : build_ops_) {
       pd_nexts_.push_back(op->pd_next_);
@@ -1149,6 +1148,8 @@ void VKernelD::CodeGen() {
     op->pd_next_ = pd_next;
     start = size + 1;
   }
+  std::vector<NDObject*> new_objs;
+  Optimize(new_objs);
   NormalizeDomain();
   DoCodeGen(DeviceInfo::Instance().CoreNum());
 }
