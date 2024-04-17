@@ -1100,7 +1100,7 @@ void VKernelS::Append(NDObject *obj) {
 
 void VKernelS::Optimize() {
   auto bb = pass::BasicBlock(objects_, build_ops_);
-  for (auto pass : pass::passes) {
+  for (auto pass : pass::static_passes) {
     pass(bb);
   }
   objects_ = bb.ToVector();
@@ -1115,8 +1115,18 @@ void VKernelS::CodeGen() {
   EXCEPTION_IF(code_.data_size_ > 4096, "kernel code size exceed limit(4096)");
 }
 
+void VKernelD::Optimize() {
+  auto bb = pass::BasicBlock(objects_, build_ops_);
+  for (auto pass : pass::dynamic_passes) {
+    pass(bb);
+  }
+  objects_ = bb.ToVector();
+  bb.Clear();
+}
+
 void VKernelD::CodeGen() {
   if (pd_nexts_.empty()) { // first
+    Optimize();
     BuildDomain(build_ops_);
     for (auto op : build_ops_) {
       pd_nexts_.push_back(op->pd_next_);

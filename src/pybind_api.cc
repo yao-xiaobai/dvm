@@ -465,10 +465,10 @@ void KernelPy::ResetPasses(const py::object &pass_names) {
     {"CompactPeakLiveness", pass::CompactPeakLiveness},
     {"EliminateReshape", pass::EliminateReshape},
     {"InsertRemovePad", pass::InsertRemovePad}};
-  pass::passes.clear();
+  pass::static_passes.clear();
   auto names = py::cast<py::list>(pass_names).cast<std::vector<std::string>>();
   for (auto name : names) {
-    pass::passes.push_back(pass_map.at(name));
+    pass::static_passes.push_back(pass_map.at(name));
   }
 }
 
