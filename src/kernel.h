@@ -165,6 +165,7 @@ class VKernelD : public VKernelBase {
   VKernelD() : VKernelBase(KernelType::kDynShape) {}
   void Append(NDObject *obj) override { build_ops_.push_back(obj); }
   void CodeGen() override;
+  void Optimize();
 
  private:
   std::vector<NDObject*> pd_nexts_;

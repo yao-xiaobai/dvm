@@ -280,7 +280,8 @@ void EliminateReshape(BasicBlock &bb);
 void InsertRemovePad(BasicBlock &block);
 
 using Pass = void (*)(BasicBlock &);
-extern std::vector<Pass> passes;
+extern std::vector<Pass> static_passes;
+extern std::vector<Pass> dynamic_passes;
 }  // namespace dvm::pass
 
 #endif  // _DVM_PASS_H_

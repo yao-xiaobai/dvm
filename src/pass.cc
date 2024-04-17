@@ -864,5 +864,6 @@ void EliminateReshape(BasicBlock &bb) {
   }
 }
 
-std::vector<Pass> passes = {&EliminateReshape, &CompactPeakLiveness, &ReorderLoad, &ReorderStore, &InsertRemovePad};
+std::vector<Pass> static_passes = {&EliminateReshape, &CompactPeakLiveness, &ReorderLoad, &ReorderStore, &InsertRemovePad};
+std::vector<Pass> dynamic_passes = {&EliminateReshape};
 }  // namespace dvm::pass
