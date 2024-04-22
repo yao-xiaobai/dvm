@@ -10,6 +10,8 @@ __aicore_inline__ void Swap(T &x, T &y) {
   y = t;
 }
 
+__aicore_inline__ uint64_t RoundUp(uint64_t val, uint64_t rnd) { return (val + rnd - 1) / rnd * rnd; }
+
 #define __force_inline__ inline __attribute__((always_inline))
 
 constexpr uint32_t L0_PINGPONG_BUFFER_LEN = 16384;
@@ -37,146 +39,142 @@ class MatMul {
     k0_part_len = min((uint64_t)(L0_PINGPONG_BUFFER_LEN / mn_max / 16 * 16), k0);
     m_loop = (m + m0 - 1) / m0;
     n_loop = (n + n0 - 1) / n0;
+    tail_m0 = m - (m_loop - 1) * m0;
+    tail_n0 = n - (n_loop - 1) * n0;
   }
 
-  __force_inline__ __aicore__ void LoadA(__cbuf__ T *__restrict__ dst, __gm__ T *__restrict__ src, int64_t midx, int64_t kidx) {
+  __force_inline__ __aicore__ void IfTailM(uint64_t midx, bool &if_tail_m) { if_tail_m = midx == m_loop - 1; }
+
+  __force_inline__ __aicore__ void IfTailN(uint64_t nidx, bool &if_tail_n) { if_tail_n = nidx == n_loop - 1; }
+
+  __force_inline__ __aicore__ void LoadA(__cbuf__ T *__restrict__ dst, __gm__ T *__restrict__ src, int64_t midx,
+                                         int64_t kidx, bool if_tail_m, uint64_t k_actual) {
     // load GM to L1: ND -> zN
+    uint64_t m_actual = if_tail_m ? tail_m0 : m0;
     if (trans_a) {
-      copy_gm_to_cbuf_multi_nd2nz_b16(
-        dst,
-        src + kidx * k0 * m + midx * m0,
-        0,                                 // sid
-        1,                                 // ndNum
-        k0,                                // nValue
-        m0,                                // dValue
-        0,                                 // srcNdMatrixStride, unused if nd_num=1
-        m,                                 // srcDValue
-        k0,                                // dstNzC0Stride
-        1,                                 // dstNzNStride
-        0                                  // dstNzMatrixStride, unused if nd_num=1
+      copy_gm_to_cbuf_multi_nd2nz_b16(dst, src + kidx * k0 * m + midx * m0,
+                                      0,                              // sid
+                                      1,                              // ndNum
+                                      k_actual,                       // nValue
+                                      m_actual,                       // dValue
+                                      0,                              // srcNdMatrixStride, unused if nd_num=1
+                                      m,                              // srcDValue
+                                      RoundUp(k_actual, BLOCK_SIZE),  // dstNzC0Stride
+                                      1,                              // dstNzNStride
+                                      0                               // dstNzMatrixStride, unused if nd_num=1
       );
     } else {
-      copy_gm_to_cbuf_multi_nd2nz_b16(
-        dst,
-        src + midx * m0 * k + kidx * k0,
-        0,                                 // sid
-        1,                                 // ndNum
-        m0,                                // nValue
-        k0,                                // dValue
-        0,                                 // srcNdMatrixStride, unused if nd_num=1
-        k,                                 // srcDValue
-        m0,                                // dstNzC0Stride
-        1,                                 // dstNzNStride
-        0                                  // dstNzMatrixStride, unused if nd_num=1
+      copy_gm_to_cbuf_multi_nd2nz_b16(dst, src + midx * m0 * k + kidx * k0,
+                                      0,                              // sid
+                                      1,                              // ndNum
+                                      m_actual,                       // nValue
+                                      k_actual,                       // dValue
+                                      0,                              // srcNdMatrixStride, unused if nd_num=1
+                                      k,                              // srcDValue
+                                      RoundUp(m_actual, BLOCK_SIZE),  // dstNzC0Stride
+                                      1,                              // dstNzNStride
+                                      0                               // dstNzMatrixStride, unused if nd_num=1
       );
     }
   }
 
-  __force_inline__ __aicore__ void LoadB(__cbuf__ T *__restrict__ dst, __gm__ T *__restrict__ src, int64_t kidx, int64_t nidx) {
+  __force_inline__ __aicore__ void LoadB(__cbuf__ T *__restrict__ dst, __gm__ T *__restrict__ src, int64_t kidx,
+                                         int64_t nidx, bool if_tail_n, uint64_t k_actual) {
     // load GM to L1: ND -> zN
+    uint64_t n_actual = if_tail_n ? tail_n0 : n0;
     if (trans_b) {
-      copy_gm_to_cbuf_multi_nd2nz_b16(
-        dst,
-        src + nidx * n0 * k + kidx * k0,
-        0,                                 // sid
-        1,                                 // ndNum
-        n0,                                // nValue
-        k0,                                // dValue
-        0,                                 // srcNdMatrixStride, unused if nd_num=1
-        k,                                 // srcDValue
-        n0,                                // dstNzC0Stride
-        1,                                 // dstNzNStride
-        0                                  // dstNzMatrixStride, unused if nd_num=1
+      copy_gm_to_cbuf_multi_nd2nz_b16(dst, src + nidx * n0 * k + kidx * k0,
+                                      0,                              // sid
+                                      1,                              // ndNum
+                                      n_actual,                       // nValue
+                                      k_actual,                       // dValue
+                                      0,                              // srcNdMatrixStride, unused if nd_num=1
+                                      k,                              // srcDValue
+                                      RoundUp(n_actual, BLOCK_SIZE),  // dstNzC0Stride
+                                      1,                              // dstNzNStride
+                                      0                               // dstNzMatrixStride, unused if nd_num=1
       );
     } else {
-      copy_gm_to_cbuf_multi_nd2nz_b16(
-        dst,
-        src + kidx * k0 * n + nidx * n0,
-        0,                                 // sid
-        1,                                 // ndNum
-        k0,                                // nValue
-        n0,                                // dValue
-        0,                                 // srcNdMatrixStride, unused if nd_num=1
-        n,                                 // srcDValue
-        k0,                                // dstNzC0Stride
-        1,                                 // dstNzNStride
-        0                                  // dstNzMatrixStride, unused if nd_num=1
+      copy_gm_to_cbuf_multi_nd2nz_b16(dst, src + kidx * k0 * n + nidx * n0,
+                                      0,                              // sid
+                                      1,                              // ndNum
+                                      k_actual,                       // nValue
+                                      n_actual,                       // dValue
+                                      0,                              // srcNdMatrixStride, unused if nd_num=1
+                                      n,                              // srcDValue
+                                      RoundUp(k_actual, BLOCK_SIZE),  // dstNzC0Stride
+                                      1,                              // dstNzNStride
+                                      0                               // dstNzMatrixStride, unused if nd_num=1
       );
     }
   }
 
-  __force_inline__ __aicore__ void LoadL0A(__ca__ T *__restrict__ dst, __cbuf__ T *__restrict__ src, int64_t total_k, int64_t k_part) {
+  __force_inline__ __aicore__ void LoadL0A(__ca__ T *__restrict__ dst, __cbuf__ T *__restrict__ src,
+                                           uint64_t k_part_idx, uint64_t k0_round, uint64_t k_round, bool if_tail_m) {
     // load L1 to L0A: zN -> zZ
+    uint64_t m_round = RoundUp(if_tail_m ? tail_m0 : m0, BLOCK_SIZE);
     if (trans_a) {
-      for (size_t i = 0; i < m0 / BLOCK_SIZE; i++) {
-        load_cbuf_to_ca(
-          dst + i * BLOCK_SIZE * k0 / total_k,
-          src + i * k0 * BLOCK_SIZE + k0 / total_k * k_part * BLOCK_SIZE,
-          0,
-          k0 / total_k / BLOCK_SIZE,       // repeat: number of fractal
-          1,                               // srcstride: number of fractal
-          0,                               // dststride: number of fractal
-          0,
-          true,                            // transpose
-          inc);
+      for (size_t i = 0; i < m_round / BLOCK_SIZE; i++) {
+        load_cbuf_to_ca(dst + i * BLOCK_SIZE * k0_round,
+                        src + i * k_round * BLOCK_SIZE + k0_part_len * k_part_idx * BLOCK_SIZE, 0,
+                        k0_round / BLOCK_SIZE,  // repeat: number of fractal
+                        1,                      // srcstride: number of fractal
+                        0,                      // dststride: number of fractal
+                        0,
+                        true,  // transpose
+                        inc);
       }
     } else {
-      for (size_t i = 0; i < m0 / BLOCK_SIZE; i++) {
-        load_cbuf_to_ca(
-          dst + i * BLOCK_SIZE * k0 / total_k,
-          src + m0 * k0 / total_k * k_part + i * BLOCK_SIZE * BLOCK_SIZE,
-          0,
-          k0 / total_k / BLOCK_SIZE,       // repeat: number of fractal
-          m0 / BLOCK_SIZE,                 // srcstride: number of fractal
-          0,                               // dststride: number of fractal
-          0,
-          false,                           // transpose
-          inc);
+      for (size_t i = 0; i < m_round / BLOCK_SIZE; i++) {
+        load_cbuf_to_ca(dst + i * BLOCK_SIZE * k0_round,
+                        src + m_round * k0_part_len * k_part_idx + i * BLOCK_SIZE * BLOCK_SIZE, 0,
+                        k0_round / BLOCK_SIZE,  // repeat: number of fractal
+                        m_round / BLOCK_SIZE,   // srcstride: number of fractal
+                        0,                      // dststride: number of fractal
+                        0,
+                        false,  // transpose
+                        inc);
       }
     }
   }
 
-  __force_inline__ __aicore__ void LoadL0B(__cb__ T *__restrict__ dst, __cbuf__ T *__restrict__ src, int64_t total_k, int64_t k_part) {
+  __force_inline__ __aicore__ void LoadL0B(__cb__ T *__restrict__ dst, __cbuf__ T *__restrict__ src,
+                                           uint64_t k_part_idx, uint64_t k0_round, uint64_t k_round, bool if_tail_n) {
     // load L1 to L0A: zN -> nZ
+    uint64_t n_round = RoundUp(if_tail_n ? tail_n0 : n0, BLOCK_SIZE);
     if (trans_b) {
-      load_cbuf_to_cb(
-        dst,
-        src + k_part * k0 / total_k * n0,
-        0,
-        k0 / total_k * n0 / BLOCK_SIZE / BLOCK_SIZE, // repeat: number of fractal
-        1,                                 // srcStride: number of fractal
-        0,                                 // dstStride: number of fractal
-        0,
-        false,                             // transpose
-        inc);
+      load_cbuf_to_cb(dst, src + k_part_idx * k0_part_len * n_round, 0,
+                      k0_round * n_round / BLOCK_SIZE / BLOCK_SIZE,  // repeat: number of fractal
+                      1,                                             // srcStride: number of fractal
+                      0,                                             // dstStride: number of fractal
+                      0,
+                      false,  // transpose
+                      inc);
     } else {
-      for (size_t i = 0; i < k0 / total_k / BLOCK_SIZE; i++) {
-        load_cbuf_to_cb(
-          dst + i * BLOCK_SIZE * n0,
-          src + (k0 / total_k * k_part + i * BLOCK_SIZE) * BLOCK_SIZE,
-          0,
-          n0 / BLOCK_SIZE,                 // repeat: number of fractal
-          k0 / BLOCK_SIZE,                 // srcStride: number of fractal
-          0,                               // dstStride: number of fractal
-          0,
-          true,                            // transpose
-          inc);
+      for (size_t i = 0; i < k0_round / BLOCK_SIZE; i++) {
+        load_cbuf_to_cb(dst + i * BLOCK_SIZE * n_round, src + (k0_part_len * k_part_idx + i * BLOCK_SIZE) * BLOCK_SIZE,
+                        0,
+                        n_round / BLOCK_SIZE,  // repeat: number of fractal
+                        k_round / BLOCK_SIZE,  // srcStride: number of fractal
+                        0,                     // dstStride: number of fractal
+                        0,
+                        true,  // transpose
+                        inc);
       }
     }
   }
 
-  __force_inline__ __aicore__ void Mad(__cc__ float *__restrict__ c, __ca__ T *__restrict__ a, __cb__ T *__restrict__ b, bool init_c, uint8_t unit_flag) {
-    mad(
-      c,
-      a,
-      b,
-      m0,               // m
-      k0_part_len,      // k
-      n0,               // n
-      unit_flag,        // unitFlag
-      0,                // kDirectionAlign
-      0,                // cmatrixSource
-      init_c            // cmatrixInitVal
+  __force_inline__ __aicore__ void Mad(__cc__ float *__restrict__ c, __ca__ T *__restrict__ a, __cb__ T *__restrict__ b,
+                                       uint64_t k0_actual, bool init_c, bool if_tail_m, bool if_tail_n,
+                                       uint8_t unit_flag) {
+    mad(c, a, b,
+        if_tail_m ? tail_m0 : m0,  // m
+        k0_actual,                 // k
+        if_tail_n ? tail_n0 : n0,  // n
+        unit_flag,                 // unitFlag
+        0,                         // kDirectionAlign
+        0,                         // cmatrixSource
+        init_c                     // cmatrixInitVal
     );
   }
 
@@ -193,20 +191,20 @@ class MatMul {
     static constexpr QuantMode_t type = F322BF16;
   };
 
-  __force_inline__ __aicore__ void StoreC(__gm__ T *__restrict__ dst, __cc__ float *__restrict__ c, int64_t midx, int64_t nidx, uint8_t unit_flag) {
-    copy_matrix_cc_to_gm(
-      dst + midx * m0 * n + nidx * n0,        // dst
-      c,                                      // src
-      0,                                      // sid
-      n0,                                     // NSize
-      m0,                                     // MSize
-      n,                                      // dstStride_dst_D
-      m0,                                     // srcStride
-      unit_flag,                              // UnitFlagMode
-      (QuantMode_t)QuantPRE<T>::type,         // QuantPRE
-      0,                                      // ReLUPRE
-      false,                                  // channelSplit
-      true                                    // NZ2ND_EN
+  __force_inline__ __aicore__ void StoreC(__gm__ T *__restrict__ dst, __cc__ float *__restrict__ c, int64_t midx,
+                                          int64_t nidx, bool if_tail_m, bool if_tail_n, uint8_t unit_flag) {
+    copy_matrix_cc_to_gm(dst + midx * m0 * n + nidx * n0,                // dst
+                         c,                                              // src
+                         0,                                              // sid
+                         if_tail_n ? tail_n0 : n0,                       // NSize
+                         if_tail_m ? tail_m0 : m0,                       // MSize
+                         n,                                              // dstStride_dst_D
+                         if_tail_m ? RoundUp(tail_m0, BLOCK_SIZE) : m0,  // srcStride
+                         unit_flag,                                      // UnitFlagMode
+                         (QuantMode_t)QuantPRE<T>::type,                 // QuantPRE
+                         0,                                              // ReLUPRE
+                         false,                                          // channelSplit
+                         true                                            // NZ2ND_EN
     );
   }
 
@@ -215,33 +213,32 @@ class MatMul {
       uint32_t tile_block_loop = (m_loop + swizzle_cnt - 1) / swizzle_cnt;
       uint32_t tile_block_idx = tile / (swizzle_cnt * n_loop);
       uint32_t in_tile_block_idx = tile - tile_block_idx * (swizzle_cnt * n_loop);
-
       uint32_t n_row = swizzle_cnt;
       if (tile_block_idx == tile_block_loop - 1) {
-          n_row = m_loop - swizzle_cnt * tile_block_idx;
+        n_row = m_loop - swizzle_cnt * tile_block_idx;
       }
       midx = tile_block_idx * swizzle_cnt + in_tile_block_idx % n_row;
       nidx = in_tile_block_idx / n_row;
       if (tile_block_idx % 2 != 0) {
-          nidx = n_loop - nidx - 1;
+        nidx = n_loop - nidx - 1;
       }
     } else {
       uint32_t tile_block_loop = (n_loop + swizzle_cnt - 1) / swizzle_cnt;
       uint32_t tile_block_idx = tile / (swizzle_cnt * m_loop);
       uint32_t in_tile_block_idx = tile - tile_block_idx * (swizzle_cnt * m_loop);
-
       uint32_t n_col = swizzle_cnt;
       if (tile_block_idx == tile_block_loop - 1) {
-          n_col = n_loop - swizzle_cnt * tile_block_idx;
+        n_col = n_loop - swizzle_cnt * tile_block_idx;
       }
       midx = in_tile_block_idx / n_col;
       nidx = tile_block_idx * swizzle_cnt + in_tile_block_idx % n_col;
       if (tile_block_idx % 2 != 0) {
-          midx = m_loop - midx - 1;
+        midx = m_loop - midx - 1;
       }
     }
   }
   uint64_t n_loop, m_loop;
+  uint64_t tail_m0, tail_n0;
   uint64_t k0_part_len;
   uint64_t m, n, k;
   uint64_t m0, n0, k0;
@@ -259,22 +256,22 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
   set_nd_para(config);
   M mat(op);
   uint64_t batch_offset = 0;
-  __gm__ T *__restrict__ gm_a = reinterpret_cast<__gm__ T*>(op->gm_a + batch_offset);
-  __gm__ T *__restrict__ gm_b = reinterpret_cast<__gm__ T*>(op->gm_b + batch_offset);
-  __gm__ T *__restrict__ gm_c = reinterpret_cast<__gm__ T*>(op->gm_c + batch_offset);
+  __gm__ T *__restrict__ gm_a = reinterpret_cast<__gm__ T *>(op->gm_a + batch_offset);
+  __gm__ T *__restrict__ gm_b = reinterpret_cast<__gm__ T *>(op->gm_b + batch_offset);
+  __gm__ T *__restrict__ gm_c = reinterpret_cast<__gm__ T *>(op->gm_c + batch_offset);
   int64_t offset = (op->m0 * op->k0 * sizeof(T) + 256 - 1) / 256 * 256;  // TODO: int8 is 512
-  __cbuf__ T *__restrict__ l1a = reinterpret_cast<__cbuf__ T*>(0);
-  __cbuf__ T *__restrict__ l1b = reinterpret_cast<__cbuf__ T*>(offset);
-  __cbuf__ T *__restrict__ n_l1a = reinterpret_cast<__cbuf__ T*>(L1_PINGPONG_BUFFER_SIZE);
+  __cbuf__ T *__restrict__ l1a = reinterpret_cast<__cbuf__ T *>(0);
+  __cbuf__ T *__restrict__ l1b = reinterpret_cast<__cbuf__ T *>(offset);
+  __cbuf__ T *__restrict__ n_l1a = reinterpret_cast<__cbuf__ T *>(L1_PINGPONG_BUFFER_SIZE);
   __cbuf__ T *__restrict__ n_l1b = n_l1a + offset / sizeof(T);
-  __ca__ T *__restrict__ l0a_base = reinterpret_cast<__ca__ T*>(0);
-  __cb__ T *__restrict__ l0b_base = reinterpret_cast<__cb__ T*>(0);
-  __ca__ T *__restrict__ l0a_next = reinterpret_cast<__ca__ T*>(L0_PINGPONG_BUFFER_SIZE);
-  __cb__ T *__restrict__ l0b_next = reinterpret_cast<__cb__ T*>(L0_PINGPONG_BUFFER_SIZE);
+  __ca__ T *__restrict__ l0a_base = reinterpret_cast<__ca__ T *>(0);
+  __cb__ T *__restrict__ l0b_base = reinterpret_cast<__cb__ T *>(0);
+  __ca__ T *__restrict__ l0a_next = reinterpret_cast<__ca__ T *>(L0_PINGPONG_BUFFER_SIZE);
+  __cb__ T *__restrict__ l0b_next = reinterpret_cast<__cb__ T *>(L0_PINGPONG_BUFFER_SIZE);
   int64_t k_loop = (op->k + op->k0 - 1) / op->k0;
-  int64_t k_part_loop = (op->k0 + mat.k0_part_len - 1) / mat.k0_part_len;
+  uint64_t k_actual = (1 == k_loop) ? op->k : op->k0;
   int64_t pingpong = 1;
-  //if (op->forward_fusion) { wait_flag_dev(flag_id); }
+  // if (op->forward_fusion) { wait_flag_dev(flag_id); }
   set_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
   set_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID1);
   set_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID2);
@@ -282,65 +279,78 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
   for (uint64_t tile = block_idx; tile < tile_end; tile += block_num) {
     __cc__ float *__restrict__ l0c = reinterpret_cast<__cc__ float *>((uintptr_t)0);
     int64_t midx, nidx;
+    bool if_tail_m, if_tail_n;
     mat.TileMap(tile, midx, nidx);
+    mat.IfTailM(midx, if_tail_m);
+    mat.IfTailN(nidx, if_tail_n);
     if (tile == block_idx) {
       auto event_id = pingpong ? EVENT_ID0 : EVENT_ID1;
       wait_flag(PIPE_MTE1, PIPE_MTE2, event_id);
-      mat.LoadA(l1a, gm_a, midx, 0);
+      mat.LoadA(l1a, gm_a, midx, 0, if_tail_m, k_actual);
       set_flag(PIPE_MTE2, PIPE_MTE1, event_id);
       wait_flag(PIPE_MTE1, PIPE_MTE2, event_id + 2);
-      mat.LoadB(l1b, gm_b, 0, nidx);
+      mat.LoadB(l1b, gm_b, 0, nidx, if_tail_n, k_actual);
       set_flag(PIPE_MTE2, PIPE_MTE1, event_id + 2);
     }
-    for (uint64_t k = 0; k < k_loop; ++k) {
+    for (uint64_t kidx = 0; kidx < k_loop; ++kidx) {
       auto event_id = pingpong ? EVENT_ID0 : EVENT_ID1;
       auto event_id_next = pingpong ? EVENT_ID1 : EVENT_ID0;
-      if (k < k_loop - 1) {
+      if (kidx < k_loop - 1) {
+        uint32_t k_actual_next = (kidx + 1 == k_loop - 1) ? (op->k - (kidx + 1) * op->k0) : op->k0;
         wait_flag(PIPE_MTE1, PIPE_MTE2, event_id_next);
-        mat.LoadA(n_l1a, gm_a, midx, k + 1);
+        mat.LoadA(n_l1a, gm_a, midx, kidx + 1, if_tail_m, k_actual_next);
         set_flag(PIPE_MTE2, PIPE_MTE1, event_id_next);
         wait_flag(PIPE_MTE1, PIPE_MTE2, event_id_next + 2);
-        mat.LoadB(n_l1b, gm_b, k + 1, nidx);
+        mat.LoadB(n_l1b, gm_b, kidx + 1, nidx, if_tail_n, k_actual_next);
         set_flag(PIPE_MTE2, PIPE_MTE1, event_id_next + 2);
       } else if (tile + block_num < tile_end) {
         int64_t n_midx, n_nidx;
+        bool if_tail_m_next, if_tail_n_next;
         mat.TileMap(tile + block_num, n_midx, n_nidx);
+        mat.IfTailM(n_midx, if_tail_m_next);
+        mat.IfTailN(n_nidx, if_tail_n_next);
         wait_flag(PIPE_MTE1, PIPE_MTE2, event_id_next);
-        mat.LoadA(n_l1a, gm_a, n_midx, 0);
+        mat.LoadA(n_l1a, gm_a, n_midx, 0, if_tail_m_next, k_actual);
         set_flag(PIPE_MTE2, PIPE_MTE1, event_id_next);
         wait_flag(PIPE_MTE1, PIPE_MTE2, event_id_next + 2);
-        mat.LoadB(n_l1b, gm_b, 0, n_nidx);
+        mat.LoadB(n_l1b, gm_b, 0, n_nidx, if_tail_n_next, k_actual);
         set_flag(PIPE_MTE2, PIPE_MTE1, event_id_next + 2);
       }
       set_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
       set_flag(PIPE_M, PIPE_MTE1, EVENT_ID1);
-      for (int64_t k_part = 0; k_part < k_part_loop; ++k_part) { // TODO: double buffer
-        __ca__ T *__restrict__ l0a = (k_part & 1) ? l0a_next : l0a_base;
-        __cb__ T *__restrict__ l0b = (k_part & 1) ? l0b_next : l0b_base;
-        auto mte1_mad_event_id = (k_part & 1) ? EVENT_ID1 : EVENT_ID0;
-        if (k_part == 0) {
+      k_actual = (kidx == k_loop - 1) ? (op->k - kidx * op->k0) : op->k0;
+      uint64_t k_round = RoundUp(k_actual, BLOCK_SIZE);
+      int64_t k_part_loop = (k_actual + mat.k0_part_len - 1) / mat.k0_part_len;
+      for (int64_t k_part_idx = 0; k_part_idx < k_part_loop; ++k_part_idx) {  // TODO: double buffer
+        __ca__ T *__restrict__ l0a = (k_part_idx & 1) ? l0a_next : l0a_base;
+        __cb__ T *__restrict__ l0b = (k_part_idx & 1) ? l0b_next : l0b_base;
+        uint64_t k0_round = (k_part_idx == k_part_loop - 1) ? k_round - k_part_idx * mat.k0_part_len : mat.k0_part_len;
+        uint64_t k0_actual =
+          (k_part_idx == k_part_loop - 1) ? k_actual - k_part_idx * mat.k0_part_len : mat.k0_part_len;
+        auto mte1_mad_event_id = (k_part_idx & 1) ? EVENT_ID1 : EVENT_ID0;
+        if (k_part_idx == 0) {
           wait_flag(PIPE_MTE2, PIPE_MTE1, event_id);
         }
         wait_flag(PIPE_M, PIPE_MTE1, mte1_mad_event_id);
-        mat.LoadL0A(l0a, l1a, k_part_loop, k_part);
-        if (k_part == k_part_loop - 1) {
+        mat.LoadL0A(l0a, l1a, k_part_idx, k0_round, k_round, if_tail_m);
+        if (k_part_idx == k_part_loop - 1) {
           set_flag(PIPE_MTE1, PIPE_MTE2, event_id);
         }
-        if (k_part == 0) {
+        if (k_part_idx == 0) {
           wait_flag(PIPE_MTE2, PIPE_MTE1, event_id + 2);
         }
-        mat.LoadL0B(l0b, l1b, k_part_loop, k_part);
-        if (k_part == k_part_loop - 1) {
+        mat.LoadL0B(l0b, l1b, k_part_idx, k0_round, k_round, if_tail_n);
+        if (k_part_idx == k_part_loop - 1) {
           set_flag(PIPE_MTE1, PIPE_MTE2, event_id + 2);
         }
         set_flag(PIPE_MTE1, PIPE_M, mte1_mad_event_id);
         wait_flag(PIPE_MTE1, PIPE_M, mte1_mad_event_id);
-        bool init_c = (k == 0 && k_part == 0);
+        bool init_c = (kidx == 0 && k_part_idx == 0);
         uint8_t unit_flag = 0b10;  // do not allow reading from L0C
-        if (k == k_loop - 1 && k_part == k_part_loop - 1) {
+        if (k == k_loop - 1 && k_part_idx == k_part_loop - 1) {
           unit_flag = 0b11;  // allow reading from L0C
         }
-        mat.Mad(l0c, l0a, l0b, init_c, unit_flag);
+        mat.Mad(l0c, l0a, l0b, k0_actual, init_c, if_tail_m, if_tail_n);
         pipe_barrier(PIPE_M);
         set_flag(PIPE_M, PIPE_MTE1, mte1_mad_event_id);
       }
@@ -351,8 +361,8 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
       Swap(l1b, n_l1b);
     }
     uint8_t unit_flag = 0b11;
-    mat.StoreC(gm_c, l0c, midx, nidx, unit_flag);
-    //if (op->post_fusion) { ffts_cross_core_sync(MTE3, inner_group);}
+    mat.StoreC(gm_c, l0c, midx, nidx, if_tail_m, if_tail_n, unit_flag);
+    // if (op->post_fusion) { ffts_cross_core_sync(MTE3, inner_group);}
   }
   wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
   wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID1);
@@ -360,21 +370,21 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
   wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID3);
 }
 
-extern "C"  __global__ [aicore] void vmain_mix_aic(uint64_t config) {
-  __gm__ uint8_t * base_addr = (__gm__ uint8_t*)(get_para_base());
+extern "C" __global__[aicore] void vmain_mix_aic(uint64_t config) {
+  __gm__ uint8_t *base_addr = (__gm__ uint8_t *)(get_para_base());
   uint64_t last_tile = config >> 40;
   uint64_t tile_per_block = (last_tile + block_num) / block_num;
   uint64_t tile_end = last_tile + 1;
-  __gm__ vCubeOp *__restrict__ op = reinterpret_cast<__gm__ vCubeOp*>(base_addr + sizeof(uint64_t));
-  switch (op->dtype)
-  {
+  __gm__ vCubeOp *__restrict__ op = reinterpret_cast<__gm__ vCubeOp *>(base_addr + sizeof(uint64_t));
+  switch (op->dtype) {
     case vCubeOp::FP16:
       CutMKN<MatMul<half>, half>(op, tile_end);
       break;
     case vCubeOp::BF16:
       CutMKN<MatMul<bfloat16_t>, bfloat16_t>(op, tile_end);
       break;
-    default: break;
+    default:
+      break;
   }
 
   pipe_barrier(PIPE_ALL);

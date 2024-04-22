@@ -1368,7 +1368,7 @@ void CubeOp::Tile(vCubeOp *op) {
     op->k0 = RoundDown(op->k0, CONST_512);
   }
   if (op->k0 > op->k) {
-    op->k0 = op->k;
+    op->k0 = RoundUp(op->k, BLOCK_SIZE);
   }
 }
 
@@ -1487,7 +1487,10 @@ void MixKernel::DumpKernel(std::ostringstream &oss) {
   dump_nd(cube_op_->lhs_->nd_);
   oss << ", %" << cube_op_->rhs_->index_;
   dump_nd(cube_op_->rhs_->nd_);
-  oss << ")\n// post_fusion" << std::endl;
+  oss << ") // ";
+  oss << "block_dim: " << cube_op_->block_dim_;
+  oss << ", core_loop: " << cube_op_->core_loop_;
+  oss << "\n// post_fusion" << std::endl;
   post_fusion_->DumpKernel(oss);
   oss << std::endl;
   oss << "}";
