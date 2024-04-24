@@ -347,10 +347,10 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
         wait_flag(PIPE_MTE1, PIPE_M, mte1_mad_event_id);
         bool init_c = (kidx == 0 && k_part_idx == 0);
         uint8_t unit_flag = 0b10;  // do not allow reading from L0C
-        if (k == k_loop - 1 && k_part_idx == k_part_loop - 1) {
+        if (kidx == k_loop - 1 && k_part_idx == k_part_loop - 1) {
           unit_flag = 0b11;  // allow reading from L0C
         }
-        mat.Mad(l0c, l0a, l0b, k0_actual, init_c, if_tail_m, if_tail_n);
+        mat.Mad(l0c, l0a, l0b, k0_actual, init_c, if_tail_m, if_tail_n, unit_flag);
         pipe_barrier(PIPE_M);
         set_flag(PIPE_M, PIPE_MTE1, mte1_mad_event_id);
       }
