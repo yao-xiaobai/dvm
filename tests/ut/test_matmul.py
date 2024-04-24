@@ -43,4 +43,4 @@ def test_matmul_unalign(trans, shape_a, shape_b):
     b = t.load(g1)
     c = t.matmul(a, b, trans[0], trans[1])
     t.store_expect(c, expect)
-    assert (t.run_check(True))
+    assert (t.run_check())
