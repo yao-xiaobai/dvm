@@ -2,6 +2,7 @@ import numpy as np
 import dvm
 import pytest
 from dvm.tester import Tester
+from dvm import bfloat16
 
 
 @pytest.mark.mix
@@ -54,3 +55,17 @@ def test_matmul_post_fusion():
     c = t.unary("Sqrt", c)
     o = t.store(c)
     assert (t.run_check())
+
+@pytest.mark.mix
+@pytest.mark.skipif(dvm.device.arch() == "AscendC100", reason="matmul not support 910a")
+@pytest.mark.parametrize('trans', [[False, False]])
+def test_matmul_bfloat16(trans):
+    t = Tester("mix")
+    g0 = np.random.normal(0, 1, [1024, 1024]).astype(bfloat16)
+    g1 = np.random.normal(0, 1, [1024, 1024]).astype(bfloat16)
+    expect = np.matmul(g0 if not trans[0] else g0.transpose(), g1 if not trans[1] else g1.transpose())
+    a = t.load(g0)
+    b = t.load(g1)
+    c = t.matmul(a, b, trans[0], trans[1])
+    t.store_expect(c, expect)
+    assert (t.run_check(True))

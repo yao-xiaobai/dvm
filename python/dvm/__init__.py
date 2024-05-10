@@ -16,3 +16,4 @@
 """ dvm python """
 from ._dvm_py import Kernel
 from ._dvm_py import Device as device
+from ._dvm_py import bfloat16

@@ -16,9 +16,11 @@
 import pytest
 import numpy as np
 from dvm.tester import Tester
+from dvm import bfloat16
 
 @pytest.mark.parametrize('type1, type2, eps', [(np.float16, np.float32, 1e-3), (np.float32, np.float16, 1e-3),
-                                               (np.float16, np.int32, 0), (np.int32, np.float32, 1e-5), (np.int32, np.float16, 1e-3)])
+                                               (np.float16, np.int32, 0), (np.int32, np.float32, 1e-5),
+                                               (np.int32, np.float16, 1e-3), (np.float32, bfloat16, 1e-3)])
 def test_cast(type1, type2, eps):
     t = Tester()
     a = np.random.normal(0, 100, [1024, 32]).astype(type1)
@@ -29,7 +31,8 @@ def test_cast(type1, type2, eps):
     t.store_expect(z, a.astype(type2), eps)
     assert (t.run_check())
 
-@pytest.mark.parametrize('type1, type2, eps', [(np.float16, np.float32, 1e-3), (np.float32, np.float16, 1e-3)])
+@pytest.mark.parametrize('type1, type2, eps', [(np.float16, np.float32, 1e-3), (np.float32, np.float16, 1e-3),
+                                               (bfloat16, np.float32, 1e-3)])
 def test_cast_binary(type1, type2, eps):
     t = Tester()
     a = np.full([32, 32], 0.5, type1)

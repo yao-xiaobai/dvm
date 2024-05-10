@@ -19,7 +19,9 @@
 #include "pybind11/numpy.h"
 #include "pybind11/pybind11.h"
 #include "pybind11/stl.h"
+#include "pybind11/detail/common.h"
 #include "acl/acl_rt.h"
+#include "bfloat16/bfloat16_api.hpp"
 #include "kernel.h"
 #include "pybind_api.h"
 
@@ -41,12 +43,12 @@ static int64_t GetTimeX() {
 
 DType StringToTypeID(const std::string type) {
   const static std::unordered_map<std::string, DType> map = {
-    {"float32", DType::kFloat32}, {"float16", DType::kFloat16}, {"bool", DType::kInt8}, {"int32", DType::kInt32}};
+    {"float32", DType::kFloat32}, {"float16", DType::kFloat16}, {"bfloat16", DType::kBFloat16}, {"bool", DType::kInt8}, {"int32", DType::kInt32}};
   return map.at(type);
 }
 
 std::string GetBufferFormat(const DType type) {
-  const std::string formats[kTypeEnd] = {py::format_descriptor<bool>::format(), "e", "", py::format_descriptor<float>::format(),
+  const std::string formats[kTypeEnd] = {py::format_descriptor<bool>::format(), "e", "E", py::format_descriptor<float>::format(),
                                          py::format_descriptor<int32_t>::format()};
   return formats[type];
 }
@@ -458,6 +460,9 @@ py::object KernelPy::Output(const py::object &store) {
     strides.push_back(stride);
   }
   ASCEND_CALL(aclrtMemcpy(info.host, size, info.dev, size, ACL_MEMCPY_DEVICE_TO_HOST));
+  if(op->type_id_ == DType::kBFloat16){
+    return py::reinterpret_steal<py::object>(PyArray_SimpleNewFromData(ndim, shape.data(), npy_bfloat16, info.host));
+  }
   py::buffer_info buf(info.host, itemsize, GetBufferFormat(op->type_id_), ndim, shape, strides);
   return py::array(py::dtype(buf), buf.shape, buf.strides, buf.ptr, store);
 }
@@ -540,5 +545,14 @@ PYBIND11_MODULE(_dvm_py, m) {
       .def_static("arch", &DevicePy::Arch, "Get system architecture")
       .def_static("core_num", &DevicePy::CoreNum, "Get soc core number")
       .def_static("soc_name", &DevicePy::SocName, "Get soc name");
+
+  // add bfloat16 to dvm module
+  RegisterNumpyBfloat16();
+  Py_INCREF(&bfloat16_type);
+  Py_XINCREF(&NPyBfloat16_Descr);
+  if (PyModule_AddObject(m.ptr(), "bfloat16", (PyObject *)&bfloat16_type) < 0) {
+    Py_DECREF(&bfloat16_type);
+    py::pybind11_fail("Error during initialization: add bfloat16 failed!");
+  }
 }
 }  // namespace dvm

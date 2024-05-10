@@ -17,7 +17,7 @@ import os
 import sys
 import inspect
 import numpy as np
-from ._dvm_py import Kernel, ShapeRef
+from ._dvm_py import Kernel, ShapeRef, bfloat16
 
 class Tester(Kernel):
     __test__ = False
@@ -31,11 +31,17 @@ class Tester(Kernel):
 
     def load(self, shape_arr, dtype=None):
         if dtype is not None:
+            # dtype only used in dynamic scenario
             return Kernel.load(self, shape_arr, dtype)
         dtype = str(shape_arr.dtype)
         shape = list(shape_arr.shape)
         op = Kernel.load(self, shape, dtype)
-        self.input(op, shape_arr)
+        arr = shape_arr
+        if dtype == "bfloat16":
+            # bypass a buffer protocal bug
+            arr = shape_arr.view(dtype=np.float16)
+        print(arr.dtype)
+        self.input(op, arr)
         return op
 
     def slice_load(self, shape_arr, start, size, dtype=None):
@@ -109,6 +115,7 @@ class Tester(Kernel):
             for i in error_ranges:
                 print("[{}, {}]: {}".format(i[0], i[1], i[1] - i[0] + 1))
         out = self.output(store)
+        # out = out.view(dtype=bfloat16)
         if inspect.isfunction(expect):
             if not expect(out):
                 print("********** OUTPUT **********")
@@ -120,8 +127,14 @@ class Tester(Kernel):
                     eps = 1e-5
                 elif out.dtype == np.float16:
                     eps = 1e-3
+                elif out.dtype == bfloat16:
+                    eps = 1e-2
                 else:
                     eps = 0
+            expect = np.array(expect)
+            if expect.dtype == bfloat16:
+                # Numpy promotion does't work with bfloat16
+                expect = expect.astype(np.float32)
             if not np.allclose(out, expect, rtol=eps, atol=eps, equal_nan=True):
                 if verbose:
                     _print_result_diff(out, expect, eps)
