@@ -147,7 +147,7 @@ void BuildDimRounds(const std::vector<int64_t> &round_tile, uint64_t rounds[]) {
 }
 }  // namespace
 
-int64_t NDObject::Size() {
+int64_t NDObject::Size() const {
   return std::accumulate(shape_ref_->data, shape_ref_->data + shape_ref_->size, 1LL, std::multiplies{}) * ITEM_SIZE[type_id_];
 }
 

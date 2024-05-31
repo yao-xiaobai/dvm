@@ -154,3 +154,21 @@ def test_matmul_post_broadcast_fusion_1(shape_a, shape_b):
     expect = np.abs(np_c + zx)
     o = t.store_expect(e, expect, 2e-3)
     assert (t.run_check())
+
+@pytest.mark.mix
+@pytest.mark.skipif(dvm.device.arch() == "AscendC100", reason="matmul not support 910a")
+@pytest.mark.parametrize('shape_a, shape_b', [
+    [[768, 1024], [1024, 10240]],
+])
+def test_matmul_post_cube_inplace(shape_a, shape_b):
+    t = Tester("mix")
+    ax = np.random.normal(0, 1, shape_a).astype(np.float16)
+    bx = np.random.normal(0, 1, shape_b).astype(np.float16)
+    np_c = np.matmul(ax.astype(np.float32), bx.astype(np.float32))
+    a = t.load(ax)
+    b = t.load(bx)
+    c = t.matmul(a, b, False, False)
+    e = t.unary("Abs", c)
+    expect = np.abs(np_c).astype(np.float16)
+    t.store_expect(e, expect, 2e-3)
+    assert (t.run_check())

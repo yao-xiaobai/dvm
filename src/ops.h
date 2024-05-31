@@ -93,7 +93,7 @@ class NDObject {
 
   void UpdateStride(uint64_t simd_width);
 
-  int64_t Size();
+  int64_t Size() const;
   int64_t LeadAlign() const { return strides_[lead_dim_]; }
   uint64_t GetBlocks(int64_t size) const { return (size * ITEM_SIZE[type_id_] + 31) >> 5; }
   ObjectType GetObjectType() const { return obj_id_; }
@@ -122,6 +122,7 @@ class NDAccess : public NDObject {
   NDAccess(uint8_t *gm, NDObject *lhs, DType type_id, ObjectType obj_id) : NDObject(lhs, nullptr, type_id, obj_id), gm_(gm) {}
   uint8_t *gm_;
   uint64_t *reloc_addr_{nullptr};
+  std::vector<uint64_t *> reloc_addr_other_;
 };
 
 class NDLoadDummy : public NDAccess {
@@ -210,6 +211,11 @@ class NDStore : public NDAccess {
   ~NDStore() override;
   void Reloc(void *dst) {
     *reloc_addr_ = reinterpret_cast<uint64_t>(dst);
+    if (!reloc_addr_other_.empty()) {
+      for (auto reloc_addr : reloc_addr_other_) {
+        *reloc_addr = reinterpret_cast<uint64_t>(dst);
+      }
+    }
     if (clear_store_) clear_store_->Reloc(dst);
   }
   void Normalize(std::vector<NDObject*> &run_ops) override {

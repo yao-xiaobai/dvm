@@ -1500,13 +1500,27 @@ uint64_t MixKernel::UpdateReloc() {
   } else {
     uint64_t *new_base = reinterpret_cast<uint64_t*>(code_.data_ + sizeof(vCubeOp));
     uint64_t *old_base = reinterpret_cast<uint64_t*>(post_fusion_->code_.data_);
-    workspace += cube_op_->output_->Size();
-    NDAccess* load = static_cast<NDAccess*>(cube_op_->output_);
-    reloc_workspaces_.emplace_back(std::make_pair(new_base + (load->reloc_addr_ - old_base), 0));
-    reloc_workspaces_.emplace_back(std::make_pair(&op->gm_c, 0));
-    for (auto op :  post_fusion_->objects_) {
-      if (op->Pipe() != V_PIPE_SIMD) {
-        auto io = static_cast<NDAccess*>(op);
+    bool cube_inplace_ = false;
+    NDAccess *load = static_cast<NDAccess *>(cube_op_->output_);
+    for (auto post_op : post_fusion_->objects_) {
+      if (post_op->Pipe() == V_PIPE_STORE) {
+        if (cube_op_->output_->Size() == post_op->Size()) {
+          auto io = static_cast<NDAccess *>(post_op);
+          io->reloc_addr_other_.emplace_back(&op->gm_c);
+          io->reloc_addr_other_.emplace_back(new_base + (load->reloc_addr_ - old_base));
+          cube_inplace_ = true;
+          break;
+        }
+      }
+    }
+    if (!cube_inplace_) {
+      workspace += cube_op_->output_->Size();
+      reloc_workspaces_.emplace_back(std::make_pair(new_base + (load->reloc_addr_ - old_base), 0));
+      reloc_workspaces_.emplace_back(std::make_pair(&op->gm_c, 0));
+    }
+    for (auto post_op : post_fusion_->objects_) {
+      if (post_op->Pipe() != V_PIPE_SIMD) {
+        auto io = static_cast<NDAccess *>(post_op);
         io->reloc_addr_ = new_base + (io->reloc_addr_ - old_base);
       }
     }
