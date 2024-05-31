@@ -1576,15 +1576,14 @@ uint64_t StagesKernel::CodeGen() {
   uint64_t code_size = ffts_size;
   code_.target_ = Code::kTargetMix;
   code_.block_dim_ = 0;
+  size_t ii =0
+  std::vector<int64_t> stage_stores_sizes(stage_.size(), 0);
+  std::vector<int64_t> stage_workspace_sizes(stage_.size(), 0);
   for (auto &s : stages_) {
     auto workspace = s->kernel->CodeGen();
-    if (workspace > 0) {
-      s->ws_offset = ws_size;
-      ws_size += workspace;
-    }
+    stage_workspace_sizes[ii] = workspace;
     for (auto op : s->stage_stores) {
-      SetStageStoreWorkspace(op, ws_size);
-      ws_size += get_tensor_size(op);
+      stage_stores_sizes[ii] += get_tensor_size(op);
     }
     s->code_offset = code_size;
     auto &stage_code = s->kernel->code_;
@@ -1598,7 +1597,75 @@ uint64_t StagesKernel::CodeGen() {
     if (!stage_code.atomic_clean_.empty()) {
       for (auto ac : stage_code.atomic_clean_) code_.atomic_clean_.push_back(ac);
     }
+    ++ii;
   }
+
+  // Get life span of all stage_stores, 
+  std::vector<std::vector<size_t>> free_stage_stores;
+  // ....
+  // Linear scan
+  std::vector<int64_t> intervals;
+  std::vector<size_t> store_idx(stage_.size());
+  std::unordered_set<size_t> available_intervals;
+  for(size_t i=0;i<stages_.size();i++){
+    if(available_intervals.empty()){
+      // add a new interval
+      // ...
+    }else{
+      // get a available interval
+      auto idx = available_intervals.pop();
+      // expand interval if necessary.
+      if(interval[idx] < stage_stores_sizes[i]){
+        interval[idx] = stage_stores_sizes[i];
+      }
+      store_idx[i] = idx;
+    }
+    // release unused stage_store if any
+    for(auto idx:free_stage_stores[i]){
+      available_intervals.push()
+    }
+  }
+
+  //  an example with 6 stages:
+  //  note:
+  //      /***/ : workspace used by kernel workspace
+  //      /%%%/ : workspace used by kernel stage_store
+  //      x-axis is time
+  //      y-axis is workspace
+  //
+  //                     current time
+  //                       |
+  //                       V
+  //                    |*****|
+  //  |*****|     |*****|*****|
+  //  |*****|*****|%%%%%%%%%%%%%%%%%|*****|---------->   current_store_size
+  //  |*****|*****|%%%%%%%%%%%%%%%%%|*****|
+  //  |*****|%%%%%%%%%%%|           |*****|
+  //  |%%%%%%%%%%%%%%%%%%%%%%%|%%%%%%%%%%%|
+
+  uint64_t current_store_size=0;
+  std::vector<int64_t> interval_starts(intervals.size(), 0);
+  int64_t accumulate = 0;
+  for(auto i = 0;i<interval.size();++i){
+    interval_starts[i] = accumulate;
+    accumulate += intervals[i];
+  }
+
+  // allocate workspace
+  for(size_t i =0;i<stage_.size();++i){
+    auto &s = stages_[i];
+    auto start = interval_starts[i];
+    for(auto op : s->stage_stores){
+      SetStageStoreWorkspace(op, start);
+      start += get_tensor_size(op);
+    }
+    current_store_size = max(curren_store_size, start);
+    s->ws_offset = current_store_size;
+    ws_size = max(ws_size, stage_workspace_sizes[i]);
+    // if any unused stage_store, refresh current_store_size
+    // ...
+  }
+
   // link
   code_.Alloc(code_size);
   code_.data_size_ = code_size;
