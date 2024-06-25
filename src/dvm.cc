@@ -123,6 +123,10 @@ void Kernel::Reset(KernelType type) {
   }
 }
 
+KernelType Kernel::GetKernelType() {
+  return kernel_->KType();
+}
+
 NDObject *Kernel::Load(void *addr, ShapeRef *shape, DType type) {
   auto ktype = kernel_->KType();
   if (ktype == kStaticStages) {
