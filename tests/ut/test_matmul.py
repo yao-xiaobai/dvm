@@ -52,6 +52,7 @@ def test_matmul_post_fusion(shape_a, shape_b):
     a = t.load(ax)
     b = t.load(bx)
     c = t.matmul(a, b, False, False)
+    t.store_expect(c, np_c, 2e-3)
     z = t.load(zx)
     c = t.cast(c, "float32")
     d = t.binary("Add", c, z)

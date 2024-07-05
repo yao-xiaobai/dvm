@@ -220,6 +220,9 @@ class MixKernel : public VKernel {
   void DumpKernel(std::ostringstream &oss, const std::string &indent) override;
 
  protected:
+  void WorkLoad(NDObject *&op);
+  void DirectLoadStore(NDObject *op);
+  const uint32_t LOAD_PENDING = 1;
   VKernelS *post_fusion_{nullptr};
   CubeOp *cube_op_{nullptr};
 };

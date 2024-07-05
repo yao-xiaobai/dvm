@@ -1377,36 +1377,52 @@ MixKernel::~MixKernel() {
   if (cube_op_) delete cube_op_;
 }
 
+void MixKernel::DirectLoadStore(NDObject *op) {
+  WorkLoad(op->lhs_);
+  auto copy_op = new CopyOp(op->lhs_);
+  post_fusion_->Append(copy_op);
+  op->lhs_ = copy_op;
+  post_fusion_->Append(op);
+}
+
+void MixKernel::WorkLoad(NDObject *&op) {
+  if (op == cube_op_) {
+    if (cube_op_->output_ == nullptr) {
+      auto load = new NDSLoad(nullptr, cube_op_->shape_ref_, cube_op_->type_id_);
+      cube_op_->output_ = load;
+      post_fusion_->Append(cube_op_->output_);
+    } else if (!cube_op_->output_->IsLoad()) {
+      auto mm_store = static_cast<NDSStore *>(cube_op_->output_);
+      cube_op_->output_ = nullptr;
+      DirectLoadStore(mm_store);
+    }
+    op = cube_op_->output_;
+  } else if (op->IsLoad() && op->flags_ == LOAD_PENDING) {
+    op->flags_ = 0;
+    post_fusion_->Append(op);
+  }
+}
+
 void MixKernel::Append(NDObject *obj) {
-  const uint32_t LOAD_PENDING = 1;
   if (obj->IsLoad()) {
     obj->flags_ = LOAD_PENDING;
-  } else if (obj->obj_id_ == kCubeOp) {
+  } else if (obj->obj_id_ == kCubeOp ) {
     EXCEPTION_IF(cube_op_ != nullptr, "only one cube op in mix-kernel");
     std::vector<NDObject*> empty_run_ops;
     obj->lhs_->Normalize(empty_run_ops);
     obj->rhs_->Normalize(empty_run_ops);
     cube_op_ = static_cast<CubeOp*>(obj);
     cube_op_->NormalizeCube();
-  } else if (obj->IsStore() && obj->lhs_ == cube_op_) {
-    cube_op_->output_ = static_cast<NDAccess*>(obj);
+  } else if (obj->IsStore() && obj->lhs_ == cube_op_ ) {
+    if (post_fusion_ == nullptr) {
+      cube_op_->output_ = static_cast<NDAccess *>(obj);
+    } else {
+      DirectLoadStore(obj);
+    }
   } else {
     if (post_fusion_ == nullptr) {
       post_fusion_ = new VKernelS();
     }
-    auto WorkLoad = [this](NDObject *&op) {
-      if (op == cube_op_) {
-        if (cube_op_->output_ == nullptr) {
-          auto load = new NDSLoad(nullptr, cube_op_->shape_ref_, cube_op_->type_id_);
-          cube_op_->output_ = load;
-          post_fusion_->Append(cube_op_->output_);
-        }
-        op = cube_op_->output_;
-      } else if (op->IsLoad() && op->flags_ == LOAD_PENDING) {
-        op->flags_ = 0;
-        post_fusion_->Append(op);
-      }
-    };
     if (obj->lhs_) {
       WorkLoad(obj->lhs_);
       if (obj->rhs_) {
