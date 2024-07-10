@@ -204,8 +204,7 @@ std::vector<NDObject *> ReorderObjectsHeuristic(BasicBlock &bb) {
     if (!obj->rhs_->IsLoad()) {
       ++res;
     }
-    if (obj->GetObjectType() == ObjectType::kSelect &&
-        !reinterpret_cast<SelectOp *>(obj)->cond_->IsLoad()) {
+    if (obj->GetObjectType() == ObjectType::kSelect && !reinterpret_cast<SelectOp *>(obj)->cond_->IsLoad()) {
       ++res;
     }
     return res;
@@ -410,8 +409,8 @@ void BasicBlockContext::Erase(NDObject *object) {
         }
         break;
       }
-      idx = edges_[idx].next;
       last = idx;
+      idx = edges_[idx].next;
     }
     ASSERT(idx != -1);
   }
@@ -947,5 +946,69 @@ void EliminateReshape(BasicBlock &bb) {
   }
 }
 
-std::vector<Pass> passes = {&EliminateReshape, &CompactPeakLiveness, &ReorderLoad, &ReorderStore, &InsertRemovePad};
+void AggregateNodes(std::vector<std::vector<NDObject *>> &collections, NDObject *user, int compare_type) {
+  for (auto &s : collections) {
+    if ((compare_type == 0 && s[0]->nd_ == user->nd_) || (compare_type == 1 && s[0]->type_id_ == user->type_id_)) {
+      s.emplace_back(user);
+      return;
+    }
+  }
+  collections.push_back({user});
+}
+
+bool ProcessFusing(std::vector<std::vector<NDObject *>> &collection, BasicBlock &bb) {
+  auto &context = bb.context();
+  bool no_change = true;
+  for (auto &s : collection) {
+    if (s.size() > 1) {
+      no_change = false;
+      auto pre = s.back();
+      for (auto it = s.rbegin() + 1; it != s.rend(); ++it) {
+        auto op = *it;
+        for (auto succ : GetSuccs(op, bb)) {
+          auto &input_ref = GetInputRef(succ, op);
+          input_ref = pre;
+          context.AddUser(pre, succ);
+        }
+        bb.Erase(BasicBlock::iterator(op));
+        context.Erase(op);
+      }
+    }
+  }
+  return no_change;
+}
+
+void CommonSubexpressionElimination(BasicBlock &bb) {
+  for (auto iter = bb.begin(); iter != bb.end();) {
+    std::vector<std::vector<NDObject *>> common_Broadcast;
+    std::vector<std::vector<NDObject *>> common_Reudce;
+    std::vector<std::vector<NDObject *>> common_Cast;
+    for (auto user : GetSuccs(iter.get(), bb)) {
+      switch (user->GetObjectType()) {
+        case kBroadcastTo:
+          AggregateNodes(common_Broadcast, user, 0);
+          break;
+        case kReduce:
+          AggregateNodes(common_Reudce, user, 0);
+          break;
+        case kCast:
+          AggregateNodes(common_Cast, user, 1);
+          break;
+        default:
+          continue;
+      }
+    }
+    bool flag =
+      ProcessFusing(common_Broadcast, bb) && ProcessFusing(common_Reudce, bb) && ProcessFusing(common_Cast, bb);
+    if (flag) {
+      iter++;
+    }
+  }
+}
+std::vector<Pass> passes = {&CommonSubexpressionElimination,
+                            &EliminateReshape,
+                            &CompactPeakLiveness,
+                            &ReorderLoad,
+                            &ReorderStore,
+                            &InsertRemovePad};
 }  // namespace dvm::pass

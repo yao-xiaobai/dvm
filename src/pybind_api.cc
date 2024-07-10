@@ -392,7 +392,8 @@ void KernelPy::CodeGen(const py::object &pass_names) {
     {"ReorderLoad", pass::ReorderLoad},
     {"CompactPeakLiveness", pass::CompactPeakLiveness},
     {"EliminateReshape", pass::EliminateReshape},
-    {"InsertRemovePad", pass::InsertRemovePad}};
+    {"InsertRemovePad", pass::InsertRemovePad},
+    {"CommonSubexpressionElimination", pass::CommonSubexpressionElimination},};
   std::vector<pass::Pass> old_passes;
   std::swap(old_passes, pass::passes);
   if (py::isinstance<py::list>(pass_names)) {

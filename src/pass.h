@@ -278,6 +278,30 @@ void EliminateReshape(BasicBlock &bb);
 /// up the data transfer process to the GM.
 void InsertRemovePad(BasicBlock &block);
 
+/// @brief Eliminate the common subexpression
+/// @example
+/// vkernel.graph() {
+///   %0::(1) = Load()
+///   %1::(4,4) = Load()
+///   %2::(4,4) = broadcast(%0)
+///   %3::(4,4) = Binary(%2, %1)
+///   %4::(4,4) = broadcast(%0)
+///   %5::(4,4) = Binary(%4, %1)
+///   %6::(4,4) = Store(%3)
+///   %7::(4,4) = Store(%5)
+/// }
+/// ---------->
+/// vkernel.graph() {
+///   %0::(1) = Load()
+///   %1::(4,4) = Load()
+///   %2::(4,4) = broadcast(%0)
+///   %3::(4,4) = Binary(%2, %1)
+///   %5::(4,4) = Binary(%2, %1)
+///   %6::(4,4) = Store(%3)
+///   %7::(4,4) = Store(%5)
+/// }
+/// ----------
+void CommonSubexpressionElimination(BasicBlock &block);
 using Pass = void (*)(BasicBlock &);
 extern std::vector<Pass> passes;
 }  // namespace dvm::pass
