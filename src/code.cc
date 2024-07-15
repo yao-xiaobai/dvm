@@ -971,8 +971,8 @@ int Code::LaunchEx(void *workspace, void* stream) {
   return -1;
 #else
   auto data_dev = reinterpret_cast<uint8_t*>(workspace) + extern_code_;
-  auto ret = aclrtMemcpy(data_dev, data_size_, data_, data_size_, ACL_MEMCPY_HOST_TO_DEVICE);
-  EXCEPTION_IF(ret != 0, "aclrtMemcpy error");
+  auto ret = aclrtMemcpyAsync(data_dev, data_size_, data_, data_size_, ACL_MEMCPY_HOST_TO_DEVICE, stream);
+  EXCEPTION_IF(ret != 0, "aclrtMemcpyAsync error");
   uint64_t args[] = {reinterpret_cast<uint64_t>(data_dev), *(reinterpret_cast<uint64_t*>(data_) + 1)};
   auto stub_func = DeviceInfo::Instance().StubFunc(target_);
   return DeviceInfo::Instance().launch_func_(stub_func, block_dim_, args, sizeof(args), nullptr, stream);
