@@ -541,7 +541,10 @@ class NDSStore : public NDStore {
 
 class NDSLoad : public NDLoad {
  public:
-  using NDLoad::NDLoad;
+  NDSLoad(uint8_t *src, ShapeRef *shape_ref, DType type_id = kFloat32, bool need_wait = false)
+      : NDLoad(src, shape_ref, type_id), need_wait_(need_wait) {
+    shape_ref_ = shape_ref;
+  }
   void Tile(const TileParam &tp) override;
   int Emit(VectorKernel &k) override;
   void AlignProp(PropRange &range) override;
@@ -549,6 +552,7 @@ class NDSLoad : public NDLoad {
   void SetCubeOp(CubeOp *op) { cube_op_ = op; }
 
  private:
+  uint64_t need_wait_;
   CubeOp *cube_op_;
 };
 } // namespace dvm

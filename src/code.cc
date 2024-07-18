@@ -141,6 +141,8 @@ void DumpSLoad(const DumpInfo &dump_info, std::ostringstream &oss) {
   DumpVal("tail_m", op.tail_m, oss);
   oss << ", ";
   DumpVal("tail_n", op.tail_n, oss);
+  oss << ", ";
+  DumpVal("need_wait", op.need_wait, oss);
 }
 
 void DumpSStore(const DumpInfo &dump_info, std::ostringstream &oss) {

@@ -668,10 +668,11 @@ struct vSLoad {
   uint64_t pad_size;
   uint64_t type_size;
   uint64_t flags;
+  uint64_t need_wait;
   // pc[0]: xn(18)
   // pc[1]: src
   // pc[2]: slice_n(16) << 48 | slice_m(16) << 32 | src_n(16) << 16 | pad_size(16);
-  // pc[2]: tail_n(16) << 48 | tail_m(16) << 32 | tile_stride(24) << 8 | op.flags(4) << 4 | type_size(4)
+  // pc[2]: tail_n(16) << 48 | tail_m(16) << 32 | tile_stride(24) << 8 | op.need_wait(2) << 6 | op.flags(2) << 4 | type_size(4)
   __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vSLoad &op) {
     op.xn = (head >> V_M_HEAD_EXT_OFFSET) & V_X_MASK;
     op.gm = reinterpret_cast<__gm__ uint8_t *>(pc[1]);
@@ -684,7 +685,8 @@ struct vSLoad {
     op.tail_n = (data >> 48) & 0xfffful;
     op.tail_m = (data >> 32) & 0xfffful;
     op.tile_stride = (data >> 8) & 0xfffffful;
-    op.flags = (data >> 4) & 0xful;
+    op.flags = (data >> 4) & 0x3ul;
+    op.need_wait = (data >> 6) & 0x3ul;
     op.type_size = data & 0xful;
   }
 
@@ -693,7 +695,7 @@ struct vSLoad {
     pc[0] = vMakeHead(id, op.xn, size, V_PIPE_LOAD);
     pc[1] = reinterpret_cast<uint64_t>(op.gm);
     pc[2] = op.slice_n << 48 | op.slice_m << 32 | op.src_n << 16 | op.pad_size;
-    pc[3] = op.tail_n << 48 | op.tail_m << 32 | op.tile_stride << 8 | op.flags << 4 | op.type_size;
+    pc[3] = op.tail_n << 48 | op.tail_m << 32 | op.tile_stride << 8 | op.need_wait << 6 | op.flags << 4 | op.type_size;
     return size;
   }
 };

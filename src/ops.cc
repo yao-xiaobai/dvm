@@ -390,6 +390,7 @@ int NDSLoad::Emit(VectorKernel &k) {
     auto broadcast_n = shape_size < 1 || shape_ref_->data[shape_size - 1] == 1;
     op.flags = broadcast_m << 1 | broadcast_n;
     op.type_size = ITEM_SIZE[type_id_];
+    op.need_wait = need_wait_;
     reloc_addr_ = insn_ + vSLoad::RELOC_OFFSET;
     return vSLoad::Encode(insn_, vLoadInsnID::V_SLOAD, op);
   }
