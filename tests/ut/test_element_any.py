@@ -52,3 +52,27 @@ def test_element_any_02(shape, tile):
     t.clear_store_memory(b)
     t.run()
     assert t.output(b)[0] == 0
+
+def test_pow_bug_opensora_hpcai():
+    t = Tester()
+    np_data0 = np.random.random([4, 4, 32, 40, 40]).astype(np.float32)
+    np_data1 = np.random.random([4, 4, 32, 40, 40]).astype(np.float32)
+    np_data2 = np.random.random([1]).astype(np.float32)
+
+    expect_y0 = np_data0 * np_data1
+    expect_y1 = np.power(expect_y0, 3)
+    expect_y2 = expect_y1 * 0.044715
+    expect_y3 = expect_y0 + expect_y2
+    expect_y4 = np_data2 * expect_y3
+    arg0 = t.load(np_data0)
+    arg1 = t.load(np_data1)
+    arg2 = t.load(np_data2)
+    y0 = t.binary("Mul", arg0, arg1)
+    y1 = t.binary("Pow", y0, 3)
+    y2 = t.binary("Mul", y1, 0.044715)
+    y3 = t.binary("Add", y0, y2)
+    y4 = t.binary("Mul", arg2, y3)
+    t.store_expect(y0, expect_y0)
+    t.store_expect(y2, expect_y2)
+    t.store_expect(y4, expect_y4)
+    assert (t.run_check())
