@@ -82,6 +82,12 @@ void DvmException(const char* error_str) {
   throw std::runtime_error(oss.str());
 }
 
+void DvmException(int rank_id, const char* error_str) {
+  std::ostringstream oss;
+  oss << "[" << rank_id << "]" << "DVM EXCEPTION. reason: " << error_str;
+  throw std::runtime_error(oss.str());
+}
+
 System::System() {
   auto soc_name = GetSocName();
   EXCEPTION_IF(soc_name.find("Ascend910B") == std::string::npos && soc_name.find("Ascend910C") == std::string::npos,

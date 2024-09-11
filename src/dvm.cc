@@ -20,6 +20,7 @@
 #include "kernel.h"
 #include "msprof.h"
 #include "tuning.h"
+#include "communicator.h"
 
 namespace dvm {
 namespace {
@@ -515,6 +516,10 @@ const char* Kernel::Dump() const {
 const char* Kernel::Das() const {
   std::string &das = kernel_->DisAssemble();
   return das.c_str();
+}
+
+void Kernel::InitComm(const std::shared_ptr<Communicator> comm) {
+  kernel_->SetCommArgs(comm);
 }
 
 void SetDeterministic(bool enable) {

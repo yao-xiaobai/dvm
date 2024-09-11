@@ -43,6 +43,7 @@ namespace dvm {
 
 #define EXCEPTION_IF(cond, error_str)   do { if (cond) DvmException(error_str); } while (0)
 void DvmException(const char* error_str);
+void DvmException(int rank_id, const char* error_str);
 
 enum AiCoreArch {
   kAiCore_C220,

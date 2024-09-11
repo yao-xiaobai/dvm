@@ -20,9 +20,11 @@
 #include <string>
 #include <vector>
 #include <functional>
+#include <memory>
 #include "code.h"
 #include "ops.h"
 #include "pass.h"
+#include "communicator.h"
 
 namespace dvm {
 template<typename T>
@@ -74,14 +76,26 @@ class RootDomain : public PropDomain {
   int64_t tile_num_;   // current tile num. multiply by tile
 };
 
+struct CommArgs {
+  std::vector<int8_t *> peer_mem;
+  int rank_id;
+  int rank_size;
+};
+
 class VKernel {
  public:
   VKernel(KernelType ktype) : ktype_(ktype) {}
-  virtual ~VKernel() {}
+  virtual ~VKernel() { if (comm_args_ptr_ != nullptr) { delete comm_args_ptr_; }}
 
   virtual void Append(NDObject *obj) = 0;
   virtual uint64_t CodeGen() = 0;
   virtual void DumpKernel(std::ostringstream &oss, const std::string &indent) = 0;
+  void SetCommArgs(const std::shared_ptr<Communicator> communicator) {
+    comm_args_ptr_ = new CommArgs{communicator->GetPeerMemPtrs(), communicator->GetRankId(), communicator->GetRankSize()};
+    for (size_t i = 0; i < comm_args_ptr_->peer_mem.size(); i++) {
+      std::cout << "peer mem " << i << " addr: " << reinterpret_cast<void *>(comm_args_ptr_->peer_mem[i]) << std::endl;
+    }
+  }
 
   std::string& DumpGraph() {
     std::ostringstream oss;
@@ -97,6 +111,7 @@ class VKernel {
  protected:
   KernelType ktype_;
   std::string dump_str_;
+  CommArgs *comm_args_ptr_{nullptr};
 };
 
 struct Metrics {

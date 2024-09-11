@@ -22,6 +22,7 @@
 #include "pybind11/stl.h"
 #include "acl/acl_rt.h"
 #include "kernel.h"
+#include "communicator.h"
 #include "pybind_api.h"
 #include "bf16.h"
 
@@ -140,7 +141,7 @@ KernelPy::KernelPy(int dev_id,  const std::string &type_str) {
   ASCEND_CALL(aclrtGetDeviceCount(&dev_count));
   ASSERT(static_cast<uint32_t>(dev_id) < dev_count);
   ASCEND_CALL(aclrtSetDevice(dev_id));
-  dev_id_ = dev_id_;
+  dev_id_ = dev_id;
   kernel_.Reset(type);
   (void)System::Instance(); // early construct System
 }
@@ -435,6 +436,11 @@ py::object KernelPy::DumpGraph() {
   return py::cast(data);
 }
 
+void KernelPy::SetCommArgs(const std::shared_ptr<Communicator> comm_ptr) {
+  kernel_.GetImpl()->SetCommArgs(comm_ptr);
+  return;
+}
+
 void KernelPy::Run() {
   PrepareIO();
   ASCEND_CALL(kernel_.Launch(workspace_, nullptr));
@@ -612,7 +618,7 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("update", &ShapeRefPy::Update, "update shape");
 
   (void)py::class_<KernelPy, std::shared_ptr<KernelPy>>(m, "Kernel")
-      .def(py::init([](int dev_id, const std::string &ker_type) { return std::make_shared<KernelPy>(dev_id, ker_type); }))
+      .def(py::init<int, const std::string &>(), py::arg("dev_id"), py::arg("kernel_type"))
       .def("load", &KernelPy::Load, "load array")
       .def("slice_load", &KernelPy::SliceLoad, "load array")
       .def("stridedslice_load", &KernelPy::StridedSliceLoad, "load array")
@@ -646,6 +652,7 @@ PYBIND11_MODULE(_dvm_py, m) {
       .def("perf", &KernelPy::Perf, "perf test")
       .def("measure", &KernelPy::Measure, "measure metrics")
       .def("run", &KernelPy::Run, "run kernel")
+      .def("set_comm_args", &KernelPy::SetCommArgs, "set communication arguments")
       .def_static("set_determ", &KernelPy::SetDeterm, "set deterministic")
       .def_static("set_online_tuning", &KernelPy::SetTuning, "set online tuning");
 
@@ -653,5 +660,11 @@ PYBIND11_MODULE(_dvm_py, m) {
       .def_static("arch", &DevicePy::Arch, "Get system architecture")
       .def_static("core_num", &DevicePy::CoreNum, "Get soc core number")
       .def_static("soc_name", &DevicePy::SocName, "Get soc name");
+
+  (void)py::class_<Communicator, std::shared_ptr<Communicator>>(m, "Communicator")
+    .def(py::init<int, int>(), py::arg("rank_id"), py::arg("rank_size"))
+    .def("init", &Communicator::Init, "init communicator")
+    .def("get_rank_id", &Communicator::GetRankId, "get current rank id")
+    .def("get_rank_size", &Communicator::GetRankSize, "get rank size");
 }
 }  // namespace dvm

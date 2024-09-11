@@ -17,7 +17,7 @@ import os
 import sys
 import inspect
 import numpy as np
-from ._dvm_py import Kernel, ShapeRef
+from ._dvm_py import Kernel, ShapeRef, Communicator
 
 class PerformanceResult:
     def __init__(self, results):
@@ -38,9 +38,13 @@ class PerformanceResult:
 
 class Tester(Kernel):
     __test__ = False
-    def __init__(self, ker_type="", use_pass_opt=False):
+    def __init__(self, ker_type="", use_pass_opt=False, rank_size=1):
         dev_id = int(os.getenv("DEVICE_ID"))
         Kernel.__init__(self, dev_id, ker_type)
+        if (rank_size > 1):
+            comm = Communicator(dev_id, rank_size)
+            comm.init()
+            self.set_comm_args(comm)
         self.is_dyn = ker_type == "dyn"
         self.is_codegen = False
         self.expects = [] # [(op, expect, eps)]

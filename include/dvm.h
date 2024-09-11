@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <vector>
+#include <memory>
 
 namespace dvm {
 enum DType {
@@ -82,6 +83,7 @@ enum KernelType {
 class NDObject;
 class VKernel;
 class MsProfHelper;
+class Communicator;
 
 struct ShapeRef {
   ShapeRef() {}
@@ -110,6 +112,11 @@ class Kernel {
   void Reset(KernelType type);
   void Reserve(size_t size);
   int ParallelNext();
+  
+  /**
+   * @brief Necessary Initialization for communication
+  */
+  void InitComm(const std::shared_ptr<Communicator> comm);
 
   NDObject *Load(void *addr, ShapeRef *shape, DType type);
   NDObject *SliceLoad(void *addr, ShapeRef *shape, ShapeRef *start, ShapeRef *size, DType type);

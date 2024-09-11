@@ -21,6 +21,7 @@
 #include "pybind11/pybind11.h"
 #include "code.h"
 #include "dvm.h"
+#include "communicator.h"
 
 namespace dvm {
 namespace py = pybind11;
@@ -104,6 +105,7 @@ class KernelPy {
   void ClearStoreMemory(const py::object &store);
   void Tile(int start, int end, int64_t num);
   void CodeGen(const py::object& pass_names);
+  void SetCommArgs(const std::shared_ptr<Communicator> comm_ptr);
   void Run();
 
   py::object DisAssemble();
