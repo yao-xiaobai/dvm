@@ -92,9 +92,6 @@ class VKernel {
   virtual void DumpKernel(std::ostringstream &oss, const std::string &indent) = 0;
   void SetCommArgs(const std::shared_ptr<Communicator> communicator) {
     comm_args_ptr_ = new CommArgs{communicator->GetPeerMemPtrs(), communicator->GetRankId(), communicator->GetRankSize()};
-    for (size_t i = 0; i < comm_args_ptr_->peer_mem.size(); i++) {
-      std::cout << "peer mem " << i << " addr: " << reinterpret_cast<void *>(comm_args_ptr_->peer_mem[i]) << std::endl;
-    }
   }
 
   std::string& DumpGraph() {

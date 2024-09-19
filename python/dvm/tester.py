@@ -42,9 +42,9 @@ class Tester(Kernel):
         dev_id = int(os.getenv("DEVICE_ID"))
         Kernel.__init__(self, dev_id, ker_type)
         if (rank_size > 1):
-            comm = Communicator(dev_id, rank_size)
-            comm.init()
-            self.set_comm_args(comm)
+            self.comm = Communicator(dev_id, rank_size)
+            self.comm.init()
+            self.set_comm_args(self.comm)
         self.is_dyn = ker_type == "dyn"
         self.is_codegen = False
         self.expects = [] # [(op, expect, eps)]

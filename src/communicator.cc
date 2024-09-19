@@ -145,7 +145,7 @@ void Communicator::OpenIpcMem(const char names[MAX_RANK_SIZE][IPC_NAME_SIZE]) {
     int ret = rt_ipc_open_memory_(reinterpret_cast<void **>(&peer_mem_[i]), names[i]);
     if (ret != ACL_SUCCESS) {
       std::stringstream oss;
-      oss << "Open peer memory " << i << " failed";
+      oss << "Open peer memory " << i << " failed, error code: " << ret;
       DvmException(rank_id_, oss.str().c_str());
     }
   }
