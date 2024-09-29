@@ -89,7 +89,7 @@ System::System() {
     {"Ascend910_9381", kAscend910_9381}, {"Ascend910_9382", kAscend910_9382}, {"Ascend910_9372", kAscend910_9372},
     {"Ascend910_9361", kAscend910_9361},
   };
-  const static cube_core_nums[kSocUnknow] = {
+  const static uint64_t cube_core_nums[kSocUnknow] = {
     25,  // Ascend910B1
     24,  // Ascend910B2
     20,  // Ascend910B3
