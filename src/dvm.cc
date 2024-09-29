@@ -16,6 +16,7 @@
 
 #include <unordered_map>
 #include <cmath>
+#include <vector>
 #include "dvm.h"
 #include "kernel.h"
 #include "msprof.h"
@@ -393,6 +394,26 @@ NDObject* Kernel::MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_
   return obj;
 }
 
+// NDObject* Kernel::AllGather(NDObject *input) {
+//   const CommArgs *comm_args = kernel_->GetCommArgs();
+//   NDObject *obj = new AllGatherOp(input, comm_args);
+//   kernel_->Append(obj);
+//   return obj;
+// }
+NDObject* Kernel::AllGatherStorePeerMem(NDObject *input) {
+  const CommArgs *comm_args = kernel_->GetCommArgs();
+  auto obj = new AllGatherStoreOp(input, comm_args);
+  kernel_->Append(obj);
+  return obj;
+}
+
+NDObject* Kernel::AllGatherLoadPeerMem(NDObject *peer_mem_store, DType type) {
+  const CommArgs *comm_args = kernel_->GetCommArgs();
+  auto obj = new AllGatherLoadOp(peer_mem_store, type, comm_args);
+  kernel_->Append(obj);
+  return obj;
+}
+
 void Kernel::Reserve(size_t size) {
   auto ktype = kernel_->KType();
   if (ktype == KernelType::kStaticParallel) {
@@ -452,7 +473,10 @@ DType Kernel::GetDType(NDObject* op) const {
 
 uint64_t Kernel::CodeGen() {
   uint64_t ws_size = kernel_->CodeGen();
-  return kernel_->code_.ReserveWorkspace(ws_size);
+  uint64_t res = kernel_->code_.ReserveWorkspace(ws_size);
+  
+  std::cout << "in Kernel::CodeGen: " << kernel_->DisAssemble() << std::endl;
+  return res;
 }
 
 int Kernel::Launch(void *workspace, void* stream) {

@@ -329,6 +329,16 @@ py::object KernelPy::MatMul(const py::object &lhs, const py::object &rhs, bool t
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
+py::object KernelPy::AllGather(const py::object &input) {
+  auto input_obj = input.cast<NDOpPyPtr>()->Get();
+  // auto op = kernel_.AllGather(input_obj);
+  auto copy_input = kernel_.Copy(input_obj);
+  auto remote_store = kernel_.AllGatherStorePeerMem(copy_input);
+  auto remote_load = kernel_.AllGatherLoadPeerMem(remote_store, input_obj->type_id_);
+  auto copy_output = kernel_.Copy(remote_load);
+  return py::cast(std::make_shared<NDObjectPy>(copy_output));
+}
+
 py::object KernelPy::ConvertToBF16(const py::object &input) {
   auto array = py::array(input);
   py::buffer_info buf = array.request();
@@ -635,6 +645,7 @@ PYBIND11_MODULE(_dvm_py, m) {
       .def("reduce", &KernelPy::Reduce, "emit reduce op")
       .def("copy", &KernelPy::Copy, "emit copy op")
       .def("matmul", &KernelPy::MatMul, "emit matmul op")
+      .def("allgather", &KernelPy::AllGather, "emit allgather op")
       .def("convert_to_bf16", &KernelPy::ConvertToBF16, "convert f32 array to bf16 array")
       .def("convert_from_bf16", &KernelPy::ConvertFromBF16, "convert bf16 array to f32 array")
       .def("p_next", &KernelPy::ParallelNext, "parallel next")

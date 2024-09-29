@@ -76,7 +76,7 @@ class RootDomain : public PropDomain {
   int64_t tile_num_;   // current tile num. multiply by tile
 };
 
-struct CommArgs {
+struct CommArgs{
   std::vector<int8_t *> peer_mem;
   int rank_id;
   int rank_size;
@@ -93,6 +93,8 @@ class VKernel {
   void SetCommArgs(const std::shared_ptr<Communicator> communicator) {
     comm_args_ptr_ = new CommArgs{communicator->GetPeerMemPtrs(), communicator->GetRankId(), communicator->GetRankSize()};
   }
+
+  const CommArgs *GetCommArgs() { return comm_args_ptr_; };
 
   std::string& DumpGraph() {
     std::ostringstream oss;

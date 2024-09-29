@@ -46,6 +46,7 @@ enum vLoadInsnID {
   V_SLICE_LOAD,
   V_SLOAD,
   V_PINGPONG_LOAD,
+  V_ALLGATHER_LOAD,
   V_LOAD_NONE,
 };
 
@@ -57,6 +58,7 @@ enum vStoreInsnID {
   V_STORE_STATUS,
   V_SSTORE,
   V_SLICE_STORE,
+  V_ALLGATHER_STORE,
   V_STORE_NONE,
 };
 
@@ -148,6 +150,7 @@ enum vSimdInsnID {
   V_CAST_FP32_TO_BF16,
   V_CAST_BF16_TO_FP32,
   V_CAST_BF16_TO_INT32,
+  // V_ALLGATHER,
   V_NONE,
 };
 
@@ -1176,6 +1179,115 @@ struct vCubeOp {
     }
   }
 };
+
+// peer memory -> ub
+struct vAllGatherLoad {
+  uint64_t xn{0};  // addr on ubuf
+  uint64_t tile_stride{0};
+  uint64_t lenburst{0};
+  uint64_t tail_lenburst{0};
+  uint32_t rank_size{0};
+  uint32_t rank_id{0};
+  uint64_t data_size_per_rank{0};
+  uint64_t peer_mem[8] = {};  // peer memory addr
+
+  __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vAllGatherLoad &op) {
+    op.xn = (head >> V_M_HEAD_EXT_OFFSET) & V_X_MASK;
+    op.lenburst = pc[1] & 0xfffful;
+    op.tail_lenburst = (pc[1] >> 16) & 0xfffful;
+    op.tile_stride = (pc[1] >> 32) & 0xfffffffful;
+    op.rank_id = pc[2] & 0xfffffffful;
+    op.rank_size = (pc[2] >> 32) & 0xfffffffful;
+    op.data_size_per_rank = pc[3];
+    for (size_t i = 0; i < 8; i++) {
+      op.peer_mem[i] = pc[4 + i];
+    }
+  }
+  __aicore_inline__ uint32_t Encode(bcodeptr_t pc, uint64_t id, const vAllGatherLoad &op) {
+    uint64_t size = 12;
+    pc[0] = vMakeHead(id, op.xn, size, V_PIPE_LOAD);
+    pc[1] = op.tile_stride << 32 | op.tail_lenburst << 16 | op.lenburst;
+    pc[2] = static_cast<uint64_t>(op.rank_size) << 32 | op.rank_id;
+    pc[3] = op.data_size_per_rank;
+    for (size_t i = 0; i < 8; i++) {
+      pc[4 + i] = op.peer_mem[i];
+    }
+    return size;
+  }
+};
+
+// ub -> peer memory
+struct vAllGatherStore {
+  uint64_t xn{0};  // addr on ubuf
+  uint64_t tile_stride{0};
+  uint64_t lenburst{0};
+  uint64_t tail_lenburst{0};
+  uint32_t rank_size{0};
+  uint32_t rank_id{0};
+  uint64_t data_size_per_rank{0};
+  uint64_t peer_mem[8] = {};  // peer memory addr
+
+  __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vAllGatherStore &op) {
+    op.xn = (head >> V_M_HEAD_EXT_OFFSET) & V_X_MASK;
+    op.lenburst = pc[1] & 0xfffful;
+    op.tail_lenburst = (pc[1] >> 16) & 0xfffful;
+    op.tile_stride = (pc[1] >> 32) & 0xfffffffful;
+    op.rank_id = pc[2] & 0xfffffffful;
+    op.rank_size = (pc[2] >> 32) & 0xfffffffful;
+    op.data_size_per_rank = pc[3];
+    for (size_t i = 0; i < 8; i++) {
+      op.peer_mem[i] = pc[4 + i];
+    }
+  }
+  __aicore_inline__ uint32_t Encode(bcodeptr_t pc, uint64_t id, const vAllGatherStore &op) {
+    uint64_t size = 12;
+    uint64_t ext = op.xn;
+    pc[0] = vMakeHead(id, ext, size, V_PIPE_STORE);
+    pc[1] = op.tile_stride << 32 | op.tail_lenburst << 16 | op.lenburst;
+    pc[2] = static_cast<uint64_t>(op.rank_size) << 32 | op.rank_id;
+    pc[3] = op.data_size_per_rank;
+    for (size_t i = 0; i < 8; i++) {
+      pc[4 + i] = op.peer_mem[i];
+    }
+    return size;
+  }
+};
+
+// Problem: 1. max length of simd is 7; 2. this is actually NOT a simd.
+// struct vAllGather {
+//   uint64_t peer_mem[8];  // peer memory addr
+//   // uint64_t gm_in;  // global memory addr for input
+//   // uint64_t gm_out; // global memory addr for output
+//   uint64_t xd;     // ub addr for output tile
+//   uint64_t xm;     // ub addr for input tile
+//   uint32_t rank_size;
+//   uint32_t rank_id;
+//   uint64_t data_size_per_rank; // used to calculate offset of output memory
+//   // int8_t ctrl_flags[8];        // use workspace, can be removed
+
+//   __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vAllGather &op) {
+//     op.xd = (head >> V_HEAD_EXT_OFFSET) & V_X_MASK;
+//     op.xm = pc[1];
+//     op.rank_size = pc[2] >> 32;
+//     op.rank_id = pc[2] & 0xfffffffful;
+//     op.data_size_per_rank = pc[3];
+//     for (size_t i = 0; i < 8; i++) {
+//       op.peer_mem[i] = pc[4 + i];
+//     }
+//   }
+
+//   __aicore_inline__ uint32_t Encode(bcodeptr_t pc, uint64_t id, const vAllGather &op) {
+//     uint64_t size = 12;
+//     pc[0] = vMakeHead(id, op.xd, size, V_PIPE_SIMD);
+//     pc[1] = op.xm;
+//     pc[2] = static_cast<uint64_t>(op.rank_size) << 32 | op.rank_id;
+//     pc[3] = op.data_size_per_rank;
+//     for (size_t i = 0; i < 8; i++) {
+//       pc[4 + i] = op.peer_mem[i];
+//     }
+//     return size;
+//   }
+// };
 
 // [entry]
 // tilenum(32) << 32 | simd_width(8) << 24 | code_size_8B(12) << 12 |

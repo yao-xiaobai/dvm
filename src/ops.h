@@ -26,10 +26,13 @@ namespace dvm {
 enum ObjectType {
   // Load
   kLoadDummy = 0,
+  kAllGatherLoad,
   kLoad,
+  
   // Store
   kPadStore,
   kSStore,
+  kAllGatherStore,
   kStore,
   // Simd
   kReshape,
@@ -710,6 +713,38 @@ class CubeOp : public NDObject {
   std::vector<int64_t> shape_;
   ShapeRef shape_ref_data_;
 };
+
+struct CommArgs;
+
+class AllGatherLoadOp : public NDAccess {
+ public:
+  AllGatherLoadOp(NDObject *peer_mem_store, DType type, const CommArgs *comm_args);
+  ~AllGatherLoadOp() = default;
+  void Normalize(std::vector<NDObject*> &run_ops) override;
+  void Tile(const TileParam &tp) override;
+  int Emit(VectorKernel &k) override;
+ protected:
+  int tail_dim_{-1};
+  int tail_size_{0};
+  NDObject *peer_mem_store_;
+  const CommArgs *comm_args_;
+  ShapeRef shape_ref_data_;
+  
+};
+
+class AllGatherStoreOp : public NDAccess {
+ public:
+  AllGatherStoreOp(NDObject *input, const CommArgs *comm_args);
+  ~AllGatherStoreOp() = default;
+  void Normalize(std::vector<NDObject*> &run_ops) override;
+  void Tile(const TileParam &tp) override;
+  int Emit(VectorKernel &k) override;
+ protected:
+  int tail_dim_{-1};
+  int tail_size_{0};
+  const CommArgs *comm_args_;
+};
+
 
 class NDSStore : public NDStore {
  public:

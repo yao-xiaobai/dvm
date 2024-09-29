@@ -31,7 +31,7 @@ class Communicator {
   virtual ~Communicator();
   bool Init();
 
-  const std::vector<int8_t *> GetPeerMemPtrs() const { return std::vector<int8_t *>(peer_mem_, peer_mem_ + rank_size_); }
+  const std::vector<int8_t *> GetPeerMemPtrs() const { return std::vector<int8_t *>(peer_mem_, peer_mem_ + 8); }
 
   const int GetRankId() const { return rank_id_; }
   const int GetRankSize() const { return rank_size_; }

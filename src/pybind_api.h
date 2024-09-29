@@ -91,6 +91,7 @@ class KernelPy {
   py::object ElementAny(const py::object &input);
   py::object Copy(const py::object &input);
   py::object MatMul(const py::object &lhs, const py::object &rhs, bool trans_a, bool trans_b);
+  py::object AllGather(const py::object &input);
   py::object ConvertToBF16(const py::object &input);
   py::object ConvertFromBF16(const py::object &input);
   void ParallelNext();
