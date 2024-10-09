@@ -31,6 +31,7 @@ enum CodeGenTmpl {
   kGenSimd0 = 0,
   kGenSimd1,
   kGenSimd2,
+  kGenComm,
   kGenFlex,
   kGenWrap,
   kGenLoad,
@@ -49,8 +50,9 @@ static const NDObjectAttr g_obj_attrs[ObjectType::kObjectBulk] = {
   {"Load",         kGenLoad,  true },
   {"PadStore",     kGenStore, false},
   {"SStore",       kGenStore, false},
-  {"kAllGatherStore", kGenStore, true },
+  {"kPeerStore", kGenStore, true },
   {"Store",        kGenStore, true },
+  {"AllReduce",    kGenComm, true},
   {"Reshape",      kGenSimd1, true },
   {"Copy",         kGenSimd1, true },
   {"Unary",        kGenSimd1, true },
@@ -163,13 +165,21 @@ class CodeGenHelper {
 #endif
           break;
         }
+        case kGenComm: {
+          if (op->xbuf_ == 0) {
+            AllocOutXBuf(op);
+          }
+          code_ptr += op->Emit(kernel_);
+          StoreSync(op->lhs_, op);
+          break;
+        }
         default:
           ASSERT(0);
           break;
       } // end switch
     } // end for op
     *code_ptr++ = vMakeHead(vLoadInsnID::V_LOAD_NONE, 0, 0, V_PIPE_LOAD);
-    BackwardSync();
+    BackwardSync(); // ?
     code.data_size_ = reinterpret_cast<uint8_t*>(code_ptr) - code.data_;
     ASSERT(code.data_size_ <= code_reserved + code.HeadSize());
     code.UpdateHead(kernel_.tile_num_, simd_width, 0);
@@ -434,8 +444,8 @@ class CodeGenHelper {
 };
 
 void PropDomain::Normalize() {
-  size_t nd_size = 1;
-  dom_ = nullptr;
+  size_t nd_size = 1; // rank
+  dom_ = nullptr; 
   auto select_dom = [this](NDObject *cand) -> bool {
     auto &dom_nd = dom_->nd_;
     auto &cand_nd = cand->nd_;
@@ -459,6 +469,8 @@ void PropDomain::Normalize() {
     } else if (obj_type == kBroadcastTo) {
       if (op != dom_) cand = op;
     }
+    // Find the largest dom (bigger rank or bigger shape[i])
+    // TODO: I think AllReduce don't need change these things
     if (cand) {
       if (dom_ == nullptr || select_dom(cand)) dom_ = cand;
     } else if (dom_ == nullptr && !op->IsStore() && obj_type != kLoadDummy) {
@@ -467,6 +479,7 @@ void PropDomain::Normalize() {
   }
   ASSERT(dom_ != nullptr);
   for (auto op = head_; op != nullptr; op = op->pd_next_) {
+    // Make rank of all ops equal by broadcast to (..., 1, 1, .., 1)
     if (op->nd_.size() < nd_size) {
       op->nd_.resize(nd_size, 1);
     }
@@ -746,7 +759,7 @@ class ShapeTiling {
     // ceil(a/b) <= c --> b >= ceil(a/(c+1))+1
     // floor(a/b) = ceil((a-1)/b)  <= c-1 --> b >= ceil((a-1)/(c-1 + 1))+1
     // floor(a/b) <= c --> b >= floor(a/c)
-    // floor(tile_size_/tile_num <= tile_size_limit_) --> tile_num >= floor(tile_size_/tile_size_limit_)
+    // floor(tile_size_/tile_num) <= tile_size_limit_ --> tile_num >= floor(tile_size_/tile_size_limit_)
     // (tile_size / space) * floor(space /tile_num) <= tile_size_limit_) --> tile_num >= floor(space/max_factor)
     // EQUAL TO:
     //  int64_t tile_num = (space + max_factor - 1) / max_factor;
@@ -900,9 +913,11 @@ VectorKernel::~VectorKernel() {
 }
 
 void VectorKernel::DoCodeGen(uint64_t core_limit) {
+  // TODO: AllReduce make peak live not accurate now.
   int peak_live = Analyze();
+  std::cout << "peak_live: " << peak_live << std::endl;
   int64_t free_mem = System::Instance().LocalMemSize() - System::Instance().UbWorkspaceSize() - ReserveCodeSize();
-  int64_t tile_size_limit = free_mem / (ITEM_SIZE[max_type_] * peak_live);
+  int64_t tile_size_limit = free_mem / (ITEM_SIZE[max_type_] * peak_live); // max tile_size for each op
   // tiling
   ShapeTiling tiling(this, root_dom_, core_limit);
   if (tiles_.empty()) {
@@ -943,6 +958,7 @@ void VectorKernel::DoCodeGen(uint64_t core_limit) {
   // codegen
   CodeGenHelper helper(*this);
   helper.xbuf_size_ = best_repeat * simd_width_ * ITEM_SIZE[max_type_];
+  std::cout << "after tiling: \n" << DumpGraph() << std::endl;
   helper.Generate();
 }
 
@@ -1060,6 +1076,7 @@ static inline bool LhsInplaceCheck(NDObject *obj) {
 }
 
 int VectorKernel::Analyze() {
+  // TODO: deal with Comm Op
   constexpr int REUSE_REJECT = -1;
   constexpr int REUSE_READY = 0;
   constexpr int REUSE_SUCC = 1;
@@ -1083,7 +1100,7 @@ int VectorKernel::Analyze() {
   }
   for (auto it = objects_.rbegin(); it != objects_.rend(); ++it) {
     auto op = *it;
-    if (op->IsSimd()) {
+    if (op->IsSimd() || op->IsComm()) {
      int reuse_flag = OP_LIVE_D(op) || (op->flags_ & OBJ_FLAG_WRAP) ? REUSE_READY : REUSE_REJECT;
      auto kill = op->lhs_;
       if (kill && LivenessEnd(op, kill)) {
@@ -1106,6 +1123,9 @@ int VectorKernel::Analyze() {
         }
       }
       int ws_num = 0;
+      if (op->IsComm()) {
+        ws_num = static_cast<AllReduceOp *>(op)->NeedLiveNum();
+      }
       if (op->flags_ & OBJ_FLAG_WORKSPACE) {
         if (op->flags_ & OBJ_FLAG_XHS) {
           FlexOp *flex = static_cast<FlexOp*>(op);
@@ -1241,6 +1261,8 @@ void VectorKernel::BuildDomain(const std::vector<NDObject *> &objects) {
     } else if (op->IsStore()) {
       static_ops_.push_back(op->lhs_);
     }
+    // TODO: AllReduce my need change static_ops_
+    // given we that soft sync would stall the issue process, we don't add lhs_ of AllReduce now.
   }
   if (slow_build_path) {
     PropDomainBuilder builder;
@@ -1308,6 +1330,7 @@ uint64_t VKernelS::CodeGen() {
   Optimize();
   BuildDomain(objects_);
   NormalizeDomain();
+  std::cout << "===== after normalize: \n" << DumpGraph() << std::endl;
   DoCodeGen(System::Instance().CoreNum());
   return 0;
 }
@@ -1439,7 +1462,7 @@ uint64_t VKernelP::CodeGen() {
     // data
     std::vector<NDAccess*> ios;
     for (auto op :  children_[k]->objects_) {
-      if (!op->IsSimd()) ios.push_back(static_cast<NDAccess*>(op));
+      if (!op->IsSimd()) ios.push_back(static_cast<NDAccess*>(op)); // TODO: consider comm
     }
     code_.LinkBody(code_.HeadSize() + offset, code, ios, 0);
     offset += ((code.data_size_ - code.HeadSize() + 31) >> 5) << 5;
@@ -1690,7 +1713,7 @@ uint64_t MixKernel::AlignCodeGen() {
   }
   std::vector<NDAccess*> ios;
   for (auto op : post_fusion_->objects_) {
-    if (!op->IsSimd()) ios.push_back(static_cast<NDAccess*>(op));
+    if (!op->IsSimd()) ios.push_back(static_cast<NDAccess*>(op)); // TODO: consider comm
   }
   code_.LinkBody(code_.HeadSize() + sizeof(vCubeOp), post_fusion_->code_, ios, 0);
   if (inplace_store) {
@@ -1761,7 +1784,7 @@ StagesKernel::~StagesKernel() {
 
 void StagesKernel::Append(NDObject *obj) {
   stages_.back()->kernel->Append(obj);
-  if (!obj->IsSimd()) {
+  if (!obj->IsSimd()) { // TODO: consider comm
     stages_.back()->ios.push_back(static_cast<NDAccess*>(obj));
   }
 }

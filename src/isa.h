@@ -58,7 +58,7 @@ enum vStoreInsnID {
   V_STORE_STATUS,
   V_SSTORE,
   V_SLICE_STORE,
-  V_ALLGATHER_STORE,
+  V_PeerStore,
   V_STORE_NONE,
 };
 
@@ -1217,7 +1217,7 @@ struct vAllGatherLoad {
 };
 
 // ub -> peer memory
-struct vAllGatherStore {
+struct vPeerStore {
   uint64_t xn{0};  // addr on ubuf
   uint64_t tile_stride{0};
   uint64_t lenburst{0};
@@ -1227,7 +1227,7 @@ struct vAllGatherStore {
   uint64_t data_size_per_rank{0};
   uint64_t peer_mem[8] = {};  // peer memory addr
 
-  __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vAllGatherStore &op) {
+  __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vPeerStore &op) {
     op.xn = (head >> V_M_HEAD_EXT_OFFSET) & V_X_MASK;
     op.lenburst = pc[1] & 0xfffful;
     op.tail_lenburst = (pc[1] >> 16) & 0xfffful;
@@ -1239,7 +1239,7 @@ struct vAllGatherStore {
       op.peer_mem[i] = pc[4 + i];
     }
   }
-  __aicore_inline__ uint32_t Encode(bcodeptr_t pc, uint64_t id, const vAllGatherStore &op) {
+  __aicore_inline__ uint32_t Encode(bcodeptr_t pc, uint64_t id, const vPeerStore &op) {
     uint64_t size = 12;
     uint64_t ext = op.xn;
     pc[0] = vMakeHead(id, ext, size, V_PIPE_STORE);

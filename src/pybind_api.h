@@ -90,6 +90,7 @@ class KernelPy {
   py::object Select(const py::object &cond, const py::object &lhs, const py::object &rhs);
   py::object ElementAny(const py::object &input);
   py::object Copy(const py::object &input);
+  py::object AllReduce(const py::object &input);
   py::object MatMul(const py::object &lhs, const py::object &rhs, bool trans_a, bool trans_b);
   py::object AllGather(const py::object &input);
   py::object ConvertToBF16(const py::object &input);

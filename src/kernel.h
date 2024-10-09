@@ -71,15 +71,19 @@ class RootDomain : public PropDomain {
   PropRange align_;
 
  private:
-  int block_align_;    // mim block align
+  int block_align_;    // min block align
   int64_t tile_size_;  // shape size of object tile size
   int64_t tile_num_;   // current tile num. multiply by tile
 };
 
 struct CommArgs{
-  std::vector<int8_t *> peer_mem;
+  std::vector<uint8_t *> peer_mem;
   int rank_id;
   int rank_size;
+
+  inline __gm__ uint8_t* GetMem(const int idx) const{
+    return peer_mem[idx % rank_size];
+  }
 };
 
 class VKernel {
@@ -139,6 +143,7 @@ class VectorKernel : public VKernel {
   int MaxType() const { return max_type_; }
   int MinType() const { return min_type_; }
   uint64_t BlockAlign() const { return SIMD_BLOCK_SIZE / ITEM_SIZE[min_type_]; }
+  // TODO: AllReduce will expand in codegen
   uint64_t ReserveCodeSize() const { return (objects_.size() * V_INSN_SIZE_MAX + 511ul) & ~511ul; } // 512B align
 
   void BuildDomain(const std::vector<NDObject *> &objects);

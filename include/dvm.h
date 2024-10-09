@@ -148,6 +148,7 @@ class Kernel {
 
   // collective communication
   // NDObject *AllGather(NDObject *input);
+  NDObject *AllReduce(NDObject *input);
   NDObject *AllGatherStorePeerMem(NDObject *input);
   NDObject *AllGatherLoadPeerMem(NDObject *input, DType type);
 

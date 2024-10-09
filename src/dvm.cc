@@ -383,6 +383,13 @@ NDObject* Kernel::PadStore(void *addr, NDObject* input, ShapeRef *pad_shape) {
   return obj;
 }
 
+NDObject* Kernel::AllReduce(NDObject *input) {
+  const CommArgs *comm_args = kernel_->GetCommArgs();
+  NDObject *obj = new AllReduceOp(input, comm_args);
+  kernel_->Append(obj);
+  return obj;
+}
+
 NDObject* Kernel::MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b) {
   NDObject *obj;
   if (System::Instance().online_tuning_) {
@@ -402,7 +409,7 @@ NDObject* Kernel::MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_
 // }
 NDObject* Kernel::AllGatherStorePeerMem(NDObject *input) {
   const CommArgs *comm_args = kernel_->GetCommArgs();
-  auto obj = new AllGatherStoreOp(input, comm_args);
+  auto obj = new PeerStoreOp(input, comm_args);
   kernel_->Append(obj);
   return obj;
 }
@@ -473,10 +480,8 @@ DType Kernel::GetDType(NDObject* op) const {
 
 uint64_t Kernel::CodeGen() {
   uint64_t ws_size = kernel_->CodeGen();
-  uint64_t res = kernel_->code_.ReserveWorkspace(ws_size);
-  
-  std::cout << "in Kernel::CodeGen: " << kernel_->DisAssemble() << std::endl;
-  return res;
+  std::cout << kernel_->DisAssemble();
+  return kernel_->code_.ReserveWorkspace(ws_size);
 }
 
 int Kernel::Launch(void *workspace, void* stream) {

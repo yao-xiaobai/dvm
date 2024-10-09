@@ -1774,6 +1774,68 @@ void CubeOp::CodeGen(vCubeOp *op) {
   //std::cout << "result tiling: m0=" << op->m0 << ", n0=" << op->n0 << ", k0=" << op->k0 << ", swizzle=(" << (op->swizzle >> 16) << ", " << (op->swizzle & 0xfffful) << ")" << std::endl;
 }
 
+AllReduceOp::AllReduceOp(NDObject * input, const CommArgs *comm_args_ptr)
+:NDObject(input, nullptr, input->type_id_, ObjectType::kAllReduce), comm_args_(comm_args_ptr){
+  shape_ref_ = input->shape_ref_;
+}
+
+void AllReduceOp::Tile(const TileParam &tp) {
+  std::cout << "Allreduce: ";
+  for (size_t i = 0; i < nd_.size(); i++) {
+    std::cout << nd_[i] << " ";
+  }
+  std::cout << std::endl;
+  if (tp.tail > 0) {
+    ASSERT(tail_dim_ == -1); // restrict: only one unalign tile
+    tail_dim_ = tp.start;
+    tail_size_ = tp.tail;
+  }
+  std::cout << "tail_dim_: " << tail_dim_ << std::endl;
+  std::cout << "tail_size_: " << tail_size_ << std::endl;
+  NDObject::Tile(tp);
+  std::cout << "Allreduce store: ";
+  for (size_t i = 0; i < nd_.size(); i++) {
+    std::cout << nd_[i] << " ";
+  }
+  std::cout << std::endl;
+}
+
+int AllReduceOp::Emit(VectorKernel &k) {
+  uint64_t lead_align = LeadAlign();
+  ASSERT(lead_align == static_cast<uint64_t>(lhs_->LeadAlign()));
+  uint64_t tile_stride = strides_.back() / lead_align * nd_[lead_dim_];
+  for (size_t i = 0; i < nd_.size(); i++) {
+    std::cout << "stride " << i << ": " << strides_[i] << " ";
+  }
+  std::cout << std::endl;
+  int code_size = 0;
+
+  // PeerStore
+  vDMA op;
+  op.gm = comm_args_->GetMem(comm_args_->rank_id);
+  op.xn = lhs_->xbuf_;
+  op.tile_stride = tile_stride * ITEM_SIZE[type_id_];
+  op.lenburst = GetBlocks(tile_stride);
+  op.tail_lenburst = tail_dim_ < 0 ? op.lenburst : GetBlocks(tile_stride/ nd_[tail_dim_] * tail_size_);
+  op.round_rank = 0;
+  code_size += vDMA::Encode(insn_, vStoreInsnID::V_STORE, vPipe::V_PIPE_STORE, op, nullptr);
+
+  // PeerLoad
+  vDMA load;
+  load.gm = comm_args_->GetMem(comm_args_->rank_id + 1);
+  load.xn = xbuf_;
+  load.tile_stride = tile_stride * ITEM_SIZE[type_id_];
+  load.lenburst = GetBlocks(tile_stride);
+  load.tail_lenburst = tail_dim_ < 0 ? load.lenburst : GetBlocks(tile_stride / nd_[tail_dim_] * tail_size_);
+  load.round_rank = 0;
+  // reloc_addr_ = insn_ + vDMA::RELOC_OFFSET;
+  tail_insn_ = insn_ + code_size;
+  code_size += vDMA::Encode(insn_ + code_size, vLoadInsnID::V_LOAD, vPipe::V_PIPE_LOAD, load, nullptr);
+  return code_size;
+}
+
+int AllReduceOp::NeedLiveNum() { return comm_args_->rank_size - 1; }  // TODO: temp live num(only for 2 rank test)
+
 // AllGatherOp::AllGatherOp(NDObject *input, const CommArgs *comm_args_ptr) 
 //   : NDObject(input, nullptr, input->type_id_, ObjectType::kAllGather), comm_args_(comm_args_ptr) {
 //   shape_ = std::vector<int64_t>(input->shape_ref_->data, input->shape_ref_->data + input->shape_ref_->size);
@@ -1803,12 +1865,12 @@ void CubeOp::CodeGen(vCubeOp *op) {
 //   return vAllGather::Encode(insn_, V_ALLGATHER, op);
 // }
 
-AllGatherStoreOp::AllGatherStoreOp(NDObject *input, const CommArgs *comm_args) 
-  : NDAccess(nullptr, input, input->type_id_, ObjectType::kAllGatherStore), comm_args_(comm_args) {
-    std::cout << "==== Construct AllGatherStoreOp" << std::endl;
+PeerStoreOp::PeerStoreOp(NDObject *input, const CommArgs *comm_args) 
+  : NDAccess(nullptr, input, input->type_id_, ObjectType::kPeerStore), comm_args_(comm_args) {
+    std::cout << "==== Construct PeerStoreOp" << std::endl;
 }
 
-void AllGatherStoreOp::Normalize(std::vector<NDObject*> &run_ops) {
+void PeerStoreOp::Normalize(std::vector<NDObject*> &run_ops) {
   shape_ref_ = lhs_->shape_ref_;
   nd_ = lhs_->nd_;
   std::cout << "==== nd ====" << std::endl;
@@ -1817,11 +1879,11 @@ void AllGatherStoreOp::Normalize(std::vector<NDObject*> &run_ops) {
   }
   tail_dim_ = -1;
   tail_size_ = 0;
-  std::cout << "==== Normalize AllGatherStoreOp end" << std::endl;
+  std::cout << "==== Normalize PeerStoreOp end" << std::endl;
 }
 
 
-void AllGatherStoreOp::Tile(const TileParam &tp) {
+void PeerStoreOp::Tile(const TileParam &tp) {
   std::cout << "Allgather store: ";
   for (size_t i = 0; i < nd_.size(); i++) {
     std::cout << nd_[i] << " ";
@@ -1840,7 +1902,7 @@ void AllGatherStoreOp::Tile(const TileParam &tp) {
   std::cout << std::endl;
 }
 
-int AllGatherStoreOp::Emit(VectorKernel &k) {
+int PeerStoreOp::Emit(VectorKernel &k) {
   uint64_t lead_align = LeadAlign();
   ASSERT(lead_align == static_cast<uint64_t>(lhs_->LeadAlign()));
   uint64_t dst_tile_stride_ = strides_.back() / lead_align * nd_[lead_dim_];
@@ -1848,8 +1910,8 @@ int AllGatherStoreOp::Emit(VectorKernel &k) {
     std::cout << "stride " << i << ": " << strides_[i] << " ";
   }
   std::cout << std::endl;
-  std::cout << "==== Emit AllGatherStoreOp start" << std::endl;
-  vAllGatherStore op;
+  std::cout << "==== Emit PeerStoreOp start" << std::endl;
+  vPeerStore op;
   op.xn = lhs_->xbuf_;
   op.tile_stride = dst_tile_stride_ * ITEM_SIZE[type_id_];
   op.lenburst = GetBlocks(dst_tile_stride_);
@@ -1861,8 +1923,8 @@ int AllGatherStoreOp::Emit(VectorKernel &k) {
   for (size_t i = 0; i < 8; i++) {
     op.peer_mem[i] = reinterpret_cast<uint64_t>(comm_args_->peer_mem[i]);
   }
-  int size = vAllGatherStore::Encode(insn_, V_ALLGATHER_STORE, op);
-  std::cout << "==== Emit AllGatherStoreOp end" << std::endl;
+  int size = vPeerStore::Encode(insn_, V_PeerStore, op);
+  std::cout << "==== Emit PeerStoreOp end" << std::endl;
   return size;
 }
 
