@@ -32,8 +32,12 @@ enum ObjectType {
   // Store
   kPadStore,
   kSStore,
-  kAllGatherStore,
+  kPeerStore,
   kStore,
+
+  // Comm
+  kAllReduce,
+
   // Simd
   kReshape,
   kCopy,
@@ -136,7 +140,8 @@ class NDObject {
   int Pipe() const { return obj_id_ <= kLoad ?  V_PIPE_LOAD : (obj_id_ <= kStore ? V_PIPE_STORE : V_PIPE_SIMD); }
   bool IsLoad() const { return obj_id_ <= kLoad; }
   bool IsStore() const { return obj_id_ <= kStore && obj_id_ > kLoad; }
-  bool IsSimd() const { return obj_id_ > kStore; }
+  bool IsComm() const { return obj_id_ > kStore && obj_id_ <= kAllReduce; }
+  bool IsSimd() const { return obj_id_ > kAllReduce; }
 
   template <typename T>
   inline T Cast();
@@ -155,7 +160,7 @@ class NDObject {
   NDObject *rhs_;
   uint64_t xbuf_;
   ShapeRef *shape_ref_{nullptr};
-  NDObject *pd_next_{nullptr};
+  NDObject *pd_next_{nullptr}; // PropDomain next
   int lead_dim_;
   ObjectType obj_id_;
   DType type_id_;
@@ -732,19 +737,52 @@ class AllGatherLoadOp : public NDAccess {
   
 };
 
-class AllGatherStoreOp : public NDAccess {
+class PeerStoreOp : public NDAccess {
  public:
-  AllGatherStoreOp(NDObject *input, const CommArgs *comm_args);
-  ~AllGatherStoreOp() = default;
-  void Normalize(std::vector<NDObject*> &run_ops) override;
+  PeerStoreOp(NDObject *input, const CommArgs *comm_args);
+  ~PeerStoreOp() = default;
+  void Normalize(std::vector<NDObject *> &run_ops) override;
   void Tile(const TileParam &tp) override;
   int Emit(VectorKernel &k) override;
+
  protected:
   int tail_dim_{-1};
   int tail_size_{0};
   const CommArgs *comm_args_;
 };
 
+// Maybe we need Load and Store to set and wait MTE2/MTE3
+class PeerLoadOp : public NDAccess {
+ public:
+  PeerLoadOp(NDObject *input, const CommArgs *comm_args);
+  ~PeerLoadOp() = default;
+  void Normalize(std::vector<NDObject *> &run_ops) override;
+  void Tile(const TileParam &tp) override;
+  int Emit(VectorKernel &k) override;
+
+ protected:
+  int tail_dim_{-1};
+  int tail_size_{0};
+  uint8_t wait_event;  // TODO
+  uint8_t set_event;   // TODO
+  const CommArgs *comm_args_;
+};
+
+// Design: AllReduce is used before codegen, then codegen will generate PeerLoad and PeerStore
+class AllReduceOp : public NDObject {
+ public:
+  AllReduceOp(NDObject *input, const CommArgs *comm_args);
+  ~AllReduceOp() = default;
+  void Normalize(std::vector<NDObject *> &run_ops) { nd_ = lhs_->nd_; }
+  void Tile(const TileParam &tp) override;
+  int Emit(VectorKernel &k) override;
+  int NeedLiveNum();
+
+ protected:
+  const CommArgs *comm_args_;
+  int tail_dim_{-1};
+  int tail_size_{0};
+};
 
 class NDSStore : public NDStore {
  public:

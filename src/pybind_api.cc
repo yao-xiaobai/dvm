@@ -322,6 +322,12 @@ py::object KernelPy::ElementAny(const py::object &input) {
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
+py::object KernelPy::AllReduce(const py::object &input) {
+  auto input_obj = input.cast<NDOpPyPtr>()->Get();
+  auto op = kernel_.AllReduce(input_obj);
+  return py::cast(std::make_shared<NDObjectPy>(op));
+}
+
 py::object KernelPy::MatMul(const py::object &lhs, const py::object &rhs, bool trans_a, bool trans_b) {
   auto lhs_obj = lhs.cast<NDOpPyPtr>()->Get();
   auto rhs_obj = rhs.cast<NDOpPyPtr>()->Get();
@@ -644,6 +650,7 @@ PYBIND11_MODULE(_dvm_py, m) {
       .def("reshape", &KernelPy::Reshape, "emit reshape op")
       .def("reduce", &KernelPy::Reduce, "emit reduce op")
       .def("copy", &KernelPy::Copy, "emit copy op")
+      .def("allreduce", &KernelPy::AllReduce, "emit allreduce op")
       .def("matmul", &KernelPy::MatMul, "emit matmul op")
       .def("allgather", &KernelPy::AllGather, "emit allgather op")
       .def("convert_to_bf16", &KernelPy::ConvertToBF16, "convert f32 array to bf16 array")

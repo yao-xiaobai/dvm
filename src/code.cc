@@ -470,10 +470,10 @@ void DumpAllGatherLoad(const DumpInfo &dump_info, std::ostringstream &oss) {
   DumpVal("rank_size", op.rank_size, oss);
 }
 
-void DumpAllGatherStore(const DumpInfo &dump_info, std::ostringstream &oss) {
+void DumpPeerStore(const DumpInfo &dump_info, std::ostringstream &oss) {
   vAllGatherLoad op;
   vAllGatherLoad::Decode(dump_info.insn, *dump_info.insn, op);
-  oss << "AllGatherStore.u8.32" << "x" << op.lenburst;
+  oss << "PeerStore.u8.32" << "x" << op.lenburst;
   oss << " " << reinterpret_cast<void *>(op.peer_mem[op.rank_id]) << " " << reinterpret_cast<void *>(op.xn);
   oss << " //";
   DumpVal("tile_stride", op.tile_stride, oss);
@@ -505,7 +505,7 @@ std::unordered_map<uint64_t, DumpFunc *> store_dump_func_table = {
   {V_STORE_ATOMIC_DETERM, &DumpStoreAtomicDeterm},
   {V_STORE_STATUS, &DumpStoreStatus},
   {V_SSTORE, &DumpSStore},
-  {V_ALLGATHER_STORE, &DumpAllGatherStore},
+  {V_PeerStore, &DumpPeerStore},
   {V_SLICE_STORE, &DumpSliceStore},
 };
 

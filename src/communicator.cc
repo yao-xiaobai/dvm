@@ -195,7 +195,7 @@ void Communicator::InitCommMem() {
   }
 }
 
-void Communicator::FreeCommMem(int8_t *&mem) {
+void Communicator::FreeCommMem(uint8_t *&mem) {
   if (mem != nullptr) {
     auto ret = aclrtFree(reinterpret_cast<void *>(mem));
     if (ret != ACL_SUCCESS) {

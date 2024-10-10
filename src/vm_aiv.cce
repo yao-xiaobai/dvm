@@ -1232,6 +1232,10 @@ __aicore_inline__ void AtmoicCum(bcodeptr_t pc, uint64_t head, uint64_t tile) {
 static inline [aicore] void Load(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vDMA op;
   vDMA::Decode(pc, head, op);
+  int a = 100000;
+  while(a--> 0){
+    __asm__ __volatile__("nop");
+  }
   uint64_t tile_idx = TileIdx(tile);
   if (op.round_rank) {
     tile_idx = RoundUpTileIdx<kRoundCacheLoad>(tile, tile_idx, op.round_rank, pc + vDMA::ROUND_OFFSET);
@@ -1632,7 +1636,7 @@ __aicore_inline__ void AllGatherLoad(bcodeptr_t pc, uint64_t head, uint64_t tile
 }
 
 __aicore_inline__ void AllGatherStore(bcodeptr_t pc, uint64_t head, uint64_t tile) {
-  vAllGatherStore op;
+  vPeerStore op;
   uint64_t tile_idx = TileIdx(tile);
   return;
 }
@@ -1815,7 +1819,7 @@ DEF_DISP_FUNC(V_STORE_ATOMIC_DETERM, StoreAtomicDeterm(pc, head, tile))
 DEF_DISP_FUNC(V_STORE_STATUS, StoreStatus(pc, head))
 DEF_DISP_FUNC(V_SSTORE, SStore(pc, head, tile))
 DEF_DISP_FUNC(V_SLICE_STORE, SliceStore(pc, head, tile))
-DEF_DISP_FUNC(V_ALLGATHER_STORE, AllGatherStore(pc, head, tile))
+DEF_DISP_FUNC(V_PeerStore, AllGatherStore(pc, head, tile))
 
 DEF_DISP_FUNC(V_COPY, Copy(pc, head))
 DEF_DISP_FUNC(V_BROADCAST_X_B32, BroadcastX<uint32_t>(pc, head, tile))
