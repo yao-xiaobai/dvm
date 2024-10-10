@@ -390,6 +390,13 @@ NDObject* Kernel::AllReduce(NDObject *input) {
   return obj;
 }
 
+NDObject* Kernel::AllGather(NDObject *input) {
+  const CommArgs *comm_args = kernel_->GetCommArgs();
+  NDObject *obj = new AllGatherOp(input, comm_args);
+  kernel_->Append(obj);
+  return obj;
+}
+
 NDObject* Kernel::MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b) {
   NDObject *obj;
   if (System::Instance().online_tuning_) {
@@ -397,26 +404,6 @@ NDObject* Kernel::MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_
   } else {
     obj = new CubeOp(lhs, rhs, trans_a, trans_b);
   }
-  kernel_->Append(obj);
-  return obj;
-}
-
-// NDObject* Kernel::AllGather(NDObject *input) {
-//   const CommArgs *comm_args = kernel_->GetCommArgs();
-//   NDObject *obj = new AllGatherOp(input, comm_args);
-//   kernel_->Append(obj);
-//   return obj;
-// }
-NDObject* Kernel::AllGatherStorePeerMem(NDObject *input) {
-  const CommArgs *comm_args = kernel_->GetCommArgs();
-  auto obj = new PeerStoreOp(input, comm_args);
-  kernel_->Append(obj);
-  return obj;
-}
-
-NDObject* Kernel::AllGatherLoadPeerMem(NDObject *peer_mem_store, DType type) {
-  const CommArgs *comm_args = kernel_->GetCommArgs();
-  auto obj = new AllGatherLoadOp(peer_mem_store, type, comm_args);
   kernel_->Append(obj);
   return obj;
 }

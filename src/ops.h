@@ -26,16 +26,15 @@ namespace dvm {
 enum ObjectType {
   // Load
   kLoadDummy = 0,
-  kAllGatherLoad,
   kLoad,
   
   // Store
   kPadStore,
   kSStore,
-  kPeerStore,
   kStore,
 
   // Comm
+  kAllGather,
   kAllReduce,
 
   // Simd
@@ -722,51 +721,22 @@ class CubeOp : public NDObject {
 
 struct CommArgs;
 
-class AllGatherLoadOp : public NDAccess {
+class AllGatherOp : public NDObject {
  public:
-  AllGatherLoadOp(NDObject *peer_mem_store, DType type, const CommArgs *comm_args);
-  ~AllGatherLoadOp() = default;
-  void Normalize(std::vector<NDObject*> &run_ops) override;
-  void Tile(const TileParam &tp) override;
+  AllGatherOp(NDObject *input, const CommArgs *comm_args);
+  ~AllGatherOp() = default;
+  void Normalize(std::vector<NDObject *> &run_ops) override;
+  void AlignProp(PropRange &range) override;
+  void FoldProp(PropRange &range) override;
+  // void Tile(const TileParam &tp) override;
   int Emit(VectorKernel &k) override;
+
  protected:
+  const CommArgs *comm_args_;
   int tail_dim_{-1};
   int tail_size_{0};
-  NDObject *peer_mem_store_;
-  const CommArgs *comm_args_;
+  std::vector<int64_t> shape_;
   ShapeRef shape_ref_data_;
-  
-};
-
-class PeerStoreOp : public NDAccess {
- public:
-  PeerStoreOp(NDObject *input, const CommArgs *comm_args);
-  ~PeerStoreOp() = default;
-  void Normalize(std::vector<NDObject *> &run_ops) override;
-  void Tile(const TileParam &tp) override;
-  int Emit(VectorKernel &k) override;
-
- protected:
-  int tail_dim_{-1};
-  int tail_size_{0};
-  const CommArgs *comm_args_;
-};
-
-// Maybe we need Load and Store to set and wait MTE2/MTE3
-class PeerLoadOp : public NDAccess {
- public:
-  PeerLoadOp(NDObject *input, const CommArgs *comm_args);
-  ~PeerLoadOp() = default;
-  void Normalize(std::vector<NDObject *> &run_ops) override;
-  void Tile(const TileParam &tp) override;
-  int Emit(VectorKernel &k) override;
-
- protected:
-  int tail_dim_{-1};
-  int tail_size_{0};
-  uint8_t wait_event;  // TODO
-  uint8_t set_event;   // TODO
-  const CommArgs *comm_args_;
 };
 
 class CommOp : public NDObject {

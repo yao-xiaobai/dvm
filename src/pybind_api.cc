@@ -322,6 +322,22 @@ py::object KernelPy::ElementAny(const py::object &input) {
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
+py::object KernelPy::AllGather(const py::object &input) {
+  // Design choice 1: Expand AllGather to PeerStore/PeerLoad here.
+  // -----------------------------------
+  // auto input_obj = input.cast<NDOpPyPtr>()->Get();
+  // auto copy_input = kernel_.Copy(input_obj);
+  // auto remote_store = kernel_.PeerStore(copy_input);
+  // auto remote_load = kernel_.PeerLoad(remote_store, input_obj->type_id_);
+  // auto copy_output = kernel_.Copy(remote_load);
+  // -----------------------------------
+
+  // Design choice 2: Keep AllGather here. Split it into PeerStore/PeerLoad during codegen.
+  auto input_obj = input.cast<NDOpPyPtr>()->Get();
+  auto op = kernel_.AllGather(input_obj);
+  return py::cast(std::make_shared<NDObjectPy>(op));
+}
+
 py::object KernelPy::AllReduce(const py::object &input) {
   auto input_obj = input.cast<NDOpPyPtr>()->Get();
   auto op = kernel_.AllReduce(input_obj);
@@ -333,16 +349,6 @@ py::object KernelPy::MatMul(const py::object &lhs, const py::object &rhs, bool t
   auto rhs_obj = rhs.cast<NDOpPyPtr>()->Get();
   auto op = kernel_.MatMul(lhs_obj, rhs_obj, trans_a, trans_b);
   return py::cast(std::make_shared<NDObjectPy>(op));
-}
-
-py::object KernelPy::AllGather(const py::object &input) {
-  auto input_obj = input.cast<NDOpPyPtr>()->Get();
-  // auto op = kernel_.AllGather(input_obj);
-  auto copy_input = kernel_.Copy(input_obj);
-  auto remote_store = kernel_.AllGatherStorePeerMem(copy_input);
-  auto remote_load = kernel_.AllGatherLoadPeerMem(remote_store, input_obj->type_id_);
-  auto copy_output = kernel_.Copy(remote_load);
-  return py::cast(std::make_shared<NDObjectPy>(copy_output));
 }
 
 py::object KernelPy::ConvertToBF16(const py::object &input) {

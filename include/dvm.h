@@ -147,10 +147,8 @@ class Kernel {
   NDObject *MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b);
 
   // collective communication
-  // NDObject *AllGather(NDObject *input);
+  NDObject *AllGather(NDObject *input);
   NDObject *AllReduce(NDObject *input);
-  NDObject *AllGatherStorePeerMem(NDObject *input);
-  NDObject *AllGatherLoadPeerMem(NDObject *input, DType type);
 
   void StageSwitch(KernelType type);
   NDObject *StageLoad(NDObject *stage_store);

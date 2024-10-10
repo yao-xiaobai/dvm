@@ -1859,161 +1859,98 @@ int AllReduceOp::Emit(VectorKernel &k) {
 
 uint16_t AllReduceOp::NeedLiveNum() { return comm_args_->rank_size; }  // TODO: temp live num(only for 2 rank test)
 
-// AllGatherOp::AllGatherOp(NDObject *input, const CommArgs *comm_args_ptr) 
-//   : NDObject(input, nullptr, input->type_id_, ObjectType::kAllGather), comm_args_(comm_args_ptr) {
-//   shape_ = std::vector<int64_t>(input->shape_ref_->data, input->shape_ref_->data + input->shape_ref_->size);
-//   shape_[0] = shape_[0] * comm_args_->rank_size;
-//   shape_ref_data_ = shape_;
-//   shape_ref_ = &shape_ref_data_;
-// }
-
-// void AllGatherOp::Normalize(std::vector<NDObject*> &run_ops) {
-//   auto rank_id = comm_args_->rank_id;
-//   std::cout << "[" << rank_id << "] " << "==== normalize AllGather start" << std::endl;
-//   nd_.reserve(shape_.size());
-//   std::reverse_copy(shape_.begin(), shape_.end(), nd_.begin());
-//   std::cout << "[" << rank_id << "] " << "==== normalize AllGather end" << std::endl;
-// }
-
-// int AllGatherOp::Emit(VectorKernel &k) {
-//   vAllGather op;
-//   for (size_t i = 0; i < 8; i++) {
-//     op.peer_mem[i] = reinterpret_cast<uint64_t>(comm_args_->peer_mem[i]);
-//   }
-//   op.xd = xbuf_;
-//   op.xm = lhs_->xbuf_;
-//   op.rank_id = comm_args_->rank_id;
-//   op.rank_size = comm_args_->rank_size;
-//   std::cout << "[" << op.rank_id << "] " << "==== AllGather Emit" << std::endl;
-//   return vAllGather::Encode(insn_, V_ALLGATHER, op);
-// }
-
-PeerStoreOp::PeerStoreOp(NDObject *input, const CommArgs *comm_args) 
-  : NDAccess(nullptr, input, input->type_id_, ObjectType::kPeerStore), comm_args_(comm_args) {
-    std::cout << "==== Construct PeerStoreOp" << std::endl;
+AllGatherOp::AllGatherOp(NDObject *input, const CommArgs *comm_args_ptr) 
+  : NDObject(input, nullptr, input->type_id_, ObjectType::kAllGather), comm_args_(comm_args_ptr) {
 }
 
-void PeerStoreOp::Normalize(std::vector<NDObject*> &run_ops) {
-  shape_ref_ = lhs_->shape_ref_;
-  nd_ = lhs_->nd_;
-  std::cout << "==== nd ====" << std::endl;
-  for (size_t i = 0; i < nd_.size(); i++) {
-    std::cout << nd_[i] << std::endl;
-  }
-  tail_dim_ = -1;
-  tail_size_ = 0;
-  std::cout << "==== Normalize PeerStoreOp end" << std::endl;
+void AllGatherOp::Normalize(std::vector<NDObject*> &run_ops) {
+  shape_ = std::vector<int64_t>(lhs_->shape_ref_->data, lhs_->shape_ref_->data + lhs_->shape_ref_->size);
+  shape_ref_data_ = shape_;
+  shape_ref_ = &shape_ref_data_;
+  // calculate nd_
+  nd_.resize(shape_.size() + 1);
+  std::reverse_copy(shape_.begin(), shape_.end(), nd_.begin());
+  nd_.back() = comm_args_->rank_size;
+  // calculate output shape after nd_
+  shape_[0] *= comm_args_->rank_size;
 }
 
-
-void PeerStoreOp::Tile(const TileParam &tp) {
-  std::cout << "Allgather store: ";
-  for (size_t i = 0; i < nd_.size(); i++) {
-    std::cout << nd_[i] << " ";
+void AllGatherOp::FoldProp(PropRange &range) {
+  int state = 0; // -1 - broadcast; 1 - elemwise, 0 - undetermined
+  int new_depth = 0;
+  for (int i = range.base; i != range.base - range.depth; --i) {
+    if ((state == -1 && lhs_->nd_[i] > 1) || (state == 1 && lhs_->nd_[i] != nd_[i])) {
+      break;
+    }
+    if (state == 0) {
+      if (lhs_->nd_[i] > 1) state = 1;
+      else if (lhs_->nd_[i] != nd_[i]) state = -1;
+    }
+    new_depth++;
   }
-  std::cout << std::endl;
-  if (tp.tail > 0) {
-    ASSERT(tail_dim_ == -1); // restrict: only one unalign tile
-    tail_dim_ = tp.start;
-    tail_size_ = tp.tail;
+  if (state == -1 && range.affine < PropRange::BROADCAST) {
+    range.affine = PropRange::BROADCAST;
   }
-  NDObject::Tile(tp);
-  std::cout << "Allgather store: ";
-  for (size_t i = 0; i < nd_.size(); i++) {
-    std::cout << nd_[i] << " ";
-  }
-  std::cout << std::endl;
+  range.depth = new_depth;
 }
 
-int PeerStoreOp::Emit(VectorKernel &k) {
+void AllGatherOp::AlignProp(PropRange &range) {
+  int state = 0; // -1 - broadcast; 1 - elemwise, 0 - undetermined
+  int new_depth = 0;
+  for (int i = 0; i < range.depth; ++i) {
+    if ((state == -1 && lhs_->nd_[i] > 1) || (state == 1 && lhs_->nd_[i] != nd_[i])) {
+      break;
+    }
+    if (state == 0) {
+      if (lhs_->nd_[i] > 1) state = 1;
+      else if (lhs_->nd_[i] != nd_[i]) state = -1;
+    }
+    new_depth++;
+  }
+  if (state == -1 && range.affine < PropRange::BROADCAST) {
+    range.affine = PropRange::BROADCAST;
+  }
+  range.depth = new_depth;
+}
+
+// void AllGatherOp::Tile(const TileParam &tp) {
+//   return;
+// }
+
+int AllGatherOp::Emit(VectorKernel &k) {
   uint64_t lead_align = LeadAlign();
   ASSERT(lead_align == static_cast<uint64_t>(lhs_->LeadAlign()));
-  uint64_t dst_tile_stride_ = strides_.back() / lead_align * nd_[lead_dim_];
+  uint64_t tile_stride = strides_.back() / lead_align * nd_[lead_dim_];
   for (size_t i = 0; i < nd_.size(); i++) {
     std::cout << "stride " << i << ": " << strides_[i] << " ";
   }
   std::cout << std::endl;
-  std::cout << "==== Emit PeerStoreOp start" << std::endl;
-  vPeerStore op;
+  int code_size = 0;
+
+  // PeerStore
+  vDMA op;
+  op.gm = comm_args_->GetMem(comm_args_->rank_id);
   op.xn = lhs_->xbuf_;
-  op.tile_stride = dst_tile_stride_ * ITEM_SIZE[type_id_];
-  op.lenburst = GetBlocks(dst_tile_stride_);
-  op.tail_lenburst = tail_dim_ < 0 ? op.lenburst : GetBlocks(dst_tile_stride_/ nd_[tail_dim_] * tail_size_);
-  op.rank_id = comm_args_->rank_id;
-  op.rank_size = comm_args_->rank_size;
-  op.data_size_per_rank = lhs_->Size();
-  std::cout << "data size per rank: " << op.data_size_per_rank << std::endl;
-  for (size_t i = 0; i < 8; i++) {
-    op.peer_mem[i] = reinterpret_cast<uint64_t>(comm_args_->peer_mem[i]);
+  op.tile_stride = tile_stride * ITEM_SIZE[type_id_];
+  op.lenburst = GetBlocks(tile_stride);
+  op.tail_lenburst = tail_dim_ < 0 ? op.lenburst : GetBlocks(tile_stride/ nd_[tail_dim_] * tail_size_);
+  op.round_rank = 0;
+  code_size += vDMA::Encode(insn_, vStoreInsnID::V_STORE, vPipe::V_PIPE_STORE, op, nullptr);
+
+  // PeerLoad
+  for (int i = 0; i < comm_args_->rank_size; i++) {
+    vDMA load;
+    load.gm = comm_args_->GetMem(i);
+    load.tile_stride = tile_stride * ITEM_SIZE[type_id_] / comm_args_->rank_size;
+    load.lenburst = GetBlocks(tile_stride);
+    void *ub_ptr = reinterpret_cast<uint8_t *>(xbuf_) + i * load.tile_stride;
+    load.xn = reinterpret_cast<uint64_t>(ub_ptr);
+    load.tail_lenburst = tail_dim_ < 0 ? load.lenburst : GetBlocks(tile_stride / nd_[tail_dim_] * tail_size_);
+    load.round_rank = 0;
+    // reloc_addr_ = insn_ + vDMA::RELOC_OFFSET;
+    tail_insn_ = insn_ + code_size;
+    code_size += vDMA::Encode(insn_ + code_size, vLoadInsnID::V_LOAD, vPipe::V_PIPE_LOAD, load, nullptr);
   }
-  int size = vPeerStore::Encode(insn_, V_PeerStore, op);
-  std::cout << "==== Emit PeerStoreOp end" << std::endl;
-  return size;
+  return code_size;
 }
-
-
-AllGatherLoadOp::AllGatherLoadOp(NDObject *peer_mem_store, DType type, const CommArgs *comm_args) 
-  : NDAccess(nullptr, nullptr, type, ObjectType::kAllGatherLoad), peer_mem_store_(peer_mem_store), comm_args_(comm_args) {
-    std::cout << "==== Construct AllGatherLoadOp" << std::endl;
-}
-
-void AllGatherLoadOp::Normalize(std::vector<NDObject*> &run_ops) {
-  std::cout << "==== Normalize AllGatherLoadOp start" << std::endl;
-  auto shape = std::vector<int64_t>(peer_mem_store_->shape_ref_->data, peer_mem_store_->shape_ref_->data + peer_mem_store_->shape_ref_->size);
-  shape[0] *= comm_args_->rank_size;
-  std::cout << std::endl;
-  shape_ref_data_ = shape;
-  shape_ref_ = &shape_ref_data_;
-  nd_.resize(shape.size());
-  std::reverse_copy(shape.begin(), shape.end(), nd_.begin());
-  std::cout << "==== Normalize AllGatherLoadOp end" << std::endl;
-  tail_dim_ = -1;
-  tail_size_ = 0;
-}
-
-void AllGatherLoadOp::Tile(const TileParam &tp) {
-  std::cout << "Allgather load: ";
-  for (size_t i = 0; i < nd_.size(); i++) {
-    std::cout << nd_[i] << " ";
-  }
-  std::cout << std::endl;
-  std::cout << "input nd: ";
-  for (size_t i = 0; i < peer_mem_store_->nd_.size(); i++) {
-    std::cout << peer_mem_store_->nd_[i] << " ";
-  }
-  std::cout << std::endl;
-  if (tp.num > 1) {
-    if (tp.tail > 0) {
-      ASSERT(tail_dim_ == -1); // restrict: only one unalign tile
-      tail_dim_ = tp.start;
-      tail_size_ = tp.tail;
-    }
-  }
-  NDObject::Tile(tp);
-  std::cout << "Allgather load: ";
-  for (size_t i = 0; i < nd_.size(); i++) {
-    std::cout << nd_[i] << " ";
-  }
-  std::cout << std::endl;
-}
-
-int AllGatherLoadOp::Emit(VectorKernel &k) {
-  uint64_t lead_align = LeadAlign();
-  uint64_t src_tile_stride_ = strides_.back() / lead_align * nd_[lead_dim_];
-  std::cout << "==== Emit AllGatherLoadOp start" << std::endl;
-  vAllGatherLoad op;
-  op.rank_id = comm_args_->rank_id;
-  op.rank_size = comm_args_->rank_size;
-  op.data_size_per_rank = peer_mem_store_->Size();
-  op.xn = xbuf_;
-  op.tile_stride = src_tile_stride_ * ITEM_SIZE[type_id_];
-  op.lenburst = GetBlocks(src_tile_stride_);
-  op.tail_lenburst = tail_dim_ < 0 ? op.lenburst : GetBlocks(src_tile_stride_ / nd_[tail_dim_] * tail_size_);
-  std::cout << "data size per rank: " << op.data_size_per_rank << std::endl;
-  int size = vAllGatherLoad::Encode(insn_, V_ALLGATHER_LOAD, op);
-  std::cout << "==== Emit AllGatherLoadOp end" << std::endl;
-  return size;
-}
-
-
 } // namespace dvm

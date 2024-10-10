@@ -46,12 +46,11 @@ struct NDObjectAttr {
 
 static const NDObjectAttr g_obj_attrs[ObjectType::kObjectBulk] = {
   {"LoadDummy",    kGenLoad,  true },
-  {"kAllGatherLoad",  kGenLoad,  true },
   {"Load",         kGenLoad,  true },
   {"PadStore",     kGenStore, false},
   {"SStore",       kGenStore, false},
-  {"kPeerStore", kGenStore, true },
   {"Store",        kGenStore, true },
+  {"AllGather",    kGenComm, true },
   {"AllReduce",    kGenComm, true},
   {"Reshape",      kGenSimd1, true },
   {"Copy",         kGenSimd1, true },
@@ -70,7 +69,6 @@ static const NDObjectAttr g_obj_attrs[ObjectType::kObjectBulk] = {
   {"CompareS",     kGenFlex,  true },
   {"IsFinite16",   kGenFlex,  true },
   {"kAtmoicCum",   kGenWrap,  true },
-  {"AllGather",    kGenSimd1, false },
 };
 
 class CodeGenHelper {

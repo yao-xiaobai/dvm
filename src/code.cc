@@ -449,42 +449,6 @@ void DumpReshape(const DumpInfo &dump_info, std::ostringstream &oss) {
   DumpVal("xn_pad", op.xn_pad, oss);
 }
 
-// void DumpAllGather(const DumpInfo &dump_info, std::ostringstream &oss) {
-//   vAllGather op;
-//   vAllGather::Decode(dump_info.insn, *dump_info.insn, op);
-//   oss << dump_info.simd_width << "x" << "haha" << " //";
-
-//   DumpVal("rank_id", op.rank_id, oss);
-//   oss << ", ";
-//   DumpVal("rank_size", op.rank_size, oss);
-// }
-
-void DumpAllGatherLoad(const DumpInfo &dump_info, std::ostringstream &oss) {
-  vAllGatherLoad op;
-  vAllGatherLoad::Decode(dump_info.insn, *dump_info.insn, op);
-  oss << "AllGatherLoad.u8.32" << "x" << op.lenburst;
-  oss << " //";
-
-  DumpVal("rank_id", op.rank_id, oss);
-  oss << ", ";
-  DumpVal("rank_size", op.rank_size, oss);
-}
-
-void DumpPeerStore2(const DumpInfo &dump_info, std::ostringstream &oss) {
-  vAllGatherLoad op;
-  vAllGatherLoad::Decode(dump_info.insn, *dump_info.insn, op);
-  oss << "PeerStore.u8.32" << "x" << op.lenburst;
-  oss << " " << reinterpret_cast<void *>(op.peer_mem[op.rank_id]) << " " << reinterpret_cast<void *>(op.xn);
-  oss << " //";
-  DumpVal("tile_stride", op.tile_stride, oss);
-  oss << ", ";
-  DumpVal("tail_lenburst", op.tail_lenburst, oss);
-   oss << ", ";
-  DumpVal("rank_id", op.rank_id, oss);
-  oss << ", ";
-  DumpVal("rank_size", op.rank_size, oss);
-}
-
 void DumpPeerLoad(const DumpInfo &dump_info, std::ostringstream &oss) {
   vPeerDMA op;
   vPeerDMA::Decode(dump_info.insn, *dump_info.insn, op);
@@ -524,7 +488,6 @@ std::unordered_map<uint64_t, DumpFunc *> load_dump_func_table = {
   {V_SLICE_LOAD, &DumpSliceLoad},
   {V_SLOAD, &DumpSLoad},
   {V_PINGPONG_LOAD, &DumpPingPongLoad},
-  {V_ALLGATHER_LOAD, &DumpAllGatherLoad},
   {V_PEER_LOAD, &DumpPeerLoad},
   {V_LOAD_NONE, &DumpLoadExit},
 };
@@ -536,7 +499,6 @@ std::unordered_map<uint64_t, DumpFunc *> store_dump_func_table = {
   {V_STORE_ATOMIC_DETERM, &DumpStoreAtomicDeterm},
   {V_STORE_STATUS, &DumpStoreStatus},
   {V_SSTORE, &DumpSStore},
-  {V_PeerStore, &DumpPeerStore2},
   {V_PEER_STORE, &DumpPeerStore},
   {V_SLICE_STORE, &DumpSliceStore},
 };
@@ -629,7 +591,6 @@ std::unordered_map<uint64_t, std::tuple<DumpFunc *, std::string, std::string>> o
   {V_ATOMICCUM, {&DumpAtmoicCum, "AtmoicCum", "fp32"}},
   {V_RESHAPE_B32, {&DumpReshape, "Reshape", "u32"}},
   {V_RESHAPE_B16, {&DumpReshape, "Reshape", "u16"}},
-  // {V_ALLGATHER, {&DumpAllGather, "AllGather", "f16"}},
 };
 
 size_t DumpInsn(uint64_t *insn, uint64_t simd_width, std::ostringstream &oss) {
