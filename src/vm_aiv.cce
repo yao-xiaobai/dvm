@@ -1232,10 +1232,6 @@ __aicore_inline__ void AtmoicCum(bcodeptr_t pc, uint64_t head, uint64_t tile) {
 static inline [aicore] void Load(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vDMA op;
   vDMA::Decode(pc, head, op);
-  int a = 100000;
-  while(a--> 0){
-    __asm__ __volatile__("nop");
-  }
   uint64_t tile_idx = TileIdx(tile);
   if (op.round_rank) {
     tile_idx = RoundUpTileIdx<kRoundCacheLoad>(tile, tile_idx, op.round_rank, pc + vDMA::ROUND_OFFSET);
@@ -1629,6 +1625,10 @@ __aicore_inline__ uint64_t vBlockNum() {
 /******************************************************
  * Collective Communication Operations
 *******************************************************/
+// __aicore_inline__ void SetBuffFlag(int32_t flag, __gm__ int32_t *buff){
+
+// }
+
 __aicore_inline__ void AllGatherLoad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vAllGatherLoad op;
   uint64_t tile_idx = TileIdx(tile);
@@ -1639,6 +1639,49 @@ __aicore_inline__ void AllGatherStore(bcodeptr_t pc, uint64_t head, uint64_t til
   vPeerStore op;
   uint64_t tile_idx = TileIdx(tile);
   return;
+}
+
+__aicore_inline__ void PeerLoad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+  pipe_barrier(PIPE_ALL);
+  vPeerDMA op;
+  vPeerDMA::Decode(pc, head, op);
+  uint32_t tile_idx = TileIdx(tile);
+  // soft sync
+  __gm__ int32_t *peer_mem = (__gm__ int32_t *)((__gm__ uint8_t *)op.peer_mem + PEERMEM_FLAG_OFFSET);
+  peer_mem += tile_idx * 128; // cache line is 512 Bte
+  int32_t flag = -1;
+  while (1) {
+    flag = *peer_mem;
+    if (flag == PEERMEM_FLAG_VALUE) {
+      break;
+    }
+    dcci(peer_mem, 0);
+    // TODO: do we need this?
+    for (int64_t i = 0; i < 10; ++i) {
+      __asm__ __volatile__("nop");
+    }
+  }
+  set_flag(PIPE_S, PIPE_MTE2, EVENT_ID0);
+  wait_flag(PIPE_S, PIPE_MTE2, EVENT_ID0);
+  uint64_t len_burst = IsLastTile(tile) ? op.tail_lenburst : op.lenburst;
+  __gm__ void *gm = (__gm__ uint8_t *)op.peer_mem + op.tile_stride * tile_idx;
+  copy_gm_to_ubuf((__ubuf__ void *)op.xn, gm, 0, 1, len_burst, 0, 0);
+}
+
+__aicore_inline__ void PeerStore(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+  vPeerDMA op;
+  vPeerDMA::Decode(pc, head, op);
+  uint32_t tile_idx = TileIdx(tile);
+  __gm__ int32_t *peer_mem = (__gm__ int32_t *)((__gm__ uint8_t *)op.peer_mem + PEERMEM_FLAG_OFFSET);
+  peer_mem += tile_idx*128;
+  __gm__ void *gm = (__gm__ uint8_t *)op.peer_mem + op.tile_stride * tile_idx;
+  uint64_t len_burst = IsLastTile(tile) ? op.tail_lenburst : op.lenburst;
+  copy_ubuf_to_gm(gm, (__ubuf__ void *)op.xn, 0, 1, len_burst, 0, 0);
+  OVER_WRITE_CHECK(pc, head, op.tile_stride * tile_idx + (len_burst << 5) - 31);  // max 31 overflow
+  set_flag(PIPE_MTE3, PIPE_S, EVENT_ID0);
+  wait_flag(PIPE_MTE3, PIPE_S, EVENT_ID0);
+  *peer_mem = PEERMEM_FLAG_VALUE;
+  dcci(peer_mem, 0);
 }
 
 extern "C" __global__ [aicore] void vmain_mix_aiv(uint64_t ffts_addr, uint64_t entry) {
@@ -1811,6 +1854,7 @@ DEF_DISP_FUNC(V_SLICE_LOAD, SliceLoad(pc, head, tile))
 DEF_DISP_FUNC(V_SLOAD, SLoad(pc, head, tile))
 DEF_DISP_FUNC(V_PINGPONG_LOAD, PingPongLoad(pc, head, tile))
 DEF_DISP_FUNC(V_ALLGATHER_LOAD, AllGatherLoad(pc, head, tile))
+DEF_DISP_FUNC (V_PEER_LOAD, PeerLoad(pc, head, tile))
 
 DEF_DISP_FUNC(V_STORE, Store(pc, head, tile))
 DEF_DISP_FUNC(V_STORE_2, Store2(pc, head, tile))
@@ -1820,6 +1864,7 @@ DEF_DISP_FUNC(V_STORE_STATUS, StoreStatus(pc, head))
 DEF_DISP_FUNC(V_SSTORE, SStore(pc, head, tile))
 DEF_DISP_FUNC(V_SLICE_STORE, SliceStore(pc, head, tile))
 DEF_DISP_FUNC(V_PeerStore, AllGatherStore(pc, head, tile))
+DEF_DISP_FUNC(V_PEER_STORE, PeerStore(pc, head, tile))
 
 DEF_DISP_FUNC(V_COPY, Copy(pc, head))
 DEF_DISP_FUNC(V_BROADCAST_X_B32, BroadcastX<uint32_t>(pc, head, tile))

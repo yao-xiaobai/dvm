@@ -10,21 +10,14 @@ os.environ['DEVICE_ID'] = str(rank)
 os.environ['RANK_SIZE'] = str(size)
 print("==== [{}] start".format(rank))
 t = Tester(rank_size=size)
-a = np.full([3, 4], 16).astype(np.float16)
-b = np.full([3, 4], 9).astype(np.float16)
+a = np.full([40*128*128], rank**2).astype(np.float16)
 
-if rank == 0:
-    x1 = t.load(a)
-else:
-    x1 = t.load(b)
-    
-
+x1 = t.load(a)
 x2 = t.unary("Sqrt", x1)
-x2 = t.allreduce(x2)  # TODO: implement allreduce
+x2 = t.allreduce(x2)
 x3 = t.unary("Abs", x2)
-x3 = t.store(x3)
-t.run()
-print("result [{}]".format(rank), t.output(x3))
+t.store_expect(x3, size * (size - 1) / 2)
+t.run_check(True)
 
 
 comm.Barrier()

@@ -1774,11 +1774,6 @@ void CubeOp::CodeGen(vCubeOp *op) {
   //std::cout << "result tiling: m0=" << op->m0 << ", n0=" << op->n0 << ", k0=" << op->k0 << ", swizzle=(" << (op->swizzle >> 16) << ", " << (op->swizzle & 0xfffful) << ")" << std::endl;
 }
 
-AllReduceOp::AllReduceOp(NDObject * input, const CommArgs *comm_args_ptr)
-:NDObject(input, nullptr, input->type_id_, ObjectType::kAllReduce), comm_args_(comm_args_ptr){
-  shape_ref_ = input->shape_ref_;
-}
-
 void AllReduceOp::Tile(const TileParam &tp) {
   std::cout << "Allreduce: ";
   for (size_t i = 0; i < nd_.size(); i++) {
@@ -1801,8 +1796,8 @@ void AllReduceOp::Tile(const TileParam &tp) {
 }
 
 int AllReduceOp::Emit(VectorKernel &k) {
-  uint64_t lead_align = LeadAlign();
-  ASSERT(lead_align == static_cast<uint64_t>(lhs_->LeadAlign()));
+  int64_t lead_align = LeadAlign();
+  ASSERT(lead_align == static_cast<int64_t>(lhs_->LeadAlign()));
   uint64_t tile_stride = strides_.back() / lead_align * nd_[lead_dim_];
   for (size_t i = 0; i < nd_.size(); i++) {
     std::cout << "stride " << i << ": " << strides_[i] << " ";
@@ -1810,31 +1805,59 @@ int AllReduceOp::Emit(VectorKernel &k) {
   std::cout << std::endl;
   int code_size = 0;
 
-  // PeerStore
-  vDMA op;
-  op.gm = comm_args_->GetMem(comm_args_->rank_id);
-  op.xn = lhs_->xbuf_;
-  op.tile_stride = tile_stride * ITEM_SIZE[type_id_];
-  op.lenburst = GetBlocks(tile_stride);
-  op.tail_lenburst = tail_dim_ < 0 ? op.lenburst : GetBlocks(tile_stride/ nd_[tail_dim_] * tail_size_);
-  op.round_rank = 0;
-  code_size += vDMA::Encode(insn_, vStoreInsnID::V_STORE, vPipe::V_PIPE_STORE, op, nullptr);
+  std::cout << "load DMA is right? " << (lead_align == nd_[lead_dim_] || lead_align == strides_.back()) << std::endl;
+  std::cout << "load DMA is right? " << (lead_align == lhs_->nd_[lhs_->lead_dim_]) << std::endl;
+  std::cout << "lead_align: " << lead_align << std::endl;
+  std::cout << "lhs nd_[lead_dim_]: " << lhs_->nd_[lhs_->lead_dim_] << std::endl;
 
-  // PeerLoad
-  vDMA load;
-  load.gm = comm_args_->GetMem(comm_args_->rank_id + 1);
-  load.xn = xbuf_;
-  load.tile_stride = tile_stride * ITEM_SIZE[type_id_];
-  load.lenburst = GetBlocks(tile_stride);
-  load.tail_lenburst = tail_dim_ < 0 ? load.lenburst : GetBlocks(tile_stride / nd_[tail_dim_] * tail_size_);
-  load.round_rank = 0;
-  // reloc_addr_ = insn_ + vDMA::RELOC_OFFSET;
-  tail_insn_ = insn_ + code_size;
-  code_size += vDMA::Encode(insn_ + code_size, vLoadInsnID::V_LOAD, vPipe::V_PIPE_LOAD, load, nullptr);
+  // PeerStore
+  vPeerDMA p_store;
+  p_store.peer_mem = comm_args_->GetMem(comm_args_->rank_id);
+  p_store.xn = lhs_->xbuf_;
+  p_store.tile_stride = tile_stride * ITEM_SIZE[type_id_];
+  p_store.lenburst = GetBlocks(tile_stride);
+  p_store.tail_lenburst = tail_dim_ < 0 ? p_store.lenburst : GetBlocks(tile_stride / nd_[tail_dim_] * tail_size_);
+  p_store.round_rank = 0;
+  code_size += vPeerDMA::Encode(insn_, vStoreInsnID::V_PEER_STORE, vPipe::V_PIPE_STORE, p_store, nullptr);
+  // TODO: debug mode need another 64bit to store size
+
+  bool is_begin = true;
+  uint64_t rhs = 0;
+  xbuf_ = xbufs_[0];
+  uint64_t *current_insn;
+  for (int i = 1; i < comm_args_->rank_size; ++i) {
+    rhs = xbufs_[i];
+    // PeerLoad
+    vPeerDMA p_load;
+    p_load.peer_mem = comm_args_->GetMem(i + comm_args_->rank_id);
+    p_load.xn = rhs;
+    p_load.tile_stride = tile_stride * ITEM_SIZE[type_id_];
+    p_load.lenburst = GetBlocks(tile_stride);
+    p_load.tail_lenburst = tail_dim_ < 0 ? p_load.lenburst : GetBlocks(tile_stride / nd_[tail_dim_] * tail_size_);
+    p_load.round_rank = 0;
+    // reloc_addr_ = insn_ + vDMA::RELOC_OFFSET;
+    current_insn = insn_ + code_size;
+    tail_insn_ = current_insn;
+    code_size += vPeerDMA::Encode(current_insn, vLoadInsnID::V_PEER_LOAD, vPipe::V_PIPE_LOAD, p_load, nullptr);
+    *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | 0 << V_M_HEAD_SET_EVENT_OFFSET;
+
+    vBinary add;
+    add.xd = xbuf_;
+    add.xn = is_begin ? lhs_->xbuf_ : xbuf_;
+    add.xm = rhs;
+    add.repeat = strides_.back() / k.simd_width_;
+    current_insn = insn_ + code_size;
+    code_size += vBinary::Encode(current_insn, V_ADD_FP16, add);
+    if (!is_begin) {
+      *current_insn |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
+    }
+    *current_insn |= 0x1ul << V_HEAD_WAIT_FLAG_OFFSET | 0 << V_HEAD_WAIT_EVENT_OFFSET;
+    is_begin = false;
+  }
   return code_size;
 }
 
-int AllReduceOp::NeedLiveNum() { return comm_args_->rank_size - 1; }  // TODO: temp live num(only for 2 rank test)
+uint16_t AllReduceOp::NeedLiveNum() { return comm_args_->rank_size; }  // TODO: temp live num(only for 2 rank test)
 
 // AllGatherOp::AllGatherOp(NDObject *input, const CommArgs *comm_args_ptr) 
 //   : NDObject(input, nullptr, input->type_id_, ObjectType::kAllGather), comm_args_(comm_args_ptr) {

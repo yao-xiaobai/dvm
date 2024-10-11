@@ -137,6 +137,7 @@ class NDObject {
   int64_t LeadAlign() const { return strides_[lead_dim_]; }
   uint64_t GetBlocks(int64_t size) const { return (size * ITEM_SIZE[type_id_] + 31) >> 5; }
   ObjectType GetObjectType() const { return obj_id_; }
+  // Now we have comm op, which will cross different pipe. This method should be deprecated
   int Pipe() const { return obj_id_ <= kLoad ?  V_PIPE_LOAD : (obj_id_ <= kStore ? V_PIPE_STORE : V_PIPE_SIMD); }
   bool IsLoad() const { return obj_id_ <= kLoad; }
   bool IsStore() const { return obj_id_ <= kStore && obj_id_ > kLoad; }
@@ -768,18 +769,32 @@ class PeerLoadOp : public NDAccess {
   const CommArgs *comm_args_;
 };
 
-// Design: AllReduce is used before codegen, then codegen will generate PeerLoad and PeerStore
-class AllReduceOp : public NDObject {
+class CommOp : public NDObject {
  public:
-  AllReduceOp(NDObject *input, const CommArgs *comm_args);
+  CommOp(NDObject *input, const CommArgs *comm_args, ObjectType obj_id)
+      : NDObject(input, nullptr, input->type_id_, obj_id), comm_args_(comm_args) {
+    shape_ref_ = input->shape_ref_;
+  }
+  virtual uint16_t NeedLiveNum() = 0;
+
+ public:
+  std::vector<uint64_t> xbufs_;
+
+ protected:
+  const CommArgs *comm_args_;
+};
+
+// Design: AllReduce is used before codegen, then codegen will generate PeerLoad and PeerStore
+class AllReduceOp : public CommOp {
+ public:
+  AllReduceOp(NDObject *input, const CommArgs *comm_args) : CommOp(input, comm_args, ObjectType::kAllReduce) {}
   ~AllReduceOp() = default;
   void Normalize(std::vector<NDObject *> &run_ops) { nd_ = lhs_->nd_; }
   void Tile(const TileParam &tp) override;
   int Emit(VectorKernel &k) override;
-  int NeedLiveNum();
+  uint16_t NeedLiveNum() override;
 
  protected:
-  const CommArgs *comm_args_;
   int tail_dim_{-1};
   int tail_size_{0};
 };

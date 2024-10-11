@@ -470,7 +470,7 @@ void DumpAllGatherLoad(const DumpInfo &dump_info, std::ostringstream &oss) {
   DumpVal("rank_size", op.rank_size, oss);
 }
 
-void DumpPeerStore(const DumpInfo &dump_info, std::ostringstream &oss) {
+void DumpPeerStore2(const DumpInfo &dump_info, std::ostringstream &oss) {
   vAllGatherLoad op;
   vAllGatherLoad::Decode(dump_info.insn, *dump_info.insn, op);
   oss << "PeerStore.u8.32" << "x" << op.lenburst;
@@ -485,6 +485,36 @@ void DumpPeerStore(const DumpInfo &dump_info, std::ostringstream &oss) {
   DumpVal("rank_size", op.rank_size, oss);
 }
 
+void DumpPeerLoad(const DumpInfo &dump_info, std::ostringstream &oss) {
+  vPeerDMA op;
+  vPeerDMA::Decode(dump_info.insn, *dump_info.insn, op);
+  oss << "peer_load.u8.32x" << op.lenburst;
+  oss << " " << reinterpret_cast<void *>(op.xn) << ", " << reinterpret_cast<void *>(op.peer_mem);
+  oss << " //";
+  DumpVal("tile_stride", op.tile_stride, oss);
+  oss << ", ";
+  DumpVal("tail_lenburst", op.tail_lenburst, oss);
+  if (op.round_rank > 0) {
+    oss << ", ";
+    DumpRounds(op.round_rank, dump_info.insn + vDMA::ROUND_OFFSET, oss);
+  }
+}
+
+void DumpPeerStore(const DumpInfo &dump_info, std::ostringstream &oss) {
+  vPeerDMA op;
+  vPeerDMA::Decode(dump_info.insn, *dump_info.insn, op);
+  oss << "peer_store.u8.32x" << op.lenburst;
+  oss << " " << reinterpret_cast<void *>(op.xn) << ", " << reinterpret_cast<void *>(op.peer_mem);
+  oss << " //";
+  DumpVal("tile_stride", op.tile_stride, oss);
+  oss << ", ";
+  DumpVal("tail_lenburst", op.tail_lenburst, oss);
+  if (op.round_rank > 0) {
+    oss << ", ";
+    DumpRounds(op.round_rank, dump_info.insn + vDMA::ROUND_OFFSET, oss);
+  }
+}
+
 using DumpFunc = void(const DumpInfo &, std::ostringstream &oss);
 
 std::unordered_map<uint64_t, DumpFunc *> load_dump_func_table = {
@@ -495,6 +525,7 @@ std::unordered_map<uint64_t, DumpFunc *> load_dump_func_table = {
   {V_SLOAD, &DumpSLoad},
   {V_PINGPONG_LOAD, &DumpPingPongLoad},
   {V_ALLGATHER_LOAD, &DumpAllGatherLoad},
+  {V_PEER_LOAD, &DumpPeerLoad},
   {V_LOAD_NONE, &DumpLoadExit},
 };
 
@@ -505,7 +536,8 @@ std::unordered_map<uint64_t, DumpFunc *> store_dump_func_table = {
   {V_STORE_ATOMIC_DETERM, &DumpStoreAtomicDeterm},
   {V_STORE_STATUS, &DumpStoreStatus},
   {V_SSTORE, &DumpSStore},
-  {V_PeerStore, &DumpPeerStore},
+  {V_PeerStore, &DumpPeerStore2},
+  {V_PEER_STORE, &DumpPeerStore},
   {V_SLICE_STORE, &DumpSliceStore},
 };
 

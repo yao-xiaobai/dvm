@@ -47,6 +47,7 @@ enum vLoadInsnID {
   V_SLOAD,
   V_PINGPONG_LOAD,
   V_ALLGATHER_LOAD,
+  V_PEER_LOAD,
   V_LOAD_NONE,
 };
 
@@ -58,7 +59,8 @@ enum vStoreInsnID {
   V_STORE_STATUS,
   V_SSTORE,
   V_SLICE_STORE,
-  V_PeerStore,
+  V_PeerStore, // TODO: Maybe used as Store2
+  V_PEER_STORE,
   V_STORE_NONE,
 };
 
@@ -192,6 +194,10 @@ enum vSimdInsnID {
 #define V_M_HEAD_EXT_OFFSET        14
 #define V_M_HEAD_EXT_MASK          0x3fffffffful
 #define V_M_HEAD_SIZE_MASK         0xful
+
+// Comm related
+#define PEERMEM_FLAG_OFFSET 200 * 1024 * 1024  // 200MB
+#define PEERMEM_FLAG_VALUE 29833
 
 // common mask
 // ub address, loop ext, stride should not extent ub size limit
@@ -1248,6 +1254,38 @@ struct vPeerStore {
     pc[3] = op.data_size_per_rank;
     for (size_t i = 0; i < 8; i++) {
       pc[4 + i] = op.peer_mem[i];
+    }
+    return size;
+  }
+};
+
+struct vPeerDMA {
+  __gm__ uint8_t *peer_mem;
+  uint64_t xn;
+  uint64_t tile_stride;
+  uint64_t lenburst;
+  uint64_t tail_lenburst;
+  uint64_t round_rank;  // TODO: seems like this is used to skip some load. We dont need this now
+  // pc[0]: round_rank(4) << 20 | xn(18)
+  // pc[1]: peer_mem
+  // pc[2]: tile_stride(32) << 32 | tail_lenburst(16) << 16 | lenburst(16)
+  __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vPeerDMA &op) {
+    op.xn = (head >> V_M_HEAD_EXT_OFFSET) & V_X_MASK;
+    op.round_rank = (head >> (V_M_HEAD_EXT_OFFSET + 20)) & 0xful;
+    op.peer_mem = reinterpret_cast<__gm__ uint8_t *>(pc[1]);
+    uint64_t data = pc[2];
+    op.lenburst = data & 0xfffful;
+    op.tail_lenburst = (data >> 16) & 0xfffful;
+    op.tile_stride = data >> 32;
+  }
+  __aicore_inline__ uint32_t Encode(bcodeptr_t pc, uint64_t id, vPipe pipe, const vPeerDMA &op, const uint64_t *rounds) {
+    uint64_t round_size = (op.round_rank + 1) / 2;
+    uint64_t size = vDMA::ROUND_OFFSET + round_size;
+    pc[0] = vMakeHead(id, op.round_rank << 20 | op.xn, size, pipe);
+    pc[1] = reinterpret_cast<uint64_t>(op.peer_mem);
+    pc[2] = op.tile_stride << 32 | op.tail_lenburst << 16 | op.lenburst;
+    for (uint64_t i = 0; i < round_size; ++i) {
+      pc[vDMA::ROUND_OFFSET + i] = rounds[i];
     }
     return size;
   }

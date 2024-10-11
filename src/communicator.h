@@ -21,7 +21,7 @@
 #include "socket_channel.h"
 
 constexpr size_t MAX_RANK_SIZE = 8;
-constexpr size_t MAX_BUFFER_BYTES = 204 * 1024 * 1024;
+constexpr size_t MAX_BUFFER_BYTES = 204 * 1024 * 1024; // 204MB
 constexpr size_t IPC_NAME_SIZE = 65;
 
 namespace dvm {

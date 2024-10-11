@@ -167,7 +167,8 @@ class CodeGenHelper {
         }
         case kGenComm: {
           if (op->xbuf_ == 0) {
-            AllocOutXBuf(op);
+          // TODO: Consider anti and add simd bar
+            (void)(AllocOutXBuf(op));
           }
           code_ptr += op->Emit(kernel_);
           StoreSync(op->lhs_, op);
@@ -179,7 +180,7 @@ class CodeGenHelper {
       } // end switch
     } // end for op
     *code_ptr++ = vMakeHead(vLoadInsnID::V_LOAD_NONE, 0, 0, V_PIPE_LOAD);
-    BackwardSync(); // ?
+    BackwardSync(); // sync between tiles
     code.data_size_ = reinterpret_cast<uint8_t*>(code_ptr) - code.data_;
     ASSERT(code.data_size_ <= code_reserved + code.HeadSize());
     code.UpdateHead(kernel_.tile_num_, simd_width, 0);
@@ -202,8 +203,7 @@ class CodeGenHelper {
     vl_event.sync_idx = sv_event.sync_idx = static_cast<int>(objects.size());
     for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
       auto op = *it;
-      auto pipe = op->Pipe();
-      if (pipe == V_PIPE_STORE) {  // STORE -> SIMD
+      if (op->IsStore()) {  // STORE -> SIMD
         auto simd = op->lhs_;
         if (simd->index_ < sv_event.sync_idx) {
           uint64_t event;
@@ -216,9 +216,15 @@ class CodeGenHelper {
           *(simd->insn_) |= 1ul << V_HEAD_BACK_WAIT_OFFSET | event << V_HEAD_B_WAIT_EVENT_OFFSET;
           sv_event.sync_idx = simd->index_;
         }
-      } else if (pipe == V_PIPE_SIMD && op->lhs_) { // SIMD -> LOAD
+      } else if (op->IsSimd() && op->lhs_) { // SIMD -> LOAD
         NDObject *load = nullptr;
         if (op->lhs_->IsLoad()) load = op->lhs_;
+        // TODO: AllGather may be rhs_
+        bool is_comm = false;
+        // if (op->lhs_->IsComm()){
+        //   load = op->lhs_;
+        //   is_comm = true;
+        // }
         auto rhs = op->rhs_;
         if (rhs) {
           if (rhs->IsLoad() && (load == nullptr || rhs->index_ < load->index_)) load = rhs;
@@ -235,8 +241,26 @@ class CodeGenHelper {
             auto to_sync = kernel_.objects_[vl_event.sync_idx]->insn_;
             *to_sync &= ~(0x1ul << V_M_HEAD_WAIT_FLAG_OFFSET);
           }
-          *(load->insn_) |= 1ul << V_M_HEAD_WAIT_FLAG_OFFSET | event << V_M_HEAD_WAIT_EVENT_OFFSET;
+          if(is_comm){
+            *(load->tail_insn_) |= 1ul << V_M_HEAD_WAIT_FLAG_OFFSET | event << V_M_HEAD_WAIT_EVENT_OFFSET;
+          } else {
+            *(load->insn_) |= 1ul << V_M_HEAD_WAIT_FLAG_OFFSET | event << V_M_HEAD_WAIT_EVENT_OFFSET;
+          }
           vl_event.sync_idx = load->index_;
+        }
+      }
+      else if (op->IsComm()){
+        auto simd = op->lhs_; // TODO: lhs_ may be load op
+        if (simd->index_ < sv_event.sync_idx) {
+          uint64_t event;
+          if (alloc_event(sv_event, event)) {
+            *(op->insn_) |= 1ul << V_M_HEAD_SET_FLAG_OFFSET | event << V_M_HEAD_SET_EVENT_OFFSET;
+          } else {
+            auto to_sync = kernel_.objects_[sv_event.sync_idx]->insn_;
+            *to_sync &= ~(0x1ul << V_HEAD_BACK_WAIT_OFFSET);
+          }
+          *(simd->insn_) |= 1ul << V_HEAD_BACK_WAIT_OFFSET | event << V_HEAD_B_WAIT_EVENT_OFFSET;
+          sv_event.sync_idx = simd->index_;
         }
       }
     }
@@ -354,13 +378,25 @@ class CodeGenHelper {
       ASSERT(!free_xbuf_.empty());
       auto &op = free_xbuf_.front();
       xbuf = op.first;
-      *anti = op.second;
+      // CommOp may alloc many xbuf, but only need last anti
+      if (*anti == nullptr || (*anti)->index_ < op.second->index_) {
+        *anti = op.second;
+      }
       free_xbuf_.pop();
     }
     return xbuf;
   }
 
   NDObject* AllocOutXBuf(NDObject *obj) {
+    if(obj->IsComm()){
+      // TODO: think about how to reuse ub space used by comm op
+      NDObject *anti = nullptr;
+      CommOp *comm = static_cast<CommOp*>(obj);
+      for(size_t i=0; i < comm->NeedLiveNum(); ++i){
+        comm->xbufs_ .push_back(AllocDynXBuf(obj, &anti));
+      }
+      return anti;
+    }
     if (obj->flags_ & OBJ_FLAG_REUSE_LHS) {
       obj->xbuf_ = obj->lhs_->xbuf_;
       return nullptr;
@@ -382,7 +418,7 @@ class CodeGenHelper {
   }
 
   void SimdSync(NDObject *from, NDObject *to) {
-    if (from->IsSimd()) {
+    if (from->IsSimd() || from->IsComm()) { // TODO: dont know if other comm op need this(AllReduce need this)
       SimdBarrier(from, to);
       return;
     }
@@ -914,6 +950,7 @@ VectorKernel::~VectorKernel() {
 
 void VectorKernel::DoCodeGen(uint64_t core_limit) {
   // TODO: AllReduce make peak live not accurate now.
+  std::cout << "core_limit: " << core_limit << std::endl;
   int peak_live = Analyze();
   std::cout << "peak_live: " << peak_live << std::endl;
   int64_t free_mem = System::Instance().LocalMemSize() - System::Instance().UbWorkspaceSize() - ReserveCodeSize();
@@ -1124,7 +1161,7 @@ int VectorKernel::Analyze() {
       }
       int ws_num = 0;
       if (op->IsComm()) {
-        ws_num = static_cast<AllReduceOp *>(op)->NeedLiveNum();
+        ws_num = static_cast<CommOp *>(op)->NeedLiveNum();
       }
       if (op->flags_ & OBJ_FLAG_WORKSPACE) {
         if (op->flags_ & OBJ_FLAG_XHS) {
