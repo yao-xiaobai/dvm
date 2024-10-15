@@ -59,6 +59,7 @@ enum vStoreInsnID {
   V_SSTORE,
   V_SLICE_STORE,
   V_PEER_STORE,
+  V_PEER_STORE2,
   V_STORE_NONE,
 };
 
@@ -193,7 +194,8 @@ enum vSimdInsnID {
 #define V_M_HEAD_SIZE_MASK         0xful
 
 // Comm related
-#define PEERMEM_FLAG_OFFSET 200 * 1024 * 1024  // 200MB
+#define PEERMEM_FLAG_OFFSET 200 * 1024 * 1024   // 200MB
+#define PEERMEM_FLAG_MAX 4 * 1024 * 1024 / 512  // 4MB / sizeof(cache_line)
 #define PEERMEM_FLAG_VALUE 29833
 
 // common mask
@@ -1211,6 +1213,43 @@ struct vPeerDMA {
     for (uint64_t i = 0; i < round_size; ++i) {
       pc[vDMA::ROUND_OFFSET + i] = rounds[i];
     }
+    return size;
+  }
+};
+
+// complete lead_dim: [iter_num/iter_tail, iter_size+pad_size]
+// tiling lead_dim:   [iter_size/iter_tail+pad_size]
+struct vPeerStore {
+  // TODO: add round?
+  enum { RELOC_OFFSET = 2 };
+  __gm__ uint8_t *peer_mem;
+  uint64_t xn;
+  uint64_t tile_stride;
+  uint64_t lead_tiling;
+  uint64_t pad_size;
+  uint64_t iter_size;
+  uint64_t iter_tail;
+  uint64_t iter_num;
+  // pc[0]: tile_stride(18) << 13 | c_xn(13)
+  // pc[1]: lead_tiling(1) << 62 | pad_size(8) << 54 | iter_size(18) << 36 | iter_tail(18) << 18 | iter_num(18)
+  // pc[2]: peer_mem
+  __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vPeerStore &op) {
+    op.xn = vDeCompactX(vGetBitRange(head, V_M_HEAD_EXT_OFFSET, V_C_X_BITS));
+    op.tile_stride = (head >> (V_M_HEAD_EXT_OFFSET + V_C_X_BITS)) & 0x3fffful;
+    uint64_t config = pc[1];
+    op.lead_tiling = config >> 62;
+    op.pad_size = (config >> 54) & 0xfful;
+    op.iter_size = (config >> 36) & 0x3fffful;
+    op.iter_tail = (config >> 18) & 0x3fffful;
+    op.iter_num = config & 0x3fffful;
+    op.peer_mem = reinterpret_cast<__gm__ uint8_t *>(pc[2]);
+  }
+  __aicore_inline__ uint32_t Encode(bcodeptr_t pc, uint64_t id, vPipe pipe, const vPeerStore &op, const uint64_t *rounds) {
+    uint32_t size = 3;
+    uint32_t xn = vCompactX(op.xn);
+    pc[0] = vMakeHead(id, op.tile_stride << 13 | xn, size, pipe);
+    pc[1] = op.lead_tiling << 62 | op.pad_size << 54 | op.iter_size << 36 | op.iter_tail << 18 | op.iter_num;
+    pc[2] = reinterpret_cast<uint64_t>(op.peer_mem);
     return size;
   }
 };

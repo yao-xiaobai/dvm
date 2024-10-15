@@ -383,18 +383,26 @@ NDObject* Kernel::PadStore(void *addr, NDObject* input, ShapeRef *pad_shape) {
   return obj;
 }
 
+// NDObject* Kernel::AllReduce(NDObject *input) {
+//   const CommArgs *comm_args = kernel_->GetCommArgs();
+//   NDObject *obj = new AllReduceOp(input, comm_args);
+//   kernel_->Append(obj);
+//   return obj;
+// }
+
 NDObject* Kernel::AllReduce(NDObject *input) {
   const CommArgs *comm_args = kernel_->GetCommArgs();
-  NDObject *obj = new AllReduceOp(input, comm_args);
-  kernel_->Append(obj);
-  return obj;
-}
 
-NDObject* Kernel::AllGather(NDObject *input) {
-  const CommArgs *comm_args = kernel_->GetCommArgs();
-  NDObject *obj = new AllGatherOp(input, comm_args);
-  kernel_->Append(obj);
-  return obj;
+  NDObject *store = new PeerStoreOp(input, comm_args, comm_args->rank_id);
+  kernel_->Append(store);
+
+  NDObject *last = input;
+  for(auto i = 1; i < comm_args->rank_size ; ++i){
+    NDObject *load = new PeerLoadOp(input->shape_ref_, input->type_id_, comm_args, (i + comm_args->rank_id) % comm_args->rank_size);
+    kernel_->Append(load);
+    last = Binary(BinaryOpType::kAdd, last, load);
+  }
+  return last;
 }
 
 NDObject* Kernel::MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b) {
@@ -467,7 +475,6 @@ DType Kernel::GetDType(NDObject* op) const {
 
 uint64_t Kernel::CodeGen() {
   uint64_t ws_size = kernel_->CodeGen();
-  std::cout << kernel_->DisAssemble();
   return kernel_->code_.ReserveWorkspace(ws_size);
 }
 

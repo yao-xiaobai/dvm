@@ -32,12 +32,13 @@ const uint64_t UB_WORKSPACE_SIZE = 512;
 
 // tile format:
 // mix: simd_width(8) << 56 | is_last_tile_m(1) << 55 | is_last_tile_n(1) << 54 | group_idx_offset(30) << 24 | tile_idx(20) << 4 | tail_flag(1) << 2 | end_flag(1) << 1 | not_begin_flag(1)
-// vec: simd_width(8) << 56 | ------------------------------------------------------------------------------ | tile_idx(32) << 4 | tail_flag(1) << 2 | end_flag(1) << 1 | not_begin_flag(1)
+// vec: simd_width(8) << 56 | ------------------------------------------------| tile_loop_ping_pong(1) << 36 | tile_idx(32) << 4 | tail_flag(1) << 2 | end_flag(1) << 1 | not_begin_flag(1)
 #define V_TILE_N_BEGIN_FLAG_OFFSET  0
 #define V_TILE_END_FLAG_OFFSET      1
 #define V_TILE_TAIL_FLAG_OFFSET     2
 #define V_TILE_CUR_IDX_OFFSET       4
 #define V_TILE_GROUP_IDX_OFFSET     24
+#define V_TILE_LOOP_PING_PONG       36
 #define V_TILE_SIMD_WIDTH_OFFSET    56
 #define V_SLOAD_FLAG_BROADCAST_N    1
 #define V_SLOAD_FLAG_BROADCAST_M    2
@@ -46,6 +47,7 @@ const uint64_t UB_WORKSPACE_SIZE = 512;
 #define IsLastTile(tile)      (((tile) & 6ul) == 6ul)
 #define IsBeginTile(tile)     ((tile & (1ul << V_TILE_N_BEGIN_FLAG_OFFSET)) == 0)
 #define IsEndTile(tile)       ((tile) &(1ul << V_TILE_END_FLAG_OFFSET))
+#define TileLoopPingPong(tile)      (((tile)  >> V_TILE_LOOP_PING_PONG) & 1ul)
 #define TileSimdWidth(tile)   (tile >> V_TILE_SIMD_WIDTH_OFFSET)
 #define GetRepeatStride(tile, x)  (tile >> (V_TILE_SIMD_WIDTH_OFFSET + BlockDataShift(x)))
 
@@ -1630,13 +1632,14 @@ __aicore_inline__ void PeerLoad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vPeerDMA op;
   vPeerDMA::Decode(pc, head, op);
   uint32_t tile_idx = TileIdx(tile);
-  // soft sync
+  uint64_t offset_idx = vBlockIdx() * 2 + TileLoopPingPong(tile); // Double Buffer
   __gm__ int32_t *peer_mem = (__gm__ int32_t *)((__gm__ uint8_t *)op.peer_mem + PEERMEM_FLAG_OFFSET);
-  peer_mem += tile_idx * 128; // cache line is 512 Bte
+  peer_mem += offset_idx * 128;  // cache line is 512 Byte
   int32_t flag = -1;
+  // soft sync
   while (1) {
     flag = *peer_mem;
-    if (flag == PEERMEM_FLAG_VALUE) {
+    if (flag == tile_idx + 1) {
       break;
     }
     dcci(peer_mem, 0);
@@ -1648,7 +1651,7 @@ __aicore_inline__ void PeerLoad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   set_flag(PIPE_S, PIPE_MTE2, EVENT_ID0);
   wait_flag(PIPE_S, PIPE_MTE2, EVENT_ID0);
   uint64_t len_burst = IsLastTile(tile) ? op.tail_lenburst : op.lenburst;
-  __gm__ void *gm = (__gm__ uint8_t *)op.peer_mem + op.tile_stride * tile_idx;
+  __gm__ void *gm = (__gm__ uint8_t *)op.peer_mem + op.tile_stride * offset_idx;
   copy_gm_to_ubuf((__ubuf__ void *)op.xn, gm, 0, 1, len_burst, 0, 0);
 }
 
@@ -1656,15 +1659,46 @@ __aicore_inline__ void PeerStore(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vPeerDMA op;
   vPeerDMA::Decode(pc, head, op);
   uint32_t tile_idx = TileIdx(tile);
+  uint64_t offset_idx = vBlockIdx() * 2 + TileLoopPingPong(tile);
+
   __gm__ int32_t *peer_mem = (__gm__ int32_t *)((__gm__ uint8_t *)op.peer_mem + PEERMEM_FLAG_OFFSET);
-  peer_mem += tile_idx*128;
-  __gm__ void *gm = (__gm__ uint8_t *)op.peer_mem + op.tile_stride * tile_idx;
+  peer_mem += offset_idx * 128;
+  __gm__ void *gm = (__gm__ uint8_t *)op.peer_mem + op.tile_stride * offset_idx;
   uint64_t len_burst = IsLastTile(tile) ? op.tail_lenburst : op.lenburst;
   copy_ubuf_to_gm(gm, (__ubuf__ void *)op.xn, 0, 1, len_burst, 0, 0);
-  OVER_WRITE_CHECK(pc, head, op.tile_stride * tile_idx + (len_burst << 5) - 31);  // max 31 overflow
+  // OVER_WRITE_CHECK(pc, head, op.tile_stride * tile_idx + (len_burst << 5) - 31);  // max 31 overflow
   set_flag(PIPE_MTE3, PIPE_S, EVENT_ID0);
   wait_flag(PIPE_MTE3, PIPE_S, EVENT_ID0);
-  *peer_mem = PEERMEM_FLAG_VALUE;
+  *peer_mem = tile_idx + 1;
+  dcci(peer_mem, 0);
+}
+
+__aicore_inline__ void PeerStore2(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+  vPeerStore op;
+  vPeerStore::Decode(pc, head, op);
+
+  uint64_t tile_idx = TileIdx(tile);
+  uint64_t offset_idx = vBlockIdx() * 2 + TileLoopPingPong(tile);
+  __gm__ int32_t *peer_mem = (__gm__ int32_t *)((__gm__ uint8_t *)op.peer_mem + PEERMEM_FLAG_OFFSET + offset_idx * 512);
+  __gm__ uint8_t *dst = (__gm__ uint8_t *)op.peer_mem + op.tile_stride * offset_idx;
+  uint64_t iter_num = op.iter_num;
+  if (IsLastTile(tile)) {
+    if (op.lead_tiling) {  // lead tiling
+      copy_ubuf_to_gm_align_b8(dst, (__ubuf__ void *)op.xn, 0, 1, op.iter_tail, 0, 0, 0, 0);
+      // OVER_WRITE_CHECK(pc, head, op.tile_stride * tile_idx + op.iter_tail);
+      set_flag(PIPE_MTE3, PIPE_S, EVENT_ID0);
+      wait_flag(PIPE_MTE3, PIPE_S, EVENT_ID0);
+      *peer_mem = tile_idx + 1;
+      dcci(peer_mem, 0);
+      return;
+    }
+    iter_num = op.iter_tail;
+  }
+  copy_ubuf_to_gm_align_b8(dst, (__ubuf__ void *)op.xn, 0, iter_num, op.iter_size, 0, 0, op.pad_size >> 5, 0);
+  // OVER_WRITE_CHECK(pc, head, op.tile_stride * tile_idx + op.iter_num * op.iter_size);
+  set_flag(PIPE_MTE3, PIPE_S, EVENT_ID0);
+  wait_flag(PIPE_MTE3, PIPE_S, EVENT_ID0);
+  *peer_mem = tile_idx + 1;
   dcci(peer_mem, 0);
 }
 
@@ -1800,6 +1834,9 @@ TILE_LOOP:
     }
     tile |= 1ul << V_TILE_N_BEGIN_FLAG_OFFSET;
     tile += 1ul << V_TILE_CUR_IDX_OFFSET;
+    if (!(entry & V_ENTRY_FLAG_MIX)){
+      tile ^= 1ul << V_TILE_LOOP_PING_PONG;
+    }
   }
   if ((entry & V_ENTRY_FLAG_PRE_WAIT) && (entry & V_ENTRY_FLAG_MIX)) {
     tile_loops += block_num << 32;
@@ -1846,6 +1883,7 @@ DEF_DISP_FUNC(V_STORE_ATOMIC_DETERM, StoreAtomicDeterm(pc, head, tile))
 DEF_DISP_FUNC(V_STORE_STATUS, StoreStatus(pc, head))
 DEF_DISP_FUNC(V_SSTORE, SStore(pc, head, tile))
 DEF_DISP_FUNC(V_PEER_STORE, PeerStore(pc, head, tile))
+DEF_DISP_FUNC(V_PEER_STORE2, PeerStore2(pc, head, tile))
 DEF_DISP_FUNC(V_SLICE_STORE, SliceStore(pc, head, tile))
 
 DEF_DISP_FUNC(V_COPY, Copy(pc, head))

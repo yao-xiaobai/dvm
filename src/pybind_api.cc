@@ -322,21 +322,21 @@ py::object KernelPy::ElementAny(const py::object &input) {
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
-py::object KernelPy::AllGather(const py::object &input) {
-  // Design choice 1: Expand AllGather to PeerStore/PeerLoad here.
-  // -----------------------------------
-  // auto input_obj = input.cast<NDOpPyPtr>()->Get();
-  // auto copy_input = kernel_.Copy(input_obj);
-  // auto remote_store = kernel_.PeerStore(copy_input);
-  // auto remote_load = kernel_.PeerLoad(remote_store, input_obj->type_id_);
-  // auto copy_output = kernel_.Copy(remote_load);
-  // -----------------------------------
+// py::object KernelPy::AllGather(const py::object &input) {
+//   // Design choice 1: Expand AllGather to PeerStore/PeerLoad here.
+//   // -----------------------------------
+//   // auto input_obj = input.cast<NDOpPyPtr>()->Get();
+//   // auto copy_input = kernel_.Copy(input_obj);
+//   // auto remote_store = kernel_.PeerStore(copy_input);
+//   // auto remote_load = kernel_.PeerLoad(remote_store, input_obj->type_id_);
+//   // auto copy_output = kernel_.Copy(remote_load);
+//   // -----------------------------------
 
-  // Design choice 2: Keep AllGather here. Split it into PeerStore/PeerLoad during codegen.
-  auto input_obj = input.cast<NDOpPyPtr>()->Get();
-  auto op = kernel_.AllGather(input_obj);
-  return py::cast(std::make_shared<NDObjectPy>(op));
-}
+//   // Design choice 2: Keep AllGather here. Split it into PeerStore/PeerLoad during codegen.
+//   auto input_obj = input.cast<NDOpPyPtr>()->Get();
+//   auto op = kernel_.AllGather(input_obj);
+//   return py::cast(std::make_shared<NDObjectPy>(op));
+// }
 
 py::object KernelPy::AllReduce(const py::object &input) {
   auto input_obj = input.cast<NDOpPyPtr>()->Get();
@@ -658,7 +658,7 @@ PYBIND11_MODULE(_dvm_py, m) {
       .def("copy", &KernelPy::Copy, "emit copy op")
       .def("allreduce", &KernelPy::AllReduce, "emit allreduce op")
       .def("matmul", &KernelPy::MatMul, "emit matmul op")
-      .def("allgather", &KernelPy::AllGather, "emit allgather op")
+      // .def("allgather", &KernelPy::AllGather, "emit allgather op")
       .def("convert_to_bf16", &KernelPy::ConvertToBF16, "convert f32 array to bf16 array")
       .def("convert_from_bf16", &KernelPy::ConvertFromBF16, "convert bf16 array to f32 array")
       .def("p_next", &KernelPy::ParallelNext, "parallel next")

@@ -479,6 +479,21 @@ void DumpPeerStore(const DumpInfo &dump_info, std::ostringstream &oss) {
   }
 }
 
+void DumpPeerStore2(const DumpInfo &dump_info, std::ostringstream &oss) {
+  vPeerStore op;
+  vPeerStore::Decode(dump_info.insn, *dump_info.insn, op);
+  oss << "peer_store2.u8." << op.iter_size << "x" << op.iter_num;
+  oss << " " << reinterpret_cast<void *>(op.peer_mem) << ", " << reinterpret_cast<void *>(op.xn);
+  oss << " //";
+  DumpVal("tile_stride", op.tile_stride, oss);
+  oss << ", ";
+  DumpVal("iter_tail", op.iter_tail, oss);
+  oss << ", ";
+  DumpVal("pad_size", op.pad_size, oss);
+  oss << ", ";
+  DumpVal("lead_tiling", op.lead_tiling, oss);
+}
+
 using DumpFunc = void(const DumpInfo &, std::ostringstream &oss);
 
 std::unordered_map<uint64_t, DumpFunc *> load_dump_func_table = {
@@ -500,6 +515,7 @@ std::unordered_map<uint64_t, DumpFunc *> store_dump_func_table = {
   {V_STORE_STATUS, &DumpStoreStatus},
   {V_SSTORE, &DumpSStore},
   {V_PEER_STORE, &DumpPeerStore},
+  {V_PEER_STORE2, &DumpPeerStore2},
   {V_SLICE_STORE, &DumpSliceStore},
 };
 

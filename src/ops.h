@@ -26,16 +26,14 @@ namespace dvm {
 enum ObjectType {
   // Load
   kLoadDummy = 0,
+  kPeerLoad,
   kLoad,
   
   // Store
   kPadStore,
   kSStore,
+  kPeerStore,
   kStore,
-
-  // Comm
-  kAllGather,
-  kAllReduce,
 
   // Simd
   kReshape,
@@ -140,8 +138,7 @@ class NDObject {
   int Pipe() const { return obj_id_ <= kLoad ?  V_PIPE_LOAD : (obj_id_ <= kStore ? V_PIPE_STORE : V_PIPE_SIMD); }
   bool IsLoad() const { return obj_id_ <= kLoad; }
   bool IsStore() const { return obj_id_ <= kStore && obj_id_ > kLoad; }
-  bool IsComm() const { return obj_id_ > kStore && obj_id_ <= kAllReduce; }
-  bool IsSimd() const { return obj_id_ > kAllReduce; }
+  bool IsSimd() const { return obj_id_ > kStore; }
 
   template <typename T>
   inline T Cast();
@@ -275,7 +272,7 @@ class NDStore : public NDAccess {
   void Tile(const TileParam &tp) override;
   int Emit(VectorKernel &k) override;
 
- private:
+ protected:
   int tail_dim_{-1};
   int tail_size_{0};
 };
@@ -721,52 +718,33 @@ class CubeOp : public NDObject {
 
 struct CommArgs;
 
-class AllGatherOp : public NDObject {
+class PeerLoadOp : public NDLoad {
  public:
-  AllGatherOp(NDObject *input, const CommArgs *comm_args);
-  ~AllGatherOp() = default;
-  void Normalize(std::vector<NDObject *> &run_ops) override;
-  void AlignProp(PropRange &range) override;
-  void FoldProp(PropRange &range) override;
+  PeerLoadOp(ShapeRef *shape_ref, DType type_id, const CommArgs *comm_args, size_t rank_id)
+      : NDLoad(nullptr, shape_ref, type_id), comm_args_(comm_args), rank_id_(rank_id) {
+    obj_id_ = ObjectType::kPeerLoad;
+  };
+  ~PeerLoadOp() = default;
+  // void Normalize(std::vector<NDObject *> &run_ops) override;
   // void Tile(const TileParam &tp) override;
   int Emit(VectorKernel &k) override;
 
- protected:
   const CommArgs *comm_args_;
-  int tail_dim_{-1};
-  int tail_size_{0};
-  std::vector<int64_t> shape_;
-  ShapeRef shape_ref_data_;
+  size_t rank_id_;
 };
 
-class CommOp : public NDObject {
+class PeerStoreOp : public NDStore {
  public:
-  CommOp(NDObject *input, const CommArgs *comm_args, ObjectType obj_id)
-      : NDObject(input, nullptr, input->type_id_, obj_id), comm_args_(comm_args) {
-    shape_ref_ = input->shape_ref_;
-  }
-  virtual uint16_t NeedLiveNum() = 0;
-
- public:
-  std::vector<uint64_t> xbufs_;
-
- protected:
-  const CommArgs *comm_args_;
-};
-
-// Design: AllReduce is used before codegen, then codegen will generate PeerLoad and PeerStore
-class AllReduceOp : public CommOp {
- public:
-  AllReduceOp(NDObject *input, const CommArgs *comm_args) : CommOp(input, comm_args, ObjectType::kAllReduce) {}
-  ~AllReduceOp() = default;
-  void Normalize(std::vector<NDObject *> &run_ops) { nd_ = lhs_->nd_; }
-  void Tile(const TileParam &tp) override;
+  PeerStoreOp(NDObject *src, const CommArgs *comm_args, size_t rank_id)
+      : NDStore(src), comm_args_(comm_args), rank_id_(rank_id) {
+    obj_id_ = kPeerStore;
+  };
+  ~PeerStoreOp() = default;
+  //  void Normailze(std::vector<NDObject *> &run_ops);
   int Emit(VectorKernel &k) override;
-  uint16_t NeedLiveNum() override;
 
- protected:
-  int tail_dim_{-1};
-  int tail_size_{0};
+  const CommArgs *comm_args_;
+  int rank_id_;
 };
 
 class NDSStore : public NDStore {
