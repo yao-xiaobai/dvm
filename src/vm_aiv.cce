@@ -1635,11 +1635,9 @@ __aicore_inline__ void PeerLoad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   uint64_t offset_idx = vBlockIdx() * 2 + TileLoopPingPong(tile); // Double Buffer
   __gm__ int32_t *peer_mem = (__gm__ int32_t *)((__gm__ uint8_t *)op.peer_mem + PEERMEM_FLAG_OFFSET);
   peer_mem += offset_idx * 128;  // cache line is 512 Byte
-  int32_t flag = -1;
   // soft sync
   while (1) {
-    flag = *peer_mem;
-    if (flag == tile_idx + 1) {
+    if (*peer_mem == tile_idx + 1) {
       break;
     }
     dcci(peer_mem, 0);
