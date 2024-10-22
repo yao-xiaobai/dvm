@@ -13,18 +13,20 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-#ifndef _DEV_COMMUNICATOR_H_
-#define _DEV_COMMUNICATOR_H_
+#ifndef _DVM_COMMUNICATOR_H_
+#define _DVM_COMMUNICATOR_H_
 #include <cstdint>
+#include <cstddef>
+#include <vector>
 
-#include "system.h"
-#include "socket_channel.h"
-
-constexpr size_t MAX_RANK_SIZE = 8;
-constexpr size_t MAX_BUFFER_BYTES = 204 * 1024 * 1024; // 204MB
-constexpr size_t IPC_NAME_SIZE = 65;
+typedef int32_t rtError_t;
 
 namespace dvm {
+constexpr size_t MAX_RANK_SIZE = 8;
+constexpr size_t MAX_BUFFER_BYTES = 204 * 1024 * 1024;  // 204MB
+constexpr size_t IPC_NAME_SIZE = 65;
+class SocketChannel;
+
 class Communicator {
  public:
   Communicator(int rank_id, int rank_size);
@@ -111,4 +113,4 @@ class Communicator {
 };
 }  // namespace dvm
 
-#endif  // _DEV_COMMUNICATOR_H_
+#endif  // _DVM_COMMUNICATOR_H_
