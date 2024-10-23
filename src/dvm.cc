@@ -391,9 +391,10 @@ NDObject* Kernel::PadStore(void *addr, NDObject* input, ShapeRef *pad_shape) {
 // }
 
 NDObject* Kernel::AllReduce(NDObject *input) {
+  NDObject *copy = new CopyOp(input);
+  kernel_->Append(copy);
   const CommArgs *comm_args = kernel_->GetCommArgs();
-
-  NDObject *store = new PeerStoreOp(input, comm_args, comm_args->rank_id);
+  NDObject *store = new PeerStoreOp(copy, comm_args, comm_args->rank_id);
   kernel_->Append(store);
 
   NDObject *last = input;
