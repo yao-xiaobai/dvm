@@ -48,10 +48,16 @@ class TunedMatMul : public CubeOp {
   using CubeOp::CubeOp;
   void GenTiling(vCubeOp *op) override;
   void TileV3(vCubeOp *op);
+  float LaunchTime(Kernel* kernel, void* workspace);
+  bool NeedPad();
   void Tuning(const TuningInfo &parameter);
   static std::map<std::pair<uint64_t, uint64_t>, TuningInfo> &GetTuningTable() {
     static std::map<std::pair<uint64_t, uint64_t>, TuningInfo> table;
     return table;
+  }
+  static std::map<uint64_t, bool> &GetPadTable() {
+    static std::map<uint64_t, bool> pad_table;
+    return pad_table;
   }
 
  private:

@@ -23,6 +23,8 @@
 #include "kernel.h"
 #include "pass.h"
 #include "comm.h"
+#include "tuning.h"
+
 
 namespace dvm {
 static const uint64_t ITEM_SIMD_WIDTH_MAX[kTypeEnd] = {128, 128, 128, 64, 64};
@@ -1717,7 +1719,13 @@ uint64_t MixKernel::UnAlignCodeGen() {
       pad_inputs[i] = inputs[i];
     }
   }
-  auto matmul_op = stage_kernel_->MatMul(inputs[0], inputs[1], cube_op_->trans_a_, cube_op_->trans_b_, cube_op_->bias_);
+  NDObject *matmul_op;
+  if (pad_tuning) {
+    matmul_op = new CubeOp(inputs[0], inputs[1], cube_op_->trans_a_, cube_op_->trans_b_, cube_op_->bias_);
+    stage_kernel_->GetImpl()->Append(matmul_op);
+  } else {
+    matmul_op = stage_kernel_->MatMul(inputs[0], inputs[1], cube_op_->trans_a_, cube_op_->trans_b_, cube_op_->bias_);
+  }
   cube_op_->bias_ = nullptr;
   static_cast<CubeOp *>(matmul_op)->SetRealShape(cube_op_->m_real_, cube_op_->n_real_, cube_op_->k_real_, 0, 0);
   if (post_fusion_) {
@@ -1937,11 +1945,18 @@ uint64_t MixKernel::CodeGen() {
   if (cube_op_->bias_ && cube_op_->bias_->type_id_ == kBFloat16) {
     return BiasBF16CodeGen();
   }
-  if (cube_op_->pad_a_.size() || cube_op_->pad_b_.size()) {
+  if ((cube_op_->pad_a_.size() || cube_op_->pad_b_.size()) && cube_op_->NeedPad()) {
     return UnAlignCodeGen();
   }
   if (cube_op_->k_real_ > MAX_K) {
     return SplitKCodeGen();
+  }
+  return AlignCodeGen();
+}
+
+uint64_t MixKernel::TuningCodeGen(bool pad) {
+  if (pad) {
+    return UnAlignCodeGen();
   }
   return AlignCodeGen();
 }

@@ -783,6 +783,9 @@ class CubeOp : public NDObject {
   void NormalizeOutput();
   void InitPadShape();
   virtual void GenTiling(vCubeOp *code);
+  virtual bool NeedPad(){
+    return true;
+  }
 
   uint64_t PostFusionWorkSpace() const {
     uint64_t pingpong_size = m0_ * n0_ * ITEM_SIZE[type_id_];

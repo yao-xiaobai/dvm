@@ -110,31 +110,13 @@ void TunedMatMul::TileV3(vCubeOp *op) {
   auto tile_select = [&](uint32_t x, uint32_t y) {
     // 1. get m0, n0, k0
     uint32_t m0, n0, k0;
-    if (!trans_a_) {
-      k0 = x;
-      n0 = y;
-      if (k0 > round_k || n0 > round_n) return;
-      uint64_t mx = std::min(l0c_max / n0, (l1_max - k0 * n0) / k0);
-      m0 = RoundDown(mx, mx > CUBE_BLOCK_SIZE ? CUBE_BLOCK_SIZE : BLOCK_SIZE);
-      ASSERT((k0 * n0 < l1_max) && (m0 > 0));
-      if (m0 > round_m) m0 = round_m;
-    } else if (!trans_b_) {  // trans_a && !trans_b_
-      m0 = x;
-      n0 = y;
-      if (m0 > round_m || n0 > round_n) return;
-      uint64_t kx = l1_max / (m0 + n0);
-      k0 = RoundDown(kx, kx > CUBE_BLOCK_SIZE ? CUBE_BLOCK_SIZE : BLOCK_SIZE);
-      if (m0 * n0 > l0c_max || k0 == 0) return;
-      if (k0 > round_k) k0 = round_k;
-    } else {  // trans_a && trans_b_
-      k0 = x;
-      m0 = y;
-      if (k0 > round_k || m0 > round_m) return;
-      uint64_t nx = std::min(l0c_max / m0, (l1_max - k0 * m0) / k0);
-      n0 = RoundDown(nx, nx > CUBE_BLOCK_SIZE ? CUBE_BLOCK_SIZE : BLOCK_SIZE);
-      ASSERT((k0 * m0 < l1_max) && (n0 > 0));
-      if (n0 > round_n) n0 = round_n;
-    }
+    m0 = x;
+    n0 = y;
+    if (m0 > round_m || n0 > round_n) return;
+    uint64_t kx = l1_max / (m0 + n0);
+    k0 = RoundDown(kx, kx > CUBE_BLOCK_SIZE ? CUBE_BLOCK_SIZE : BLOCK_SIZE);
+    if (m0 * n0 > l0c_max || k0 == 0) return;
+    if (k0 > round_k) k0 = round_k;
     // 2. get core_loop, block_dim
     uint32_t m_loop = CeilDiv(op->m_real, m0);
     uint32_t n_loop = CeilDiv(op->n_real, n0);
@@ -149,7 +131,6 @@ void TunedMatMul::TileV3(vCubeOp *op) {
       auto swizzle = 1u << 16 | cnt;
       Tuning({m0, n0, k0, swizzle, core_loop, block_dim});
     }
-    block_dim_ = block_dim;
   };
   uint32_t align_max = 512 / ITEM_SIZE[lhs_->type_id_];
   for (uint32_t x = align_max; x >= BLOCK_SIZE; x >>= 1) {
@@ -158,9 +139,6 @@ void TunedMatMul::TileV3(vCubeOp *op) {
       if (x != y) {
         tile_select(y, x);
       }
-      if (block_dim_ == core_num) {
-        return;
-      }
     }
   }
 }
@@ -168,7 +146,17 @@ void TunedMatMul::TileV3(vCubeOp *op) {
 void TunedMatMul::Tuning(const TuningInfo &parameter) {
 #ifndef VK_SIM_MODEL
   matmul_->SetTiling(parameter);
-  kernel_->CodeGen();
+  auto mix_kernel = static_cast<MixKernel *>(kernel_->GetImpl());
+  mix_kernel->TuningCodeGen(false);
+  auto launch_time = LaunchTime(kernel_, nullptr);
+  if (launch_time < best_time_) {
+    best_time_ = launch_time;
+    best_tuning_ = parameter;
+  }
+#endif
+}
+
+float TunedMatMul::LaunchTime(Kernel* kernel, void* workspace) {
   float min_us = 1e6;
   float max_us = 0.0f;
   float total_us = 0.0f;
@@ -178,7 +166,7 @@ void TunedMatMul::Tuning(const TuningInfo &parameter) {
   uint32_t test_num = 10;
   for (uint32_t i = 0; i < test_num; i++) {
     ASCEND_CALL(aclrtRecordEvent(start, nullptr));
-    ASCEND_CALL(kernel_->Launch(nullptr, nullptr));
+    ASCEND_CALL(kernel->Launch(workspace, nullptr));
     ASCEND_CALL(aclrtRecordEvent(end, nullptr));
     ASCEND_CALL(aclrtSynchronizeStream(nullptr));
     float time_us = 0.0f;
@@ -194,11 +182,51 @@ void TunedMatMul::Tuning(const TuningInfo &parameter) {
   }
   ASCEND_CALL(aclrtDestroyEvent(start));
   ASCEND_CALL(aclrtDestroyEvent(end));
-  auto mean_time = (total_us - min_us - max_us) / (test_num - 2);
-  if (mean_time < best_time_) {
-    best_time_ = mean_time;
-    best_tuning_ = parameter;
+  return (total_us - min_us - max_us) / (test_num - 2);
+}
+
+bool TunedMatMul::NeedPad() {
+  auto &pad_table = TunedMatMul::GetPadTable();
+  uint64_t key = m_real_ << 44 | n_real_ << 24 | k_real_ << 2;
+  if (type_id_ == dvm::kFloat32) key |= 4ul;
+  if (trans_a_) key |= 2ul;
+  if (trans_b_) key |= 1ul;
+  if (pad_table.find(key) == pad_table.end()) {
+    void *dev_M_, *dev_N_, *dev_O_, *workspace;
+    ASCEND_CALL(aclrtMalloc(&dev_M_, lhs_->Size() + 512, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+    ASCEND_CALL(aclrtMalloc(&dev_N_, rhs_->Size() + 512, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+    ASCEND_CALL(aclrtMalloc(&dev_O_, Size() + 512, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+    auto cube_kernel_ = new Kernel();
+    cube_kernel_->Reset(kStaticMix);
+    auto m_input = cube_kernel_->Load(nullptr, lhs_->shape_ref_, DType::kFloat16);
+    auto n_input = cube_kernel_->Load(nullptr, rhs_->shape_ref_, DType::kFloat16);
+    auto cube_matmul_ = new CubeOp(m_input, n_input, trans_a_, trans_b_);
+    cube_kernel_->GetImpl()->Append(cube_matmul_);
+    auto store = cube_kernel_->Store(nullptr, cube_matmul_);
+    auto mix_kernel = static_cast<MixKernel *>(cube_kernel_->GetImpl());
+    mix_kernel->pad_tuning = true;
+    float time[2];  // 0-no pad, 1-pad 
+    for (size_t i = 0; i < 2; i++) {
+      auto work_size = mix_kernel->TuningCodeGen(i);
+      if (work_size > 0) {
+        ASCEND_CALL(aclrtMalloc(&workspace, work_size, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+      }
+      reinterpret_cast<NDAccess *>(store)->Reloc(dev_O_);
+      reinterpret_cast<NDAccess *>(m_input)->Reloc(dev_M_);
+      reinterpret_cast<NDAccess *>(n_input)->Reloc(dev_N_);
+      time[i] = LaunchTime(cube_kernel_, workspace);
+    }
+    if (time[0] > time[1]) {
+      pad_table[key] = true;
+    } else {
+      pad_table[key] = false;
+    }
+    aclrtFree(dev_M_);
+    aclrtFree(dev_N_);
+    aclrtFree(dev_O_);
+    aclrtFree(workspace);
+    delete cube_kernel_;
   }
-#endif
+  return pad_table[key];
 }
 }  // namespace dvm

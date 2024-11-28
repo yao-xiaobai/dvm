@@ -226,7 +226,9 @@ class MixKernel : public VKernel {
 
   void Append(NDObject *obj) override;
   uint64_t CodeGen() override;
+  uint64_t TuningCodeGen(bool pad);
   void Dump(std::ostringstream &oss, const std::string &indent) override;
+  bool pad_tuning{false};
 
  protected:
   void EmplacePostFusion(NDObject *replaced_node, NDObject *replacing_node);
