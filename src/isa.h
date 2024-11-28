@@ -1153,6 +1153,8 @@ struct vCubeOp {
   uint32_t flags;
   uint32_t m_real, n_real, k_real;
   uint32_t m_align, n_align, k_align;
+  uint32_t m_loop, n_loop, k_loop;
+  uint32_t tile_block_loop;
   // shape_a: [batch_a0, batch_a1, m, k], shape_b: [batch_b0, batch_b1, k, n]
   uint32_t batch_a0, batch_a1, batch_b0, batch_b1;
   uint32_t m0, n0, k0;
@@ -1172,23 +1174,20 @@ struct vCubeOp {
     int64_t start_m, start_n;
     uint64_t swizzle_dir = op->swizzle >> 16;
     uint64_t swizzle_cnt = op->swizzle & 0xffff;
-    uint64_t m_loop = (op->m_real + op->m0 - 1) / op->m0;
-    uint64_t n_loop = (op->n_real + op->n0 - 1) / op->n0;
-    TileMap(block_tile, m_loop, n_loop, swizzle_dir, swizzle_cnt, start_m, start_n);
+    TileMap(block_tile, op->m_loop, op->n_loop, swizzle_dir, swizzle_cnt, start_m, start_n, op->tile_block_loop);
     int64_t m_end = op->m_real / op->m0;
     int64_t n_end = op->n_real / op->n0;
     uint64_t tile_flag = (start_m == m_end) << 1 | (start_n == n_end);
     start_m *= op->m0;
     start_n *= op->n0;
-    uint64_t batch_offset = block_tile / (m_loop * n_loop) * op->n_real * op->m_real;
+    uint64_t batch_offset = block_tile / (op->m_loop * op->n_loop) * op->n_real * op->m_real;
     return tile_flag << V_GROUP_OFFSET_SIZE | (start_m * op->n_real + start_n + batch_offset);
   }
 
   __aicore_inline__ void TileMap(uint32_t tile, uint64_t m_loop, uint64_t n_loop, uint64_t swizzle_dir,
-                                        uint64_t swizzle_cnt, int64_t &midx, int64_t &nidx) {
+                                 uint64_t swizzle_cnt, int64_t &midx, int64_t &nidx, uint32_t tile_block_loop) {
     tile = tile % (m_loop * n_loop);
     if (swizzle_dir == 0) {
-      uint32_t tile_block_loop = (m_loop + swizzle_cnt - 1) / swizzle_cnt;
       uint32_t tile_block_idx = tile / (swizzle_cnt * n_loop);
       uint32_t in_tile_block_idx = tile - tile_block_idx * (swizzle_cnt * n_loop);
 
@@ -1202,7 +1201,6 @@ struct vCubeOp {
         nidx = n_loop - nidx - 1;
       }
     } else {
-      uint32_t tile_block_loop = (n_loop + swizzle_cnt - 1) / swizzle_cnt;
       uint32_t tile_block_idx = tile / (swizzle_cnt * m_loop);
       uint32_t in_tile_block_idx = tile - tile_block_idx * (swizzle_cnt * m_loop);
 

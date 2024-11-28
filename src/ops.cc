@@ -2053,6 +2053,8 @@ void CubeOp::CodeGen(vCubeOp *op) {
   ASSERT(dtype == dvm::kFloat16 || dtype == dvm::kBFloat16);
   op->dtype = dtype == dvm::kFloat16 ? vCubeOp::FP16 : vCubeOp::BF16;
   GenTiling(op);
-  //std::cout << "result tiling: m0=" << op->m0 << ", n0=" << op->n0 << ", k0=" << op->k0 << ", swizzle=(" << (op->swizzle >> 16) << ", " << (op->swizzle & 0xfffful) << ")" << std::endl;
+  op->m_loop = CeilDiv(op->m_real, op->m0);
+  op->n_loop = CeilDiv(op->n_real, op->n0);
+  op->k_loop = CeilDiv(op->k_real, op->k0);
 }
 } // namespace dvm
