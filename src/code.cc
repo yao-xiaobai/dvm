@@ -526,15 +526,38 @@ void DumpPeerDMA(const DumpInfo &dump_info, std::ostringstream &oss) {
   oss << ", ";
   DumpVal("flag_mem", reinterpret_cast<void *>(op.flag_mem), oss);
   oss << ", ";
-  DumpVal("set_flag", reinterpret_cast<void *>(op.set_flag), oss);
+  DumpVal("set_flag", op.set_flag, oss);
   oss << ", ";
-  DumpVal("wait_flag", reinterpret_cast<void *>(op.wait_flag), oss);
+  DumpVal("wait_flag", op.wait_flag, oss);
   oss << ", ";
-  DumpVal("set_event_id", reinterpret_cast<void *>(op.event_id), oss);
+  DumpVal("set_event_id", op.event_id, oss);
   if (op.round_rank > 0) {
     oss << ", ";
     DumpRounds(op.round_rank, dump_info.insn + vPeerDMA::ROUND_OFFSET, oss);
   }
+}
+
+void DumpStoreAG(const DumpInfo &dump_info, std::ostringstream &oss) {
+  vStoreAG op;
+  vStoreAG::Decode(dump_info.insn, *dump_info.insn, op);
+  oss << "store_ag.u8.32x" << op.iter_size << "x" << op.iter_num;
+  oss << " " << reinterpret_cast<void *>(op.to) << ", " << reinterpret_cast<void *>(op.xn);
+  oss << " //";
+  DumpVal("tile_stride", op.tile_stride, oss);
+  oss << ", ";
+  DumpVal("iter_num", op.iter_num, oss);
+  oss << ", ";
+  DumpVal("iter_size", op.iter_size, oss);
+  oss << ", ";
+  DumpVal("iter_tail", op.iter_tail, oss);
+  oss << ", ";
+  DumpVal("pad_size", op.pad_size, oss);
+  oss << ", ";
+  DumpVal("rank_id", op.rank_id, oss);
+  oss << ", ";
+  DumpVal("rank_size", op.rank_size, oss);
+  oss << ", ";
+  DumpVal("shard_stride", op.shard_stride, oss);
 }
 
 using DumpFunc = void(const DumpInfo &, std::ostringstream &oss);
@@ -559,6 +582,7 @@ std::unordered_map<uint64_t, DumpFunc *> store_dump_func_table = {
   {V_STORE_ATOMIC_DETERM, &DumpStoreAtomicDeterm},
   {V_STORE_STATUS, &DumpStoreStatus},
   {V_SSTORE, &DumpSStore},
+  {V_STORE_AG, &DumpStoreAG},
   {V_STORE_RS, &DumpStoreRS},
   {V_PEER_STORE, &DumpPeerDMA<name_peer_store>},
   {V_PEER_STORE_MIX, &DumpPeerDMA<name_peer_store_mix>},

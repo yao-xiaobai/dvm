@@ -1609,6 +1609,21 @@ __aicore_inline__ void WaitBuffFlag(uint64_t flag, __gm__ uint64_t *buff){
   }
 }
 
+__aicore_inline__ void StoreAG(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+  vStoreAG op;
+  vStoreAG::Decode(pc, head, op);
+  
+  if (IsLastTile(tile)) {
+    op.iter_num = op.iter_tail;
+  }
+  uint64_t tile_idx = TileIdx(tile);
+  uint64_t tiles_per_shard = op.shard_stride / op.tile_stride;
+  __ubuf__ void* ub = (__ubuf__ void*)(op.xn + (tile_idx / tiles_per_shard) * op.xbuf_size);
+  __gm__ void* gm = (__gm__ uint8_t*)op.to + (tile_idx / tiles_per_shard) * op.shard_stride + op.tile_stride * (tile_idx % tiles_per_shard);
+  copy_ubuf_to_gm_align_b8(gm, ub, 0, op.iter_num, op.iter_size, 0, 0, op.pad_size >> 5, 0);
+  OVER_WRITE_CHECK(pc, head, op.tile_stride * tile_idx + op.iter_num * op.iter_size);
+}
+
 __aicore_inline__ void StoreRS(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vStoreRS op;
   vStoreRS::Decode(pc, head, op);
@@ -1642,6 +1657,12 @@ __aicore_inline__ void PeerLoad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
     tile_idx = ((op.pingpong) << 16) | (MixTileIdx(tile) & 0xfffful);
   } else {
     tile_idx = TileIdx(tile);
+  }
+  if (op.round_rank > 0) {
+    tile_idx = RoundUpTileIdx<kRoundCacheLoad>(tile, tile_idx, op.round_rank, pc + vPeerDMA::ROUND_OFFSET);
+    if (tile_idx == -1) {
+      return;
+    }
   }
   if (op.wait_flag) {
     wait_flag(PIPE_V, PIPE_MTE2, op.event_id);
@@ -1678,6 +1699,12 @@ __aicore_inline__ void PeerStore(bcodeptr_t pc, uint64_t head, uint64_t tile) {
     tile_idx = ((op.pingpong) << 16) | (MixTileIdx(tile) & 0xfffful);
   } else {
     tile_idx = TileIdx(tile);
+  }
+  if (op.round_rank > 0) {
+    tile_idx = RoundUpTileIdx<kRoundCacheLoad>(tile, tile_idx, op.round_rank, pc + vPeerDMA::ROUND_OFFSET);
+    if (tile_idx == -1) {
+      return;
+    }
   }
   uint64_t offset_idx = vBlockIdx() * 2  + (op.pingpong & 0x1ul);
   vPeerDMA::PingPongSwitch(pc);
@@ -1944,6 +1971,7 @@ DEF_DISP_FUNC(V_STORE_ATOMIC_DETERM, StoreAtomicDeterm(pc, head, tile))
 DEF_DISP_FUNC(V_STORE_STATUS, StoreStatus(pc, head))
 DEF_DISP_FUNC(V_SSTORE, SStore(pc, head, tile))
 DEF_DISP_FUNC(V_SLICE_STORE, SliceStore(pc, head, tile))
+DEF_DISP_FUNC(V_STORE_AG, StoreAG(pc, head, tile))
 DEF_DISP_FUNC(V_STORE_RS, StoreRS(pc, head, tile))
 DEF_DISP_FUNC(V_PEER_STORE, PeerStore<false>(pc, head, tile))
 DEF_DISP_FUNC(V_PEER_STORE_MIX, PeerStore<true>(pc, head, tile))

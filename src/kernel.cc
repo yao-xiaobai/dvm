@@ -47,6 +47,7 @@ static const NDObjectAttr g_obj_attrs[ObjectType::kObjectBulk] = {
   {kGenStore, true},   // Store
   {kGenComm, true},    // ReduceScatter
   {kGenComm, true},    // AllReduce
+  {kGenComm, true},    // AllGather
   {kGenSimd1, true},   // Reshape
   {kGenSimd1, true},   // Copy
   {kGenSimd1, true},   // Unary
@@ -1066,7 +1067,7 @@ void VectorKernel::Dump(std::ostringstream &oss, const std::string &indent) {
     return;
   }
   auto dump_op = [&oss](NDObject *op) {
-    oss << "%" << op->index_<< op->nd_ << "<" << DTYPE_NAMES[op->type_id_] << ">";
+    oss << "%" << op->index_ << op->nd_ << "<" << DTYPE_NAMES[op->type_id_] << ">";
   };
   oss << indent << "vgraph(tile_num=" << tile_num_ << ", simd_width=" << simd_width_ << ") {" << std::endl;
   std::string body_indent = indent + "  ";

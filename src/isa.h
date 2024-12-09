@@ -60,7 +60,8 @@ enum vStoreInsnID {
   V_STORE_STATUS,
   V_SSTORE,
   V_SLICE_STORE,
-  V_STORE_RS,  // For ReduceScatter
+  V_STORE_AG,  // Store the result of AllGather
+  V_STORE_RS,  // Store the result of ReduceScatter
   V_PEER_STORE,
   V_PEER_STORE_MIX,
   V_STORE_NONE,
@@ -1238,6 +1239,44 @@ struct vStoreStatus {
   }
 };
 
+struct vStoreAG {
+  enum { RELOC_OFFSET = 1 };
+  uint64_t to;
+  uint64_t xn;  // the first ub addr
+  uint64_t xbuf_size;
+  uint64_t iter_size;
+  uint64_t pad_size;
+  uint64_t iter_num;
+  uint64_t iter_tail;
+  uint64_t tile_stride;
+  uint64_t rank_id;
+  uint64_t rank_size;
+  uint64_t shard_stride;  // all the data of one rank is a shard
+  __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vStoreAG &op) {
+    op.xn = vDeCompactX(vGetBitRange(head, V_M_HEAD_EXT_OFFSET, V_C_X_BITS));
+    op.rank_size = vGetBitRange(head, V_M_HEAD_EXT_OFFSET + V_C_X_BITS + 11, 5);
+    op.rank_id = vGetBitRange(head, V_M_HEAD_EXT_OFFSET + V_C_X_BITS + 16, 5);
+    op.to = pc[1];
+    op.pad_size = (pc[2] >> 52) & 0xfful;
+    op.iter_size = (pc[2] >> 34) & 0x3fffful;
+    op.tile_stride = (pc[2] >> 16) & 0x3fffful;
+    op.iter_num = pc[2] & 0xfffful;
+    op.iter_tail = pc[3] >> 32;
+    op.xbuf_size = pc[3] & 0xfffffffful;
+    op.shard_stride = pc[4];
+  }
+  __aicore_inline__ uint32_t Encode(bcodeptr_t pc, uint64_t id, const vStoreAG &op) {
+    uint64_t size = 5;
+    uint64_t ext = op.rank_id << 29 | op.rank_size << 24 | vCompactX(op.xn);
+    pc[0] = vMakeHead(id, ext, size, V_PIPE_STORE);
+    pc[1] = op.to;
+    pc[2] = op.pad_size << 52 | op.iter_size << 34 | op.tile_stride << 16 | op.iter_num;
+    pc[3] = op.iter_tail << 32 | op.xbuf_size;
+    pc[4] = op.shard_stride;
+    return size;
+  }
+};
+
 #define V_INSN_SIZE_MAX (4 * sizeof(uint64_t))
 
 #define V_CUBE_FLAG_TRANS_A 1
@@ -1331,42 +1370,7 @@ struct vCubeOp {
   }
 };
 
-// peer memory -> ub
-struct vAllGatherLoad {
-  uint64_t xn{0};  // addr on ubuf
-  uint64_t tile_stride{0};
-  uint64_t lenburst{0};
-  uint64_t tail_lenburst{0};
-  uint32_t rank_size{0};
-  uint32_t rank_id{0};
-  uint64_t data_size_per_rank{0};
-  uint64_t peer_mem[8] = {};  // peer memory addr
-
-  __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vAllGatherLoad &op) {
-    op.xn = (head >> V_M_HEAD_EXT_OFFSET) & V_X_MASK;
-    op.lenburst = pc[1] & 0xfffful;
-    op.tail_lenburst = (pc[1] >> 16) & 0xfffful;
-    op.tile_stride = (pc[1] >> 32) & 0xfffffffful;
-    op.rank_id = pc[2] & 0xfffffffful;
-    op.rank_size = (pc[2] >> 32) & 0xfffffffful;
-    op.data_size_per_rank = pc[3];
-    for (size_t i = 0; i < 8; i++) {
-      op.peer_mem[i] = pc[4 + i];
-    }
-  }
-  __aicore_inline__ uint32_t Encode(bcodeptr_t pc, uint64_t id, const vAllGatherLoad &op) {
-    uint64_t size = 12;
-    pc[0] = vMakeHead(id, op.xn, size, V_PIPE_LOAD);
-    pc[1] = op.tile_stride << 32 | op.tail_lenburst << 16 | op.lenburst;
-    pc[2] = static_cast<uint64_t>(op.rank_size) << 32 | op.rank_id;
-    pc[3] = op.data_size_per_rank;
-    for (size_t i = 0; i < 8; i++) {
-      pc[4 + i] = op.peer_mem[i];
-    }
-    return size;
-  }
-};
-
+// peer memory <-> ub
 struct vPeerDMA {
   enum { ROUND_OFFSET = 5 };
   enum { UNIQUEID_OFFSET = 4 };

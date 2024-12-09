@@ -667,6 +667,24 @@ int NDStore::Emit(VectorKernel &k) {
       return code_size;
     }
   }
+  if (k.comm_op_ && k.comm_op_->GetObjectType() == kAllGather) {
+    vStoreAG op;
+    op.to = reinterpret_cast<uint64_t>(gm_);
+    op.xn = k.comm_op_->xbufs_[0];
+    op.iter_size = nd_[lead_dim_] * ITEM_SIZE[type_id_];
+    op.pad_size = lead_align * ITEM_SIZE[type_id_] - op.iter_size;
+    op.iter_num = strides_.back() / lead_align;
+    op.iter_tail = tail_dim_ < 0 ? op.iter_num : op.iter_num / nd_[tail_dim_] * tail_size_;
+    op.tile_stride = dst_tile_stride_ * ITEM_SIZE[type_id_];
+    op.rank_id = k.comm_op_->comm_->GetRankId();
+    op.rank_size = k.comm_op_->comm_->GetRankSize();
+    op.xbuf_size =
+      reinterpret_cast<uint64_t>(k.comm_op_->xbufs_[1]) - reinterpret_cast<uint64_t>(k.comm_op_->xbufs_[0]);
+    op.shard_stride = std::accumulate(shape_ref_->data, shape_ref_->data + shape_ref_->size, 1LL, std::multiplies{}) *
+                      ITEM_SIZE[type_id_] / op.rank_size;
+    reloc_addr_ = insn_ + vStoreAG::RELOC_OFFSET;
+    return vStoreAG::Encode(insn_, vStoreInsnID::V_STORE_AG, op);
+  }
   if (lead_align == static_cast<uint64_t>(lhs_->nd_[lhs_->lead_dim_])) {
     vDMA op;
     op.gm = gm_;
@@ -2579,9 +2597,147 @@ int AllReduceOp::Emit(VectorKernel &k) {
     }
   }
   tail_insn_ = current_insn;
-  // std::cout << "Allreduce Emit code size: " << code_size << std::endl;
   return code_size;
 }
 
 void AllReduceOp::Dump(bool verbose, std::ostringstream &oss) { oss << "AllReduce"; }
+
+AllGatherOp::AllGatherOp(NDObject *input, const Communicator *comm) : CommOp(input, comm, ObjectType::kAllGather) {
+  shape_ref_ = &shape_;
+}
+
+// input shape: [a, b], AllGather nd: [b, a, r]，AllGather shape: [a * r, b]
+void AllGatherOp::Normalize(std::vector<NDObject *> &run_ops) {
+  auto size = lhs_->shape_ref_->size;
+  shape_.Resize(size);
+  for (size_t i = 0; i < size; i++) {
+    shape_[i] = lhs_->shape_ref_->data[i];
+  }
+  nd_.resize(size + 1);
+  for (size_t i = 0; i < size; i++) {
+    nd_[i] = shape_[size - i - 1];
+  }
+  shape_[0] *= comm_->GetRankSize();
+  nd_[size] = comm_->GetRankSize();
+
+  xbuf_reserve_ = comm_->GetRankSize();
+  code_reserve_ = 5 * sizeof(uint64_t) * comm_->GetRankSize();
+  round_tile_.resize(0);
+}
+
+void AllGatherOp::Tile(const TileParam &tp) {
+  if (tp.tail > 0) {
+    // ASSERT(tail_dim_ == -1); // restrict: only one unalign tile
+    tail_dim_ = tp.start;
+    tail_size_ = tp.tail;
+  }
+  NDObject::Tile(tp);
+}
+
+void AllGatherOp::FoldProp(PropRange &range) {
+  int state = 0;  // -1 - broadcast; 1 - elemwise, 0 - undetermined
+  int new_depth = 0;
+  for (int i = range.base; i != range.base - range.depth; --i) {
+    if ((state == -1 && lhs_->nd_[i] > 1) || (state == 1 && lhs_->nd_[i] != nd_[i])) {
+      break;
+    }
+    if (state == 0) {
+      if (lhs_->nd_[i] > 1)
+        state = 1;
+      else if (lhs_->nd_[i] != nd_[i])
+        state = -1;
+    }
+    new_depth++;
+  }
+  if (state == -1 && range.affine < PropRange::BROADCAST) {
+    range.affine = PropRange::BROADCAST;
+  }
+  range.depth = new_depth;
+}
+
+void AllGatherOp::AlignProp(PropRange &range) {
+  int state = 0;  // -1 - broadcast; 1 - elemwise, 0 - undetermined
+  int new_depth = 0;
+  for (int i = 0; i < range.depth; ++i) {
+    if ((state == -1 && lhs_->nd_[i] > 1) || (state == 1 && lhs_->nd_[i] != nd_[i])) {
+      break;
+    }
+    if (state == 0) {
+      if (lhs_->nd_[i] > 1)
+        state = 1;
+      else if (lhs_->nd_[i] != nd_[i])
+        state = -1;
+    }
+    new_depth++;
+  }
+  if (state == -1 && range.affine < PropRange::BROADCAST) {
+    range.affine = PropRange::BROADCAST;
+  }
+  range.depth = new_depth;
+}
+
+int AllGatherOp::Emit(VectorKernel &k) {
+  uint64_t tile_stride = strides_.back();
+  uint64_t tile_stride_size = tile_stride * ITEM_SIZE[type_id_];
+  auto rank_size = comm_->GetRankSize();
+  auto rank_id = comm_->GetRankId();
+  int code_size = 0;
+  uint64_t *current_insn{nullptr};
+  auto forward_event = System::Instance().EventNum() - 1;
+
+  // TODO: If we do not consider prologue fusion of AllGather, then we can find load in this way.
+  // But if we consider prologue fusion, need a general way to get round_tile_ of load.
+  auto load = static_cast<NDLoad *>(this->lhs_->lhs_);
+  round_tile_ = load->round_tile_;
+  uint64_t rounds[2];
+  BuildDimRounds(round_tile_, rounds);
+  vPeerDMA p_store;
+  p_store.peer_mem = comm_->GetPeerMemPtr(rank_id);
+  p_store.flag_mem = p_store.peer_mem + PEERMEM_FLAG_OFFSET;
+  p_store.xn = lhs_->xbuf_;
+  p_store.tile_stride = tile_stride_size;
+  p_store.lenburst = GetBlocks(tile_stride);
+  p_store.tail_lenburst = p_store.lenburst;
+  p_store.round_rank = round_tile_.size();
+  code_size += vPeerDMA::Encode(insn_, vStoreInsnID::V_PEER_STORE, vPipe::V_PIPE_STORE, p_store, rounds);
+  unique_ids_ptr_->emplace_back(reinterpret_cast<uint32_t *>(insn_ + vPeerDMA::UNIQUEID_OFFSET));
+  for (int i = 0; i < rank_size; ++i) {
+    if (i == rank_id) {
+      continue;
+    }
+    auto ub_addr = xbufs_[i];
+    // PeerLoad
+    vPeerDMA p_load;
+    p_load.peer_mem = comm_->GetPeerMemPtr(i);
+    p_load.flag_mem = comm_->GetPeerMemPtr(i) + PEERMEM_FLAG_OFFSET;
+    p_load.xn = ub_addr;
+    p_load.tile_stride = tile_stride * ITEM_SIZE[type_id_];
+    p_load.lenburst = GetBlocks(tile_stride);
+    p_load.tail_lenburst = tail_dim_ < 0 ? p_load.lenburst : GetBlocks(tile_stride / nd_[tail_dim_] * tail_size_);
+    p_load.round_rank = round_tile_.size();
+    p_load.event_id = 0;
+    // if (i == rank_size - 1 || (rank_id == rank_size - 1 && i == rank_size - 2)) {
+    //   p_load.set_flag = true;
+    // }
+    current_insn = insn_ + code_size;
+    code_size += vPeerDMA::Encode(current_insn, vLoadInsnID::V_PEER_LOAD, vPipe::V_PIPE_LOAD, p_load, rounds);
+    unique_ids_ptr_->emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPeerDMA::UNIQUEID_OFFSET));
+    if (i == rank_size - 1 || (rank_id == rank_size - 1 && i == rank_size - 2)) {
+      *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | forward_event << V_M_HEAD_SET_EVENT_OFFSET;
+    }
+  }
+
+  vCopy cp;
+  cp.xn = lhs_->xbuf_;
+  cp.xd = xbufs_[rank_id];
+  cp.config = DMAConfig(0, 1, (tile_stride_size + 31) >> 5, 0, 0);
+  current_insn = insn_ + code_size;
+  code_size += vCopy::Encode(current_insn, V_COPY, cp);
+  *current_insn |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
+  *current_insn |= 0x1ul << V_HEAD_WAIT_FLAG_OFFSET | forward_event << V_HEAD_WAIT_EVENT_OFFSET;
+  tail_insn_ = current_insn;
+  return code_size;
+}
+
+void AllGatherOp::Dump(bool verbose, std::ostringstream &oss) { oss << "AllGather"; }
 }  // namespace dvm

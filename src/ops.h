@@ -38,6 +38,7 @@ enum ObjectType {
   // Comm
   kReduceScatter,
   kAllReduce,
+  kAllGather,
 
   // Simd
   kReshape,
@@ -293,7 +294,7 @@ class NDObject {
   int Pipe() const { return obj_id_ <= kLoad ? V_PIPE_LOAD : (obj_id_ <= kStore ? V_PIPE_STORE : V_PIPE_SIMD); }
   bool IsLoad() const { return obj_id_ <= kLoad; }
   bool IsStore() const { return obj_id_ <= kStore && obj_id_ > kLoad; }
-  bool IsComm() const { return obj_id_ > kStore && obj_id_ <= kAllReduce; }
+  bool IsComm() const { return obj_id_ > kStore && obj_id_ <= kAllGather; }
   // Comm op is considered a simd op, remember use !IsComm() to exclude comm op
   bool IsSimd() const { return obj_id_ > kStore; }
 
@@ -918,6 +919,27 @@ class AllReduceOp : public CommOp {
 
  private:
   vSimdInsnID add_id_;
+};
+
+class AllGatherOp : public CommOp {
+ public:
+  AllGatherOp(NDObject *input, const Communicator *comm);
+  ~AllGatherOp() = default;
+  void Normalize(std::vector<NDObject *> &run_ops) override;
+  void AlignProp(PropRange &range) override;
+  void FoldProp(PropRange &range) override;
+  void Tile(const TileParam &tp) override;
+  int Emit(VectorKernel &k) override;
+  void Dump(bool verbose, std::ostringstream &oss) override;
+
+  DimArray round_tile_;
+
+ protected:
+  int tail_dim_{-1};
+  int tail_size_{0};
+
+ private:
+  ShapeWithRef shape_;
 };
 
 class NDSStore : public NDStore {
