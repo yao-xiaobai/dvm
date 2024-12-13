@@ -224,7 +224,7 @@ void LazyCubeTuner::GenTile(CubeOp *op, vCubeOp *code) {
     int cur_idx = ctx->best_idx >= 0 ? ctx->best_idx : 0;
     if (ctx->gen_cnt == space_size * repeat) {
       if (ctx->gen_cnt != ctx->run_cnt) {
-        info = ctx->current_space[cur_idx];
+        info = current_space[cur_idx];
       } else if (ctx->tuning_stage == kSwizzleTuning) {
         auto it = tuning_table.emplace(key, *ctx->swizzle_space[cur_idx]);
         info = &it.first->second;
