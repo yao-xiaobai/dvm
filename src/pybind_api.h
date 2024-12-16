@@ -107,6 +107,7 @@ class KernelPy {
   void ClearStoreMemory(const py::object &store);
   void Tile(int start, int end, int64_t num);
   void CodeGen(const py::object &pass_names);
+  void SetTuning(bool enable);
   void Run();
 
   py::object DisAssemble();
@@ -114,7 +115,6 @@ class KernelPy {
   py::object Perf();
 
   static void SetDeterm(bool enable) { SetDeterministic(enable); }
-  static void SetTuning(bool enable) { SetOnlineTuning(enable); }
 
   static void Fork(int size);
   static void Join();

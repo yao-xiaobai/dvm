@@ -26,6 +26,7 @@
 #include "pybind11/stl.h"
 #include "acl/acl_rt.h"
 #include "kernel.h"
+#include "xkernel.h"
 #include "pybind_api.h"
 #include "bf16.h"
 
@@ -472,6 +473,13 @@ py::object KernelPy::DumpGraph() {
   return py::cast(data);
 }
 
+void KernelPy::SetTuning(bool enable) {
+  SetOnlineTuning(enable);
+  if (kernel_.GetImpl()->KType() == kStaticMix) {
+    static_cast<MixKernel *>(kernel_.GetImpl())->SetTuner(System::Instance().online_tuner_);
+  }
+}
+
 void KernelPy::Run() {
   if (kernel_.GetImpl()->KType() == kEager) {
     kernel_.EagerLaunch(nullptr);
@@ -764,8 +772,8 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("dump", &KernelPy::DumpGraph, "dump graph")
     .def("perf", &KernelPy::Perf, "perf test")
     .def("run", &KernelPy::Run, "run kernel")
+    .def("set_online_tuning", &KernelPy::SetTuning, "set online tuning")
     .def_static("set_determ", &KernelPy::SetDeterm, "set deterministic")
-    .def_static("set_online_tuning", &KernelPy::SetTuning, "set online tuning")
     .def_static("fork", &KernelPy::Fork, "fork process")
     .def_static("join", &KernelPy::Join, "join process")
     .def_static("barrier", &KernelPy::Barrier, "barrier process")
