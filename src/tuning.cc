@@ -87,6 +87,7 @@ void OnlineCubeTuner::GenTile(CubeOp *op, vCubeOp *code) {
   code->swizzle = best_tuning.swizzle;
   op->core_loop_ = best_tuning.core_loop;
   op->block_dim_ = best_tuning.block_dim;
+  best_time_ = 1e6;
 #endif
 }
 
