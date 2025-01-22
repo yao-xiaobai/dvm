@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <numeric>
 #include <cstdlib>
 #include <cstring>
 #include "xkernel.h"
@@ -55,6 +56,8 @@ void MixKernel::Append(NDObject *obj) {
       if (op == cube_op_) {
         if (sload_ == nullptr) {
           sload_ = new NDSLoad(nullptr, cube_op_->shape_ref_, cube_op_->type_id_);
+          // Mark as the sload from cube
+          static_cast<NDSLoad *>(sload_)->SetCubeOp(cube_op_);
           post_fusion_->build_ops_.emplace_back(sload_);
         }
         op = sload_;
@@ -308,10 +311,14 @@ uint64_t MixKernel::AlignCodeGen() {
   } else {
     code_.BindOpFast(sload_, cube_op_->output_);
   }
-  post_fusion_->root_dom_.GroupTile(1, sload_->nd_[1], cube_code->m0);
-  post_fusion_->root_dom_.GroupTile(0, sload_->nd_[0], cube_code->n0);
-  for (size_t i = 2; i < sload_->nd_.size(); i++) {
-    post_fusion_->root_dom_.GroupTile(i, sload_->nd_[i], 1);
+  auto m_end = reinterpret_cast<NDSLoad *>(sload_)->m_end;
+  auto n_end = reinterpret_cast<NDSLoad *>(sload_)->n_end;
+  auto m = std::accumulate(sload_->nd_.data() + n_end + 1, sload_->nd_.data() + m_end + 1, 1, std::multiplies<int>());
+  auto n = std::accumulate(sload_->nd_.data(), sload_->nd_.data() + n_end + 1, 1, std::multiplies<int>());
+  post_fusion_->root_dom_.GroupTile(n_end + 1, m_end, m, cube_code->m0);
+  post_fusion_->root_dom_.GroupTile(0, n_end, n, cube_code->n0);
+  for (size_t i = m_end + 1; i < sload_->nd_.size(); i++) {
+    post_fusion_->root_dom_.GroupTile(i, i, sload_->nd_[i], 1);
   }
   post_fusion_->NormalizeDomain();
   auto code_end = post_fusion_->DoCodeGen(2, code_.data_ + head_reserve, post_reserve);

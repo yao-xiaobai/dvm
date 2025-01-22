@@ -56,7 +56,7 @@ class RootDomain : public PropDomain {
   void SetHead(NDObject *head) { head_ = head; }
   void Normalize(VectorKernel *kernel);
   int64_t Tile(int start, int end, int64_t space, int64_t num);
-  void GroupTile(int dim, int64_t space, int64_t tile);
+  void GroupTile(int start, int end, int64_t space, int64_t tile);
   void Align(int depth, int64_t space);
 
   DimArray &DimSpace() const { return dom_->nd_; }

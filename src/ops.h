@@ -974,11 +974,16 @@ class NDSLoad : public NDLoad {
   void FoldProp(PropRange &range) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
   void SetCubeOp(CubeOp *op) { cube_op_ = op; }
+  CubeOp* GetCubeOp() { return cube_op_; }
 
   bool pingpong_load_{false};
 
  private:
   CubeOp *cube_op_;
+
+ public:
+  int m_end{1};
+  int n_end{0};
 };
 }  // namespace dvm
 #endif  // _DVM_OPS_H_

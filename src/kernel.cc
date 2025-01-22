@@ -618,10 +618,10 @@ int64_t RootDomain::Tile(int start, int end, int64_t space, int64_t num) {
   return tile_size_;
 }
 
-void RootDomain::GroupTile(int dim, int64_t space, int64_t tile) {
+void RootDomain::GroupTile(int start, int end, int64_t space, int64_t tile) {
   TileParam tp;
-  tp.start = dim;
-  tp.end = dim;
+  tp.start = start;
+  tp.end = end;
   tp.num = CeilDiv(space, tile);
   tp.tile = tile;
   tp.tail = space % tile;
@@ -1553,7 +1553,7 @@ uint64_t VKernelP::CodeGen() {
     code_.block_dim_ += code.block_dim_;
     // summary
     uint64_t lenburst = CeilDiv(code_size, 32ul);
-    uint64_t summary = lenburst << 58 | ((child_offset - code.HeadSize())>> 5) << 49 | k->simd_width_ << 41;
+    uint64_t summary = lenburst << 58 | ((child_offset - code.HeadSize()) >> 5) << 49 | k->simd_width_ << 41;
     uint64_t tile_per_block = (k->tile_num_ - 1) / code.block_dim_ + 1;
     uint64_t start_idx = 0;
     for (uint64_t i = 0; i < code.block_dim_ - 1; ++i) {
