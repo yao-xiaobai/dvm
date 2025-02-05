@@ -116,11 +116,13 @@ class KernelPy {
   static void SetDeterm(bool enable) { SetDeterministic(enable); }
   static void SetTuning(bool enable) { SetOnlineTuning(enable); }
 
-  static void Fork(int size);
+  static void Fork(int size, bool if_init=true);
+  static void PostFork(int rank_id, int rank_size, int shmid);
   static void Join();
   static void Barrier();
   static int RankId();
   static int RankSize();
+  static int Shmid();
 
   static std::string Arch() {
     static const char *soc_names[] = {"AscendC220"};

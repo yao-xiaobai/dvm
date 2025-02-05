@@ -658,7 +658,7 @@ void KernelPy::ResetEager() {
   shape_vec_.clear();
 }
 
-void KernelPy::Fork(int size) {
+void KernelPy::Fork(int size, bool if_init) {
   ASSERT(size <= static_cast<int>(sizeof(g_mpc.pids) / sizeof(pid_t)));
   g_mpc.rank_size = size;
   g_mpc.shmid = ::shmget(IPC_PRIVATE, 1024, IPC_CREAT | 0600);
@@ -673,11 +673,27 @@ void KernelPy::Fork(int size) {
   }
   g_mpc.rank_id = 0;
 INIT_COMM:
-  int rank_id = g_mpc.rank_id;
+  if (if_init) {
+    int rank_id = g_mpc.rank_id;
+    g_mpc.bars = (int64_t *)shmat(g_mpc.shmid, nullptr, 0);
+    g_mpc.bars[rank_id] = 0;
+    ASCEND_CALL(aclrtSetDevice(rank_id));
+    g_mpc.comm.Init(rank_id, size);
+  }
+}
+
+void KernelPy::PostFork(int rank_id, int rank_size, int shmid) {
+  ASSERT(rank_size <= static_cast<int>(sizeof(g_mpc.pids) / sizeof(pid_t)));
+  g_mpc.rank_size = rank_size;
+  g_mpc.rank_id = rank_id;
+  g_mpc.shmid = shmid;
   g_mpc.bars = (int64_t *)shmat(g_mpc.shmid, nullptr, 0);
+  if (g_mpc.bars == (void *)-1) {
+    std::cout << "shmat failed: " << std::strerror(errno) << std::endl;
+  }
   g_mpc.bars[rank_id] = 0;
   ASCEND_CALL(aclrtSetDevice(rank_id));
-  g_mpc.comm.Init(rank_id, size);
+  g_mpc.comm.Init(rank_id, rank_size);
 }
 
 void KernelPy::Join() {
@@ -707,6 +723,8 @@ void KernelPy::Barrier() {
 int KernelPy::RankId() { return g_mpc.rank_id; }
 
 int KernelPy::RankSize() { return g_mpc.rank_size; }
+
+int KernelPy::Shmid() { return g_mpc.shmid; }
 
 class DevicePy {
  public:
@@ -774,10 +792,12 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def_static("set_determ", &KernelPy::SetDeterm, "set deterministic")
     .def_static("set_online_tuning", &KernelPy::SetTuning, "set online tuning")
     .def_static("fork", &KernelPy::Fork, "fork process")
+    .def_static("post_fork", &KernelPy::PostFork, "post fork process")
     .def_static("join", &KernelPy::Join, "join process")
     .def_static("barrier", &KernelPy::Barrier, "barrier process")
     .def_static("rank_id", &KernelPy::RankId, "get current rank id")
-    .def_static("rank_size", &KernelPy::RankSize, "get current rank size");
+    .def_static("rank_size", &KernelPy::RankSize, "get current rank size")
+    .def_static("shmid", &KernelPy::Shmid, "get g_mpc shared memory id");
 
   (void)py::class_<DevicePy, std::shared_ptr<DevicePy>>(m, "Device")
     .def_static("arch", &DevicePy::Arch, "Get system architecture")

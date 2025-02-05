@@ -3,6 +3,8 @@
 *_bin
 *.so
 *__pycache__*
+build/
+*egg-info
 
 # Editor
 .vscode

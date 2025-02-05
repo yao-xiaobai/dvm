@@ -195,14 +195,21 @@ class CommScope:
         self.ids = ids
 
     def __enter__(self):
-        if self.ids:
-            rank_size = len(self.ids)
-            os.environ["ASCEND_RT_VISIBLE_DEVICES"] = ",".join([str(i) for i in self.ids])
+        if os.environ.get("DVM_SHMID") != None:
+            rank_id = int(os.environ.get("RANK_ID"))
+            rank_size = int(os.environ.get("RANK_SIZE"))
+            shmid = int(os.environ.get("DVM_SHMID"))
+            Kernel.post_fork(rank_id, rank_size, shmid)
+            os.environ["DEVICE_ID"] = str(rank_id)
         else:
-            ids_str = os.environ["ASCEND_RT_VISIBLE_DEVICES"]
-            rank_size = len(ids_str.split(","))
-        Kernel.fork(rank_size)
-        os.environ["DEVICE_ID"] = str(Kernel.rank_id())
+            if self.ids:
+                rank_size = len(self.ids)
+                os.environ["ASCEND_RT_VISIBLE_DEVICES"] = ",".join([str(i) for i in self.ids])
+            else:
+                ids_str = os.environ["ASCEND_RT_VISIBLE_DEVICES"]
+                rank_size = len(ids_str.split(","))
+            Kernel.fork(rank_size, True)
+            os.environ["DEVICE_ID"] = str(Kernel.rank_id())
         return Kernel
 
     def __exit__(self, type, value, trace):
