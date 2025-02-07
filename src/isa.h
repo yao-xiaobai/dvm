@@ -772,10 +772,12 @@ struct vSStore {
   uint64_t tail_m;
   uint64_t pad_size;
   uint64_t type_size;
+  uint64_t backspace{0};  // for reudcescatter
   // pc[0]: xn(18)
   // pc[1]: dst
   // pc[2]: slice_n(16) << 48 | slice_m(16) << 32 | src_n(24) << 8 | pad_size(8);
-  // pc[2]: tail_n(16) << 48 | tail_m(16) << 32 | tile_stride(24) << 8 | type_size(4)
+  // pc[3]: tail_n(16) << 48 | tail_m(16) << 32 | tile_stride(24) << 8 | type_size(4)
+  // pc[4]: backspace
   __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vSStore &op) {
     op.xn = (head >> V_M_HEAD_EXT_OFFSET) & V_X_MASK;
     op.gm = reinterpret_cast<__gm__ void *>(pc[1]);
@@ -789,14 +791,16 @@ struct vSStore {
     op.tail_m = (data >> 32) & 0xfffful;
     op.tile_stride = (data >> 8) & 0xfffffful;
     op.type_size = data & 0xful;
+    op.backspace = pc[4];
   }
 
   __aicore_inline__ uint32_t Encode(bcodeptr_t pc, uint64_t id, const vSStore &op) {
-    uint64_t size = 4;
+    uint64_t size = 5;
     pc[0] = vMakeHead(id, op.xn, size, V_PIPE_STORE);
     pc[1] = reinterpret_cast<uint64_t>(op.gm);
     pc[2] = op.slice_n << 48 | op.slice_m << 32 | op.src_n << 8 | op.pad_size;
     pc[3] = op.tail_n << 48 | op.tail_m << 32 | op.tile_stride << 8 | op.type_size;
+    pc[4] = op.backspace;
     return size;
   }
 };
@@ -947,6 +951,7 @@ struct vPingPongPeerLoad {
   uint64_t peer_mem_offset;
   uint64_t unique_id;
   uint64_t event_id{0};
+  uint64_t rank_id{0};  // for reducescatter
   bool set_flag{false};
   bool wait_flag{false};
   __bcode__ int32_t *__restrict__ step_addr;
@@ -955,7 +960,7 @@ struct vPingPongPeerLoad {
   // pc[2]: round_rank(4) << 60 | pad_size(8) << 50 | iter_size(18) << 32 | tail_iter(16) << 16 | body_iter(16)
   // pc[3]: pingpong_stride(32) << 32 | pingpong(16)
   // pc[4]: peer_mem_offset(32) << 32 | step(32)
-  // pc[5]: wait_flag(1) << 36 | set_flag(1) << 35 | event_id(3) << 32 | unique_id(32)
+  // pc[5]: rank_id(4) << 37 | wait_flag(1) << 36 | set_flag(1) << 35 | event_id(3) << 32 | unique_id(32)
   __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vPingPongPeerLoad &op) {
     vPingPongLoad::Decode(pc, head, op.base);
     op.peer_mem_offset = pc[4] >> 32;
@@ -964,6 +969,7 @@ struct vPingPongPeerLoad {
     op.event_id = (pc[5] >> 32) & 0x7ul;
     op.set_flag = (pc[5] >> 35) & 0x1ul;
     op.wait_flag = (pc[5] >> 36) & 0x1ul;
+    op.rank_id = (pc[5] >> 37) & 0xful;
   }
   __aicore_inline__ void PingPongSwitch(bcodeptr_t pc) { pc[3] ^= 0x1ul; }
   __aicore_inline__ uint32_t Encode(bcodeptr_t pc, uint64_t id, const vPingPongPeerLoad &op, const uint64_t *rounds) {
@@ -975,7 +981,7 @@ struct vPingPongPeerLoad {
             op.base.body_iter;
     pc[3] = op.base.pingpong_stride << 32 | (op.base.pingpong & 0xfffful);
     pc[4] = (op.peer_mem_offset & 0xfffffffful) << 32;
-    pc[5] = op.event_id << 32 | 0x1ul;
+    pc[5] = op.rank_id << 37 | op.event_id << 32 | 0x1ul;
     if (op.set_flag) {
       pc[5] |= 0x1ul << 35;
     }
@@ -1208,8 +1214,10 @@ struct vStoreStatus {
 struct vCubeOp {
   enum { FP16, BF16 };
 
-  uint32_t flags;
+  uint32_t flags{0};
   uint32_t rank_size{0};
+  uint32_t rank_id{0};
+  uint32_t multi_swizzle{1};
   uint32_t m_real, n_real, k_real;
   uint32_t m_align, n_align, k_align;
   uint32_t m_loop, n_loop, k_loop;
@@ -1221,8 +1229,8 @@ struct vCubeOp {
   // 0 2 4 6
   // 1 3 5 7
   // if swizzle_dir is 1, swizzle is like:
-  // 0 1 4 5
-  // 2 3 6 7
+  // 0 1 6 7
+  // 2 3 4 5
   // swizzle_dir << 16 | swizzle_cnt
   uint32_t swizzle;
   uint32_t dtype;
@@ -1239,10 +1247,11 @@ struct vCubeOp {
     int64_t midx, nidx;
     uint64_t swizzle_dir = op->swizzle >> 16;
     uint64_t swizzle_cnt = op->swizzle & 0xffff;
-    TileMap(block_tile, op->m_loop, op->n_loop, swizzle_dir, swizzle_cnt, midx, nidx);
+    TileMap(block_tile, op->m_loop, op->n_loop, swizzle_dir, swizzle_cnt, op->multi_swizzle, midx, nidx);
     int64_t m_end = op->m_real / op->m0;
     int64_t n_end = op->n_real / op->n0;
-    uint64_t tile_flag = (midx == m_end) << 1 | (nidx == n_end);
+    int64_t multi_swizzle_cur = op->multi_swizzle > 1 ? midx / (op->m_loop / op->multi_swizzle) : op->rank_id;
+    uint64_t tile_flag = (multi_swizzle_cur != op->rank_id) << 2 | (midx == m_end) << 1 | (nidx == n_end);
     midx *= op->m0;
     nidx *= op->n0;
     uint64_t batch_offset = block_tile / (op->m_loop * op->n_loop) * op->n_real * op->m_real;
@@ -1250,8 +1259,12 @@ struct vCubeOp {
   }
 
   __aicore_inline__ void TileMap(uint32_t tile, uint32_t m_loop, uint32_t n_loop, uint64_t swizzle_dir,
-                                 uint64_t swizzle_cnt, int64_t &midx, int64_t &nidx) {
+                                 uint64_t swizzle_cnt, uint64_t multi_swizzle, int64_t &midx, int64_t &nidx) {
     tile = tile % (m_loop * n_loop);
+    // Assert(m_loop % multi_swizzle == 0);
+    auto multi_idx = tile % multi_swizzle;
+    tile = tile / multi_swizzle;
+    m_loop /= multi_swizzle;
     if (swizzle_dir == 0) {
       uint32_t tile_block_idx = tile / (swizzle_cnt * n_loop);
       uint32_t in_tile_block_idx = tile - tile_block_idx * (swizzle_cnt * n_loop);
@@ -1279,6 +1292,7 @@ struct vCubeOp {
         midx = m_loop - midx - 1;
       }
     }
+    midx += multi_idx * m_loop;
   }
 };
 

@@ -287,6 +287,7 @@ class NDObject {
   bool IsLoad() const { return obj_id_ <= kLoad; }
   bool IsStore() const { return obj_id_ <= kStore && obj_id_ > kLoad; }
   bool IsComm() const { return obj_id_ > kStore && obj_id_ <= kAllReduce; }
+  bool NeedTailCopy() const { return obj_id_ >= kAllGather && obj_id_ <= kAllReduce; }
   // Comm op is considered a simd op, remember use !IsComm() to exclude comm op
   bool IsSimd() const { return obj_id_ > kStore; }
   void SetFlag(uint32_t mask) { flags_ |= mask; }
@@ -889,6 +890,7 @@ class ReduceScatterOp : public CommOp {
   void Dump(bool verbose, std::ostringstream &oss) override;
   void Tile(const TileParam &tp) override;
   int Emit(VectorKernel &k) override;
+  int MatmulEmit(VectorKernel &k);  // used when lhs_ is Matmul
 
  private:
   int tail_dim_{-1};

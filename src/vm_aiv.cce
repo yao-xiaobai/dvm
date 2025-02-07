@@ -31,7 +31,7 @@ const uint64_t UB_WORKSPACE_SIZE = 512;
 #define BlockDataShift(x)  (5 - sizeof(x) / 2)   // 1B - 5, 2B - 4, 4B - 3, 8B - not support
 
 // tile format:
-// mix: simd_width(8) << 56 | is_last_tile_m(1) << 53 | is_last_tile_n(1) << 52 | group_idx_offset(32) << 20 | tile_idx(16) << 4 | tail_flag(1) << 2 | end_flag(1) << 1 | not_begin_flag(1)
+// mix: simd_width(8) << 56 | rank_skip(1) << 54 | is_last_tile_m(1) << 53 | is_last_tile_n(1) << 52 | group_idx_offset(32) << 20 | tile_idx(16) << 4 | tail_flag(1) << 2 | end_flag(1) << 1 | not_begin_flag(1)
 // vec: simd_width(8) << 56 | ------------------------------------------------------------------------------ | tile_idx(32) << 4 | tail_flag(1) << 2 | end_flag(1) << 1 | not_begin_flag(1)
 #define V_TILE_N_BEGIN_FLAG_OFFSET  0
 #define V_TILE_END_FLAG_OFFSET      1
@@ -53,6 +53,7 @@ const uint64_t UB_WORKSPACE_SIZE = 512;
 #define MixTileGroupOffset(tile)    vGetBitRange(tile, V_TILE_GROUP_IDX_OFFSET, V_GROUP_OFFSET_SIZE)
 #define MixTileIsLastN(tile)    vGetBitRange(tile, V_TILE_GROUP_IDX_OFFSET + V_GROUP_OFFSET_SIZE, 1)
 #define MixTileIsLastM(tile)    vGetBitRange(tile, V_TILE_GROUP_IDX_OFFSET + V_GROUP_OFFSET_SIZE + 1, 1)
+#define MixRankSkip(tile)       vGetBitRange(tile, V_TILE_GROUP_IDX_OFFSET + V_GROUP_OFFSET_SIZE + 2, 1)
 
 __aicore_inline__ uint64_t GetBlock(uint64_t stride, uint64_t type_size) {
   return (stride * type_size + 31) >> 5;
@@ -1306,6 +1307,9 @@ static inline [aicore] void SLoad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
 }
 
 static inline [aicore] void SStore(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+  if(MixRankSkip(tile)){
+    return;
+  }
   vSStore op;
   vSStore::Decode(pc, head, op);
   uint64_t tile_idx = MixTileIdx(tile);
@@ -1327,7 +1331,7 @@ static inline [aicore] void SStore(bcodeptr_t pc, uint64_t head, uint64_t tile) 
     slice_n = op.tail_n;
     pad_size += op.slice_n - op.tail_n;
   }
-  uint64_t offset_slice = begin_m * op.src_n + begin_n + MixTileGroupOffset(tile);
+  int64_t offset_slice = begin_m * op.src_n + begin_n + MixTileGroupOffset(tile) - op.backspace;
   __gm__ uint8_t *dst = (__gm__ uint8_t *)op.gm + offset_slice * op.type_size;
   __ubuf__ uint8_t *src = (__ubuf__ uint8_t *)(op.xn);
   SliceStore2D(dst, src, begin_m, end_m, begin_n, end_n, slice_n, op.src_n, pad_size, op.type_size);
@@ -1717,11 +1721,14 @@ static inline[aicore] void PingPongPeerLoad(bcodeptr_t pc, uint64_t head, uint64
   WaitBuffFlag(sync_flag, flag_mem);
   set_flag(PIPE_S, PIPE_MTE2, EVENT_ID0);
   wait_flag(PIPE_S, PIPE_MTE2, EVENT_ID0);
-  __gm__ uint8_t *src = (__gm__ uint8_t *)op.from + speer_load.peer_mem_offset + pingpong_offset * op.pingpong_stride + op.tile_stride * tile_idx;
-  __ubuf__ uint8_t *dst = (__ubuf__ uint8_t *)(op.xn);
-  uint64_t truck_num = IsLastTile(tile) ? op.tail_iter : op.body_iter;
-  copy_gm_to_ubuf_align_b8(dst, src, 0, truck_num, op.iter_size, 0, 0, 0, op.pad_size >> 5);
+  if(!MixRankSkip(tile)){
+    __gm__ uint8_t *src = (__gm__ uint8_t *)op.from + speer_load.peer_mem_offset + pingpong_offset * op.pingpong_stride + op.tile_stride * tile_idx;
+    __ubuf__ uint8_t *dst = (__ubuf__ uint8_t *)(op.xn);
+    uint64_t truck_num = IsLastTile(tile) ? op.tail_iter : op.body_iter;
+    copy_gm_to_ubuf_align_b8(dst, src, 0, truck_num, op.iter_size, 0, 0, 0, op.pad_size >> 5);
+  }
 
+  // TODO: skip backsync if MixRankSkip
   if (IsEndTile(tile)) {
     set_flag(PIPE_MTE2, PIPE_MTE3, EVENT_ID0);
     wait_flag(PIPE_MTE2, PIPE_MTE3, EVENT_ID0);
@@ -1856,7 +1863,7 @@ TILE_LOOP:
       // When the next tile does not require further processing,
       // there is no need to send ffts_cross to the cube.
       __gm__ vCubeOp *__restrict__ cube = reinterpret_cast<__gm__ vCubeOp *>(body_addr);
-      vClrBitRange(tile, V_TILE_CUR_IDX_OFFSET, 16 + V_GROUP_OFFSET_SIZE + 2);  // TRICK: clear tile_idx and group_idx
+      vClrBitRange(tile, V_TILE_CUR_IDX_OFFSET, 16 + V_GROUP_OFFSET_SIZE + 3);  // TRICK: clear tile_idx, group_idx, skip_rank
       tile &= ~(1ul << V_TILE_N_BEGIN_FLAG_OFFSET | 1ul << V_TILE_END_FLAG_OFFSET);
       tile_loops &= ~(MASK_32);
       uint64_t subtile_0 = cube->subtilenum & MASK_32;

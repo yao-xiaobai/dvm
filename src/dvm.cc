@@ -536,7 +536,7 @@ NDObject *Kernel::Reduce(int op_type, NDObject *input, ShapeRef *dims, bool keep
 }
 
 NDObject *Kernel::Store(void *addr, NDObject *input) {
-  if (input->IsLoad() || input->IsComm()) {
+  if (input->IsLoad() || input->NeedTailCopy()) {
     input = Copy(input);
   }
   auto ktype = kernel_->KType();

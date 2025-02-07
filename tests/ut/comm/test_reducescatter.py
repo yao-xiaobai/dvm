@@ -48,3 +48,34 @@ def test_reducescatter(comm, rank, size, shape):
     t.store_expect(x3, np.abs(expect), 0.01)
     res = t.run_check()
     assert res
+
+@pytest.mark.parametrize("m", [1024])
+@pytest.mark.parametrize("k", [1024])
+@pytest.mark.parametrize("n", [1024])
+def test_matmul_reducescatter(comm, rank, size, m, n, k):
+    np.random.seed(1)
+
+    t = Tester("mix", use_pass_opt=True, comm=comm)
+    shape_a = [m, k]
+    shape_b = [k, n]
+
+    inputs_a = []
+    inputs_b = []
+    mats = []
+    for i in range(size):
+        inputs_a.append(np.random.normal(0, 0.01, shape_a).astype(np.float16))
+        inputs_b.append(np.random.normal(0, 0.01, shape_b).astype(np.float16))
+        mats.append(
+            np.matmul(
+                inputs_a[i].astype(np.float32), inputs_b[i].astype(np.float32)
+            ).astype(np.float16)
+        )
+    expect = reducescatter(mats, rank)
+
+    x1 = t.load(inputs_a[rank])
+    x2 = t.load(inputs_b[rank])
+    c = t.matmul(x1, x2, False, False)
+    x3 = t.reducescatter(c)
+    t.store_expect(x3, expect, 0.01)
+    res = t.run_check()
+    assert res

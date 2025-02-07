@@ -446,6 +446,10 @@ int NDSStore::Emit(VectorKernel &k) {  // TODO: broadcast
   op.tail_n = cube_op_->n_real_ % cube_op_->n0_;
   op.type_size = ITEM_SIZE[type_id_];
   reloc_addr_ = insn_ + vSStore::RELOC_OFFSET;
+  if (k.comm_op_ && k.comm_op_->GetObjectType() == ObjectType::kReduceScatter) {
+    op.backspace =
+      cube_op_->m_real_ * cube_op_->n_real_ / k.comm_op_->comm_->GetRankSize() * k.comm_op_->comm_->GetRankId();
+  }
   return vSStore::Encode(insn_, vAccInsnID::V_SSTORE, op);
   ;
 }
@@ -1850,6 +1854,7 @@ void CubeOp::GetSwizzleConfig(vCubeOp *op) {
   op->swizzle = swizzle_dir << 16 | swizzle_cnt;
 }
 
+// TODO: update this function to get better swizzle
 static uint32_t GetSwizzle(uint64_t major, uint64_t minor, uint64_t major_loop, uint64_t minor_loop, uint64_t k_real,
                            bool major_align, bool minor_align, uint32_t block_dim, float &mincost) {
   constexpr float L2_BW = 5.0f;
@@ -1952,9 +1957,12 @@ void CubeOp::TileV2(vCubeOp *op) {
     bool swizzle_zN = m_align_ < n_align_;
     // std::cout << "param: m0=" << m0 << ", n0=" << n0 << ", k0=" << k0 << ", core_loop=" << core_loop << ",
     // block_dim=" << block_dim << ", swizzle_zN=" << swizzle_zN << std::endl;
-    uint32_t swizzle = swizzle_zN
-                         ? GetSwizzle(n0, m0, n_loop, m_loop, k_real_, !trans_b_, trans_a_, block_dim, mincost)
-                         : GetSwizzle(m0, n0, m_loop, n_loop, k_real_, trans_a_, !trans_b_, block_dim, mincost);
+    // TODO: block_dim may not be divisible by multi_swizzle, which may effect tiling
+    auto multi_swizzle = op->multi_swizzle;
+    uint32_t swizzle = swizzle_zN ? GetSwizzle(n0, m0, n_loop, m_loop / multi_swizzle, k_real_, !trans_b_, trans_a_,
+                                               block_dim / multi_swizzle, mincost)
+                                  : GetSwizzle(m0, n0, m_loop / multi_swizzle, n_loop, k_real_, trans_a_, !trans_b_,
+                                               block_dim / multi_swizzle, mincost);
     if (swizzle) {
       op->m0 = m0_ = m0;
       op->n0 = n0_ = n0;
@@ -1980,6 +1988,10 @@ void CubeOp::TileV2(vCubeOp *op) {
 }
 
 void CubeOp::GenTiling(vCubeOp *op) {
+  {
+    m_align_ /= op->multi_swizzle;
+    m_real_ /= op->multi_swizzle;
+  }
   static int tiling_ver = -1;
   if (tiling_ver == -1) {
     const char *ver = getenv("DVM_MATMUL_TILING");
@@ -1996,9 +2008,16 @@ void CubeOp::GenTiling(vCubeOp *op) {
     block_dim_ = core_loop_ < core_num ? core_loop_ : core_num;
     GetSwizzleConfig(op);
   }
+  {
+    m_align_ *= op->multi_swizzle;
+    m_real_ *= op->multi_swizzle;
+  }
 }
 
 void CubeOp::CodeGen(vCubeOp *op, CubeTuner *tuner) {
+  op->rank_id = 0;
+  op->multi_swizzle = 1;
+  op->flags = 0;
   op->m_align = m_align_;
   op->n_align = n_align_;
   op->k_align = k_align_;
@@ -2030,7 +2049,9 @@ void CubeOp::CodeGen(vCubeOp *op, CubeTuner *tuner) {
   }
   auto c = static_cast<NDAccess *>(output_);
   op->gm_c = c->addr_.data;
-  op->flags = trans_a_ ? V_CUBE_FLAG_TRANS_A : 0;
+  if (trans_a_) {
+    op->flags |= V_CUBE_FLAG_TRANS_A;
+  }
   if (trans_b_) op->flags |= V_CUBE_FLAG_TRANS_B;
   if (type_id_ == dvm::kFloat32) op->flags |= V_CUBE_FLAG_OUT_FP32;
   if (atomic_add_) op->flags |= V_CUBE_FLAG_ATOMIC_ADD;
@@ -2074,6 +2095,10 @@ void ReduceScatterOp::Normalize(std::vector<NDObject *> &run_ops) {
   }
   const ShapeRef *input_shape_ref = lhs_->shape_ref_;
   size_t start_idx = lhs_->nd_[lhs_->nd_.size() - 1] != comm_->GetRankSize() ? 1 : 0;
+  if (lhs_->GetObjectType() == ObjectType::kSLoad) {
+    // case Matmul + ReduceScatter: no rounds
+    start_idx = 0;
+  }
   shape_.Resize(input_shape_ref->size + start_idx);
   for (size_t i = 0; i < input_shape_ref->size; ++i) {
     shape_[i + start_idx] = input_shape_ref->data[i];
@@ -2089,16 +2114,20 @@ void ReduceScatterOp::Normalize(std::vector<NDObject *> &run_ops) {
     lhs_ = reshape_op_;
   }
   nd_ = lhs_->nd_;
-  ASSERT(nd_[nd_.size() - 1] == comm_->GetRankSize());
-  nd_[nd_.size() - 1] = 1;
-  shape_[0] = 1;
+  nd_[nd_.size() - 1] /= comm_->GetRankSize();
+  shape_[0] /= comm_->GetRankSize();
 
   // init CommOp related member
   xbuf_reserve_ = 2;
-  code_reserve_ = 8 * sizeof(uint64_t) * (comm_->GetRankSize() - 1);
+  code_reserve_ = cube_op_ ? 8 * sizeof(uint64_t) * (comm_->GetRankSize() - 1)
+                           : sizeof(uint64_t) * (7 * (comm_->GetRankSize() - 1) + 5);
 }
 
 void ReduceScatterOp::FoldProp(PropRange &range) {
+  if (cube_op_) {
+    CommOp::FoldProp(range);
+    return;
+  }
   int state = 0;  // -1 - reduce ; 1 - elemwise, 0 - undetemite
   int new_depth = 0;
   for (int i = range.base; i != range.base - range.depth; --i) {
@@ -2120,6 +2149,10 @@ void ReduceScatterOp::FoldProp(PropRange &range) {
 }
 
 void ReduceScatterOp::AlignProp(PropRange &range) {
+  if (cube_op_) {
+    CommOp::AlignProp(range);
+    return;
+  }
   int state = 0;  // -1 - reduce; 1 - elemwise, 0 - undetemite
   int new_depth = 0;
   for (int i = 0; i < range.depth; ++i) {
@@ -2140,6 +2173,76 @@ void ReduceScatterOp::AlignProp(PropRange &range) {
   range.depth = new_depth;
 }
 
+int ReduceScatterOp::MatmulEmit(VectorKernel &k) {
+  uint64_t *current_insn = insn_;
+  uint64_t code_size = 0;
+  auto rank_size = comm_->GetRankSize();
+  auto rank_id = comm_->GetRankId();
+  uint64_t lead_align = LeadAlign();
+  uint64_t tile_stride = strides_.back() / lead_align * nd_[lead_dim_];
+  uint64_t tile_stride_size = tile_stride * ITEM_SIZE[type_id_];
+  uint64_t forward_event = System::Instance().EventNum() - 1;
+  uint64_t backward_event = System::Instance().EventNum() - 1;
+  uint64_t backward_event2 = backward_event - 1;
+
+  // OneShot
+  bool is_begin = true;
+  uint64_t add_dst = xbuf_;
+  uint64_t rhs = 0;
+  bool is_ping = true;
+  for (int i = 1; i < rank_size; ++i) {
+    rhs = xbufs_[is_ping ? 0 : 1];
+    vPingPongPeerLoad ppp_load;
+    vPingPongLoad &pp_load = ppp_load.base;
+    pp_load.from = comm_->GetPeerMemPtr(rank_id + i);
+    pp_load.xn = rhs;
+    pp_load.tile_stride = tile_stride_size;
+    pp_load.body_iter = strides_.back() / lead_align;
+    pp_load.tail_iter = tail_dim_ <= lead_dim_ ? pp_load.body_iter : pp_load.body_iter / nd_[tail_dim_] * tail_size_;
+    pp_load.iter_size = nd_[lead_dim_] * ITEM_SIZE[type_id_];
+    pp_load.pad_size = lead_align * ITEM_SIZE[type_id_] - pp_load.iter_size;
+    pp_load.pingpong = 0;
+    pp_load.pingpong_stride = cube_op_->m0_ * cube_op_->n0_ * ITEM_SIZE[type_id_];
+    pp_load.round_rank = 0;
+    ppp_load.peer_mem_offset = 0;
+    ppp_load.event_id = backward_event2;
+    ppp_load.rank_id = rank_id;
+    if (!is_begin && rank_size - i > 1) {
+      ppp_load.set_flag = true;
+    }
+    if (i > 2) {
+      ppp_load.wait_flag = true;
+    }
+    current_insn = insn_ + code_size;
+    code_size += vPingPongPeerLoad::Encode(current_insn, vAccInsnID::V_PINGPONG_PEER_LOAD, ppp_load, nullptr);
+    k.code_.unique_ids_.emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPingPongPeerLoad::UNIQUEID_OFFSET));
+    *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | forward_event << V_M_HEAD_SET_EVENT_OFFSET;
+    if (is_begin && rank_size > 2) {
+      *current_insn |= 0x1ul << V_M_HEAD_WAIT_FLAG_OFFSET | backward_event << V_M_HEAD_WAIT_EVENT_OFFSET;
+    }
+
+    vBinary add;
+    add.xd = add_dst;
+    add.xn = is_begin ? lhs_->xbuf_ : add_dst;
+    add.xm = rhs;
+    add.repeat = strides_.back() / k.simd_width_;
+    current_insn = insn_ + code_size;
+    code_size += vBinary::Encode(current_insn, add_id_, add);
+    *current_insn |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
+    *current_insn |= 0x1ul << V_HEAD_WAIT_FLAG_OFFSET | forward_event << V_HEAD_WAIT_EVENT_OFFSET;
+    if (is_begin) lhs_simd_ = current_insn;
+    is_begin = false;
+    is_ping = !is_ping;
+  }
+  // add backward sync pingpongpeerload
+  if (rank_size > 2) {
+    *current_insn |= 0x1ul << V_HEAD_BACK_SET_OFFSET | backward_event << V_HEAD_B_SET_EVENT_OFFSET;
+  }
+
+  tail_insn_ = current_insn;
+  return code_size;
+}
+
 void ReduceScatterOp::Dump(bool verbose, std::ostringstream &oss) {
   oss << "ReduceScatter";
   if (lhs_ == reshape_op_) {
@@ -2157,11 +2260,13 @@ void ReduceScatterOp::Tile(const TileParam &tp) {
 }
 
 int ReduceScatterOp::Emit(VectorKernel &k) {
+  if (cube_op_) {
+    return MatmulEmit(k);
+  }
   uint64_t rounds[2];
   ASSERT(!round_tile_.empty());
   BuildDimRounds(round_tile_, rounds);
 
-  // TODO: support matmul post fusion ReduceScatter
   auto store_id = mix_ ? vAccInsnID::V_PEER_STORE_MIX : vAccInsnID::V_PEER_STORE;
   auto load_id = mix_ ? vAccInsnID::V_PEER_LOAD_MIX : vAccInsnID::V_PEER_LOAD;
   uint64_t tile_stride = strides_.back();

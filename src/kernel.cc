@@ -224,14 +224,18 @@ class CodeGenHelper {
             auto to_sync = kernel_.objects_[sv_event.sync_idx]->insn_;
             *to_sync &= ~(0x1ul << V_HEAD_BACK_WAIT_OFFSET);
           }
-          *(simd->insn_) |= 1ul << V_HEAD_BACK_WAIT_OFFSET | event << V_HEAD_B_WAIT_EVENT_OFFSET;
+          if(simd->IsComm()){
+            *(simd->tail_insn_) |= 1ul << V_HEAD_BACK_WAIT_OFFSET | event << V_HEAD_B_WAIT_EVENT_OFFSET;
+          }else{
+            *(simd->insn_) |= 1ul << V_HEAD_BACK_WAIT_OFFSET | event << V_HEAD_B_WAIT_EVENT_OFFSET;
+          }
           sv_event.sync_idx = simd->index_;
         }
       } else if (op->IsSimd() && op->lhs_) {
         if (op->IsComm()) {
           auto comm_op = static_cast<CommOp *>(op);
           NDObject *last = op->lhs_;
-          if (last->IsLoad() && last->index_ < vl_event.sync_idx) {  // case 1: simd -> load
+          if (last->IsLoad() && last->index_ < vl_event.sync_idx && comm_op->lhs_simd_) {  // case 1: simd -> load
             uint64_t event;
             if (alloc_event(vl_event, event)) {
               *(comm_op->lhs_simd_) |= 1ul << V_HEAD_BACK_SET_OFFSET | event << V_HEAD_B_SET_EVENT_OFFSET;

@@ -96,6 +96,8 @@ void DumpSStore(const DumpInfo &dump_info, std::ostringstream &oss) {
   DumpVal("cube_m", op.slice_m, oss);
   oss << ", ";
   DumpVal("cube_n", op.slice_n, oss);
+  oss << ", ";
+  DumpVal("backspace", op.backspace, oss);
 }
 
 void DumpAtomicCum(const DumpInfo &dump_info, std::ostringstream &oss) {
@@ -191,6 +193,8 @@ void DumpPingpongPeerLoad(const DumpInfo &dump_info, std::ostringstream &oss) {
   DumpVal("set_flag", reinterpret_cast<void *>(p_load.set_flag), oss);
   oss << ", ";
   DumpVal("wait_flag", reinterpret_cast<void *>(p_load.wait_flag), oss);
+  oss << ", ";
+  DumpVal("rank_id", reinterpret_cast<void *>(p_load.rank_id), oss);
   oss << ", ";
   DumpVal("event_id", reinterpret_cast<void *>(p_load.event_id), oss);
   if (op.round_rank > 0) {
@@ -763,11 +767,17 @@ class DisAssembler {
     oss << ", ";
     DumpVal("n0", op->n0, oss);
     oss << ", ";
+    DumpVal("m_loop", op->m_loop, oss);
+    oss << ", ";
+    DumpVal("n_loop", op->n_loop, oss);
+    oss << ", ";
     DumpVal("trans_a", bool(op->flags & V_CUBE_FLAG_TRANS_A), oss);
     oss << ", ";
     DumpVal("trans_b", bool(op->flags & V_CUBE_FLAG_TRANS_B), oss);
     oss << ", ";
     DumpVal("swizzle", op->swizzle, oss);
+    oss << ", ";
+    DumpVal("multi_swizzle", op->multi_swizzle, oss);
     if (op->flags & V_CUBE_FLAG_WITH_BIAS) {
       oss << ", ";
       DumpVal("gm_bias", reinterpret_cast<void *>(op->gm_bias), oss);

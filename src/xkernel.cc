@@ -245,6 +245,7 @@ uint64_t MixKernel::AlignCodeGen() {
   }
   code_.Alloc(head_reserve + post_reserve);
   vCubeOp *cube_code = reinterpret_cast<vCubeOp *>(code_.data_ + code_.HeadSize());
+  // TODO: need get multi_size before CodeGen
   cube_op_->CodeGen(cube_code, tuner_);
   cube_code->subtilenum = 0;
   static_cast<NDAccess *>(cube_op_->lhs_)->reloc_addr_ = &cube_code->gm_a;
@@ -287,8 +288,13 @@ uint64_t MixKernel::AlignCodeGen() {
     cube_op_->pingpong_store_ = true;
     static_cast<NDSLoad *>(sload_)->pingpong_load_ = true;
     cube_code->rank_size = comm->comm_->GetRankSize();
+    cube_code->rank_id = comm->comm_->GetRankId();
     cube_code->flags |= V_CUBE_FLAG_PEER_STORE;
     cube_code->flags |= V_CUBE_FLAG_PINGPONG_STORE;
+    // TODO: no special treat
+    if (comm->GetObjectType() == ObjectType::kReduceScatter) {
+      cube_code->multi_swizzle = cube_code->rank_size;
+    }
     code_.unique_ids_.push_back(&cube_code->unique_id);  // record vCubeOp's unique_id address
     cube_code->gm_c = reinterpret_cast<uint64_t>(comm->comm_->GetPeerMemPtr(comm->comm_->GetRankId()));
     code_.BindOpFast(sload_, cube_op_->output_);
