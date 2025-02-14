@@ -383,3 +383,23 @@ def test_matmul_n_big(shape_a, shape_b):
     d = t.binary("Add", c, z)
     o = t.store_expect(d, np_c + zx, 2e-3)
     assert (t.run_check())
+
+@pytest.mark.mix
+@pytest.mark.parametrize('m, n, k', [[1024, 2048, 4096]])
+@pytest.mark.parametrize('trans', [[False, True], [True, True], [False, False], [True, False]])
+def test_matmul_compare(m, n, k, trans):
+    shape_a = [k, m] if trans[0] else [m, k]
+    shape_b = [n, k] if trans[1] else [k, n]
+    if shape_a[1] > 65535 or shape_b[1] > 65535:
+        return
+    g0 = np.random.normal(0, 0.01, shape_a).astype(np.float16)
+    g1 = np.random.normal(0, 0.01, shape_b).astype(np.float16)
+    t = Tester("mix")
+    a1 = t.load(g0)
+    b1 = t.load(g1)
+    c1 = t.matmul(a1, b1, trans[0], trans[1])
+    t.store(c1)
+    print("-----------dvm------------")
+    print(t.run_perf())
+    print("-----------acl------------")
+    print(t.run_aclmmperf())

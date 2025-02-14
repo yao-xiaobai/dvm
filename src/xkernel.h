@@ -32,6 +32,7 @@ class MixKernel : public VKernel {
   uint64_t CodeGen() override;
   void Dump(std::ostringstream &oss, const std::string &indent) override;
   void SetTuner(CubeTuner *tuner) { tuner_ = tuner; }
+  CubeOp *cube_op_{nullptr};
 
  protected:
   void EmplacePostFusion(NDObject *replaced_node, NDObject *replacing_node);
@@ -41,7 +42,6 @@ class MixKernel : public VKernel {
   uint64_t BiasBF16CodeGen();
 
   VKernelS *post_fusion_{nullptr};
-  CubeOp *cube_op_{nullptr};
   NDAccess *sload_{nullptr};
 
   Kernel *stage_kernel_{nullptr};

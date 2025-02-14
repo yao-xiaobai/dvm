@@ -198,6 +198,11 @@ class Tester(Kernel):
         perf = self.perf()
         return PerformanceResult(perf)
 
+    def run_aclmmperf(self):
+        self.codegen()
+        perf = self.aclmmperf()
+        return PerformanceResult(perf)
+
     def dry_run(self, core_id = 0, is_cube = False):
         self.codegen()
         Kernel.dry_run(self, core_id, is_cube)
