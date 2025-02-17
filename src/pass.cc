@@ -204,8 +204,7 @@ std::vector<NDObject *> ReorderObjectsHeuristic(BasicBlock &bb) {
     if (!obj->rhs_->IsLoad()) {
       ++res;
     }
-    if (obj->GetObjectType() == ObjectType::kSelect &&
-        !reinterpret_cast<SelectOp *>(obj)->cond_->IsLoad()) {
+    if (obj->GetObjectType() == ObjectType::kSelect && !reinterpret_cast<SelectOp *>(obj)->cond_->IsLoad()) {
       ++res;
     }
     return res;
@@ -767,6 +766,8 @@ bool Propagate(NDObject *obj, const std::vector<int64_t> &new_shape, NDObject *l
       forward_shape = new_shape;
       backward_shape = new_shape;
       break;
+    case kSLoad:
+      if (static_cast<NDSLoad *>(obj)->is_from_cube_) return false;
     case kLoad:
     case kBroadcastS: {
       ASSERT(!is_forward);
@@ -934,22 +935,10 @@ void EliminateReshape(BasicBlock &bb) {
       // Delete Reshape op, and manually fix context to reduce execution time used in UpdateContext
       auto &context = bb.context();
       auto prev = reshape.lhs_;
-      NDObject *copy = nullptr;
-      for (auto succ : bb.GetUsers(&reshape)) {
+      for (auto succ : GetSuccs(&reshape, bb)) {
         auto &input_ref = GetInputRef(succ, &reshape);
-        if (succ->IsStore() && prev->IsLoad()) {
-          // Insert Copy Op between store and load
-          if (copy == nullptr) {
-            copy = new CopyOp(prev);
-            copy->nd_ = prev->nd_;
-            bb.Insert(BasicBlock::iterator(&reshape), copy);
-          }
-          input_ref = copy;
-          bb.AddUser(copy, succ);
-        } else {
-          input_ref = prev;
-          bb.AddUser(prev, succ);
-        }
+        input_ref = prev;
+        context.AddUser(prev, succ);
       }
       bb.Erase(BasicBlock::iterator(&reshape));
       context.Erase(&reshape);
