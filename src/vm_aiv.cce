@@ -538,13 +538,15 @@ template <typename T>
 __aicore_inline__ void ElementAny(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vElementAny op;
   vElementAny::Decode(pc, head, op);
-  uint64_t simd_width = op.rs * TYPE_SHIFT(T);
-  copy_ubuf_to_ubuf((__ubuf__ void *)op.xd, (__ubuf__ void *)op.xn, 0, 1, GetBlock(op.iter_size, sizeof(T)), 0, 0);
+  __ubuf__ T *xd = (__ubuf__ T *)(op.xd);
+  __ubuf__ T *xn = (__ubuf__ T *)(op.xn);
+  uint64_t simd_width = TileSimdWidth(tile);
+  copy_ubuf_to_ubuf((__ubuf__ void *)xd, (__ubuf__ void *)xn, 0, 1, GetBlock(op.iter_size, sizeof(T)), 0, 0);
   if (IsLastTile(tile) && op.iter_size != op.tail_size) {
     uint64_t mod = op.tail_size % simd_width;
     pipe_barrier(PIPE_V);
-    for (uint64_t i = op.tail_size / simd_width + 1; i < op.iter_size / simd_width; i++) {
-      vDup((__ubuf__ T *)op.xd + i * simd_width, (T)0, 1, 8);
+    if (op.iter_size / simd_width > op.tail_size / simd_width + 1) {
+      repeat_vector_dup(xd, (T)0, op.iter_size / simd_width - (op.tail_size / simd_width + 1), 1, 1, op.rs, op.rs);
     }
     uint64_t lmask, rmask;
     if (simd_width > 64) {
@@ -562,22 +564,21 @@ __aicore_inline__ void ElementAny(bcodeptr_t pc, uint64_t head, uint64_t tile) {
       rmask &= (0xffffffffffffffffllu << mod);
     }
     set_vector_mask(lmask, rmask);
-    vDup((__ubuf__ T *)op.xd + op.tail_size - mod, (T)0, 1, 8);
+    vDup(xd + op.tail_size - mod, (T)0, 1, 8);
     SetVectorMask(simd_width);
   }
   pipe_barrier(PIPE_V);
   while (op.repeat != 1) {
     if (op.repeat & 1) {
       uint64_t offset_repeat = (op.repeat / 2) * 2;
-      vMax((__ubuf__ T *)op.xd, (__ubuf__ T *)op.xd, (__ubuf__ T *)(op.xd) + offset_repeat * simd_width, 1, op.rs);
+      vMax(xd, xd, xd + offset_repeat * simd_width, 1, op.rs);
       pipe_barrier(PIPE_V);
     }
     op.repeat >>= 1;
-    repeat_vmax((__ubuf__ T *)op.xd, (__ubuf__ T *)op.xd, (__ubuf__ T *)(op.xd) + op.repeat * simd_width, op.repeat, 1,
-                1, 1, op.rs, op.rs, op.rs);
+    repeat_vmax(xd, xd, xd + op.repeat * simd_width, op.repeat, 1, 1, 1, op.rs, op.rs, op.rs);
     pipe_barrier(PIPE_V);
   }
-  vCMax((__ubuf__ T *)op.xd, (__ubuf__ T *)op.xd, 1, 1, 0);
+  vCMax(xd, xd, 1, 1, 0);
 }
 
 #define UNARY(pc, builtin, head, tile, VTYPE)                                           \
@@ -1025,7 +1026,7 @@ __aicore_inline__ void ReduceSumX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
       repeat_vadd(xd, xn, xn + red_size * simd_width, red_size, 1, 1, 1, rs, rs, rs);
       if (iter_tail) {
         pipe_barrier(PIPE_V);
-        repeat_vadd(xd, xd, xn + red_size * 2 * simd_width, 1, 1, 1, 1, rs, rs, rs);
+        vadd(xd, xd, xn + red_size * 2 * simd_width, 1, 1, 1, 1, rs, rs, rs);
       }
       xd += op.red_size;
       xn += op.red_size;
