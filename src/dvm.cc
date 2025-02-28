@@ -199,6 +199,9 @@ NDObject *Kernel::StridedSliceLoad(void *addr, ShapeRef *shape, ShapeRef *start,
 }
 
 NDObject *Kernel::Unary(int op_type, NDObject *input) {
+  if (op_type >= UnaryOpType::kRound && op_type <= UnaryOpType::kTrunc && GetDType(input) == kFloat16) {
+    return Cast(Unary(op_type, Cast(input, kFloat32)), kFloat16);
+  }
   if (GetDType(input) == kInt32) {
     if (op_type == UnaryOpType::kAbs) {
       return Binary(BinaryOpType::kMaximum, input, Binary(BinaryOpType::kMul, input, -1));
