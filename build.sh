@@ -25,7 +25,7 @@ usage()
   echo "Options:"
   echo "    -d Debug mode"
   echo "    -a Enable ASAN"
-  echo "    -j[n] Set the threads when building (Default: -j8)"
+  echo "    -j[n] Set the threads when building (Default: -j1)"
 }
 
 mk_new_dir()
