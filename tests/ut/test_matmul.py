@@ -78,7 +78,7 @@ def test_matmul_post_fusion(shape_a, shape_b):
     d = t.binary("Add", c, z)
     e = t.unary("Abs", d)
     expect = np.abs(np_c + zx)
-    t.store_expect(e, expect, 2e-3)
+    t.store_expect(e, expect)
     assert (t.run_check())
 
 @pytest.mark.mix

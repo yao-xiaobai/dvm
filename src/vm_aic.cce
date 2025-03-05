@@ -295,7 +295,7 @@ class MatMul {
       n_actual,                               // n
       unit_flag,                              // unitFlag
       0,                                      // kDirectionAlign
-      1,                                      // cmatrixSource
+      init_c,                                 // cmatrixSource
       0                                       // cmatrixInitVal
     );
   }
