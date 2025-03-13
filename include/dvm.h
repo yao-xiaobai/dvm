@@ -19,6 +19,11 @@
 
 #include <cstdint>
 #include <vector>
+#ifdef ENABLE_DVM
+#include "plugin/res_manager/ascend/collective/dvm_communication_group.h"
+#else
+#include "comm.h"
+#endif
 
 namespace dvm {
 enum DType {
@@ -82,7 +87,6 @@ enum KernelType {
 class NDObject;
 class VKernel;
 class MsProfHelper;
-class Communicator;
 
 struct ShapeRef {
   ShapeRef() {}
@@ -137,17 +141,6 @@ struct RelocEntry {
 };
 
 typedef void *(*WsAllocFunc)(uint64_t size, void *user_data);
-
-class Comm {
- public:
-  Comm() = default;
-  ~Comm();
-  bool Init(int rank_id, int rank_size);
-  inline const Communicator *GetImpl() const { return comm_; }
-
- private:
-  Communicator *comm_{nullptr};
-};
 
 class Kernel {
  public:
