@@ -57,7 +57,7 @@ static const NDObjectAttr g_obj_attrs[ObjectType::kObjectBulk] = {
   {kGenSimd1, false},  // BroadcastTo
   {kGenSimd0, true},   // BroadcastS
   {kGenFlex, false},   // Reduce
-  {kGenSimd3, true},    // Select
+  {kGenSimd3, true},   // Select
   {kGenSimd1, false},  // ElemAny
   {kGenSimd1, true},   // RemovePad
   {kGenFlex, true},    // Power
@@ -74,7 +74,7 @@ class CodeGenHelper {
     int sync_idx{-1};
   };
 
-  CodeGenHelper(VectorKernel &kernel) :kernel_(kernel) {}
+  CodeGenHelper(VectorKernel &kernel) : kernel_(kernel) {}
   uint8_t *Generate(uint8_t *code_begin, uint64_t code_reserve) {
     uint64_t *code_ptr = reinterpret_cast<uint64_t *>(code_begin);
     static_xbuf_ = System::Instance().UbWorkspaceSize() + code_reserve;
@@ -1140,7 +1140,7 @@ int VectorKernel::Analyze() {
         if (cur_live + ws_num > live_peak) {
           live_peak = cur_live + ws_num;
         }
-      } // end flexop
+      }  // end flexop
       if (reuse_flag == REUSE_READY) {
         cur_live--;
       }
@@ -1261,6 +1261,9 @@ void VectorKernel::BuildDomain(const std::vector<NDObject *> &objects) {
       } else if (type < min_type_) {
         min_type_ = type;
       }
+    } else if (type == kAllReduce && op->type_id_ == kBFloat16 && kFloat32 > max_type_) {
+      // AllReduce bf16 would cast to f32 internally
+      max_type_ = kFloat32;
     }
     if (op->IsLoad()) {
       static_ops_.push_back(op);
@@ -1431,7 +1434,7 @@ VKernelP::~VKernelP() {
 
 void VKernelP::Append(NDObject *obj) { children_.back()->Append(obj); }
 
-uint64_t VKernelP::UpdateSummary(VectorKernel *k, uint64_t code_offset, uint64_t code_size, uint64_t* &summaries) {
+uint64_t VKernelP::UpdateSummary(VectorKernel *k, uint64_t code_offset, uint64_t code_size, uint64_t *&summaries) {
   uint64_t lenburst = CeilDiv(code_size, 32ul);
   uint64_t summary = lenburst << 58 | ((code_offset - Code::HeadSize()) >> 5) << 49;
   uint64_t block_dim = k->code_.block_dim_;
