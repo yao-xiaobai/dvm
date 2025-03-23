@@ -914,6 +914,7 @@ class ReduceScatterOp : public CommOp {
 };
 
 // Design: AllReduce is used before codegen, then codegen will generate PeerLoad and PeerStore
+template<bool is_bf16>
 class AllReduceOp : public CommOp {
  public:
   AllReduceOp(NDObject *input, const Communicator *comm);

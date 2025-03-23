@@ -300,7 +300,8 @@ class AtomicCleanWrap : public CodeWrap {
   }
 
   void CodeGen(Code &code, NDAccess *store) {
-    clear_shape_data_ = std::accumulate(store->shape_ref_->data, store->shape_ref_->data + store->shape_ref_->size, 1LL, std::multiplies{});
+    clear_shape_data_ = std::accumulate(store->shape_ref_->data, store->shape_ref_->data + store->shape_ref_->size, 1LL,
+                                        std::multiplies{});
     if (System::Instance().deterministic_) {
       clear_shape_data_ += 32 / sizeof(float);
     }
@@ -2208,7 +2209,7 @@ static void ReserveCommEvent(VectorKernel &k) {
 
 std::atomic<uint32_t> CommIdWrap::unique_id_ = 0;
 int CommIdWrap::LaunchWrap(void *workspace, void *stream) {
-  uint32_t cur_id = ++unique_id_ ;
+  uint32_t cur_id = ++unique_id_;
   for (auto id : ids_) {
     *id = cur_id;
   }
@@ -2518,7 +2519,7 @@ void AllReduceOp::Normalize(std::vector<NDObject *> &run_ops) {
   code_reserve_ = use_twoshot_ ? (sizeof(uint64_t) * ((2 * vPeerDMA::ROUND_OFFSET + 2) * (comm_->GetRankSize() - 1) +
                                                       2 * vPeerDMA::ROUND_OFFSET + 6))
                                : sizeof(uint64_t) * ((vPeerDMA::ROUND_OFFSET + 2) * comm_->GetRankSize() + 1);
-  if (type_id_ == kBFloat16) {
+  if constexpr (is_bf16) {
     // cast to and from f32 in Emit()
     xbuf_reserve_ += 1;
     code_reserve_ += sizeof(uint64_t) * (comm_->GetRankSize() + 1) * 2;
@@ -2568,7 +2569,7 @@ int AllReduceOp::MatmulEmit(VectorKernel &k) {
     uint64_t rhs2 = 0;
     uint64_t lhs = lhs_->xbuf_ + per_rank_offset * rank_id;
     // bf16 would be cast to f32 to be added
-    if (type_id_ == kBFloat16) {
+    if constexpr (is_bf16) {
       // avoid address after cast
       ASSERT(xbuf_size_ % (2 * SIMD_BLOCK_SIZE) == 0);
       add_dst = xbufs_[1] + xbuf_size_ / 2;
@@ -2600,13 +2601,14 @@ int AllReduceOp::MatmulEmit(VectorKernel &k) {
       ppp_load.peer_mem_offset = rank_id * per_rank_load_offset;
       current_insn = insn_ + code_size;
       code_size += vPingPongPeerLoad::Encode(current_insn, vAccInsnID::V_PINGPONG_PEER_LOAD, ppp_load, nullptr);
-      k.comm_op_->id_wrap_.ids_.emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPingPongPeerLoad::UNIQUEID_OFFSET));
+      k.comm_op_->id_wrap_.ids_.emplace_back(
+        reinterpret_cast<uint32_t *>(current_insn + vPingPongPeerLoad::UNIQUEID_OFFSET));
       *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | forward_event << V_M_HEAD_SET_EVENT_OFFSET;
       if (is_begin && rank_size > 2) {
         *current_insn |= 0x1ul << V_M_HEAD_WAIT_FLAG_OFFSET | backward_event << V_M_HEAD_WAIT_EVENT_OFFSET;
       }
 
-      if (type_id_ == kBFloat16) {
+      if constexpr (is_bf16) {
         rhs2 = xbufs_[2];
         vUnary op;
         op.xd = rhs2;
@@ -2639,7 +2641,7 @@ int AllReduceOp::MatmulEmit(VectorKernel &k) {
     }
 
     // f32 will be casted back to bf16
-    if (type_id_ == kBFloat16) {
+    if constexpr (is_bf16) {
       vUnary op;
       op.xd = xbufs_[1] + per_rank_offset * rank_id;
       auto cast_id = cast_id_list[kFloat32][kBFloat16];
@@ -2705,7 +2707,7 @@ int AllReduceOp::MatmulEmit(VectorKernel &k) {
     uint64_t lhs = lhs_->xbuf_;
 
     // bf16 would be cast to f32 to be added
-    if (type_id_ == kBFloat16) {
+    if constexpr (is_bf16) {
       vUnary op;
       op.xd = xbuf_;
       auto cast_id = cast_id_list[kBFloat16][kFloat32];
@@ -2747,14 +2749,15 @@ int AllReduceOp::MatmulEmit(VectorKernel &k) {
       }
       current_insn = insn_ + code_size;
       code_size += vPingPongPeerLoad::Encode(current_insn, vAccInsnID::V_PINGPONG_PEER_LOAD, ppp_load, nullptr);
-      k.comm_op_->id_wrap_.ids_.emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPingPongPeerLoad::UNIQUEID_OFFSET));
+      k.comm_op_->id_wrap_.ids_.emplace_back(
+        reinterpret_cast<uint32_t *>(current_insn + vPingPongPeerLoad::UNIQUEID_OFFSET));
       *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | forward_event << V_M_HEAD_SET_EVENT_OFFSET;
       if (is_begin && rank_size > 2) {
         *current_insn |= 0x1ul << V_M_HEAD_WAIT_FLAG_OFFSET | backward_event << V_M_HEAD_WAIT_EVENT_OFFSET;
       }
 
       // bf16 would be cast to f32 to be added
-      if (type_id_ == kBFloat16) {
+      if constexpr (is_bf16) {
         rhs2 = xbufs_[2];
         vUnary op;
         op.xd = rhs2;
@@ -2785,7 +2788,7 @@ int AllReduceOp::MatmulEmit(VectorKernel &k) {
       *current_insn |= 0x1ul << V_HEAD_BACK_SET_OFFSET | backward_event << V_HEAD_B_SET_EVENT_OFFSET;
     }
     // f32 will be casted back to bf16
-    if (type_id_ == kBFloat16) {
+    if constexpr (is_bf16) {
       vUnary op;
       op.xd = xbuf_;
       auto cast_id = cast_id_list[kFloat32][kBFloat16];
@@ -2869,7 +2872,7 @@ int AllReduceOp::Emit(VectorKernel &k) {
     uint64_t add_dst = xbufs_[1] + per_rank_offset * rank_id;  // used as destnation of add
 
     // bf16 would be cast to f32 to be added
-    if (type_id_ == kBFloat16) {
+    if constexpr (is_bf16) {
       // avoid address after cast
       ASSERT(xbuf_size_ % (2 * SIMD_BLOCK_SIZE) == 0);
       add_dst = xbufs_[1] + xbuf_size_ / 2;
@@ -2902,7 +2905,7 @@ int AllReduceOp::Emit(VectorKernel &k) {
       *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | forward_event << V_M_HEAD_SET_EVENT_OFFSET;
 
       // bf16 would be cast to f32 to be added
-      if (type_id_ == kBFloat16) {
+      if constexpr (is_bf16) {
         rhs2 = xbufs_[3];
         vUnary op;
         op.xd = rhs2;
@@ -2931,7 +2934,7 @@ int AllReduceOp::Emit(VectorKernel &k) {
     }
 
     // f32 will be casted back to bf16
-    if (type_id_ == kBFloat16) {
+    if constexpr (is_bf16) {
       vUnary op;
       op.xd = xbufs_[1] + per_rank_offset * rank_id;
       auto cast_id = cast_id_list[kFloat32][kBFloat16];
@@ -3005,7 +3008,7 @@ int AllReduceOp::Emit(VectorKernel &k) {
     // OneShot
     auto lhs = lhs_->xbuf_;
     // bf16 would be cast to f32 to be added
-    if (type_id_ == kBFloat16) {
+    if constexpr (is_bf16) {
       vUnary op;
       op.xd = xbuf_;
       auto cast_id = cast_id_list[kBFloat16][kFloat32];
@@ -3046,7 +3049,7 @@ int AllReduceOp::Emit(VectorKernel &k) {
       *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | forward_event << V_M_HEAD_SET_EVENT_OFFSET;
 
       // bf16 would be cast to f32 to be added
-      if (type_id_ == kBFloat16) {
+      if constexpr (is_bf16) {
         rhs2 = xbufs_[3];
         vUnary op;
         op.xd = rhs2;
@@ -3074,7 +3077,7 @@ int AllReduceOp::Emit(VectorKernel &k) {
     }
 
     // f32 will be casted back to bf16
-    if (type_id_ == kBFloat16) {
+    if constexpr (is_bf16) {
       vUnary op;
       op.xd = xbuf_;
       auto cast_id = cast_id_list[kFloat32][kBFloat16];
