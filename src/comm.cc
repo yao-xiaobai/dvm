@@ -33,7 +33,8 @@
 
 #include "system.h"
 #ifndef VK_SIM_MODEL
-  #include "acl/acl_rt.h"
+#include "acl/acl_rt.h"
+#include "hccl/hccl.h"
 #endif
 
 namespace dvm {
@@ -75,6 +76,14 @@ class SocketChannel {
    */
   bool AllGather(const void *send_buf, size_t send_size, void *recv_buf);
 
+  /**
+   * @brief Broadcast data in send_buf on server to recv_bufs on client
+   * @param send_buf a pointer to send buffer
+   * @param send_size size of send buffer
+   * @param recv_buf a pointer to receive buffer
+   */
+  bool Broadcast(const void *send_buf, size_t send_size, void *recv_buf);
+
  private:
   bool PreProcess();
   bool CreateServerSocket();
@@ -86,8 +95,6 @@ class SocketChannel {
   bool CheckErrno(int io_errno);
   int Send(int fd, const void *send_buf, size_t send_size, int flag);
   int Recv(int fd, void *recv_buf, size_t recv_size, int flag);
-  bool ClientSendRecv(const uint8_t *send_buf, size_t send_size, uint8_t *recv_buf);
-  bool ServerRecvSend(const uint8_t *send_buf, size_t send_size, uint8_t *recv_buf);
   bool IsServer();
   void GetIpAndPort();
   int AcceptConnection(int fd, sockaddr_in &client_addr, socklen_t *sin_size);
@@ -112,6 +119,7 @@ bool SocketChannel::CheckErrno(int io_errno) {
 }
 
 bool SocketChannel::AllGather(const void *send_buf, size_t send_size, void *recv_buf) {
+#ifndef VK_SIM_MODEL
   auto usend_buf = reinterpret_cast<const uint8_t *>(send_buf);
   auto urecv_buf = reinterpret_cast<uint8_t *>(recv_buf);
   if (!is_init_ && !PreProcess()) {
@@ -119,10 +127,53 @@ bool SocketChannel::AllGather(const void *send_buf, size_t send_size, void *recv
   }
   is_init_ = true;
   if (IsServer()) {
-    return ServerRecvSend(usend_buf, send_size, urecv_buf);
+    memcpy_s(urecv_buf, send_size, usend_buf, send_size);
+    for (int i = 1; i < rank_size_; ++i) {
+      if (Recv(client_fds_[i], urecv_buf + i * send_size, send_size, 0) <= 0) {
+        return false;
+      }
+    }
+
+    for (int i = 1; i < rank_size_; ++i) {
+      if (Send(client_fds_[i], urecv_buf, send_size * rank_size_, 0) <= 0) {
+        return false;
+      }
+    }
   } else {
-    return ClientSendRecv(usend_buf, send_size, urecv_buf);
+    if (Send(fd_, usend_buf, send_size, 0) <= 0) {
+      return false;
+    }
+    if (Recv(fd_, urecv_buf, send_size * rank_size_, 0) <= 0) {
+      return false;
+    }
   }
+#endif
+  return true;
+}
+
+bool SocketChannel::Broadcast(const void *send_buf, size_t send_size, void *recv_buf) {
+#ifndef VK_SIM_MODEL
+  auto usend_buf = reinterpret_cast<const uint8_t *>(send_buf);
+  auto urecv_buf = reinterpret_cast<uint8_t *>(recv_buf);
+  if (!is_init_ && !PreProcess()) {
+    return false;
+  }
+  is_init_ = true;
+  if (IsServer()) {
+    for (int i = 1; i < rank_size_; ++i) {
+      int ret = Send(client_fds_[i], usend_buf, send_size, 0);
+      if (ret <= 0) {
+        std::stringstream oss;
+        return false;
+      }
+    }
+  } else {
+    if (Recv(fd_, urecv_buf, send_size, 0) <= 0) {
+      return false;
+    }
+  }
+#endif
+  return true;
 }
 
 bool SocketChannel::PreProcess() {
@@ -248,6 +299,11 @@ bool SocketChannel::CreateServerSocket() {
     return false;
   }
 
+  int broadcast_permission = 1;
+  if (setsockopt(fd_, SOL_SOCKET, SO_BROADCAST, &broadcast_permission, sizeof(int)) < 0) {
+    return false;
+  }
+
   struct sockaddr_in addr;
   addr.sin_family = AF_INET;
   addr.sin_addr.s_addr = inet_addr(ip_.c_str());
@@ -315,46 +371,42 @@ int SocketChannel::Recv(int fd, void *recv_buf, size_t recv_size, int flag) {
   } while (true);
 }
 
-bool SocketChannel::ClientSendRecv(const uint8_t *send_buf, size_t send_size, uint8_t *recv_buf) {
-  if (Send(fd_, send_buf, send_size, 0) <= 0) {
-    return false;
-  }
-
-  if (Recv(fd_, recv_buf, send_size * rank_size_, 0) <= 0) {
-    return false;
-  }
-
-  return true;
-}
-
-bool SocketChannel::ServerRecvSend(const uint8_t *send_buf, size_t send_size, uint8_t *recv_buf) {
-#ifndef VK_SIM_MODEL
-  memcpy_s(recv_buf, send_size, send_buf, send_size);
-
-  for (int i = 1; i < rank_size_; ++i) {
-    if (Recv(client_fds_[i], recv_buf + i * send_size, send_size, 0) <= 0) {
-      return false;
-    }
-  }
-
-  for (int i = 1; i < rank_size_; ++i) {
-    if (Send(client_fds_[i], recv_buf, send_size * rank_size_, 0) <= 0) {
-      return false;
-    }
-  }
-#endif
-
-  return true;
-}
-
 int Communicator::communicator_id_ = -1;
 
-Communicator::Communicator(int rank_id, int rank_size) : inited_(false), rank_id_(rank_id), rank_size_(rank_size) {
+Communicator::Communicator(int rank_id, int rank_size, HcclComm hccl_comm)
+    : inited_(false), rank_id_(rank_id), rank_size_(rank_size), hccl_comm_(hccl_comm) {
   communicator_id_++;
   socket_channel_ = new SocketChannel(rank_id_, rank_size_, communicator_id_);
+#ifndef VK_SIM_MODEL
+  if (hccl_comm_ == nullptr) {
+    if (rank_id_ == 0) {
+      HcclResult res = HcclGetRootInfo(&root_info_);
+      if (res != HCCL_SUCCESS) {
+        DvmException(rank_id_, "get root rank failed");
+      }
+    }
+    if (!socket_channel_->Broadcast(&root_info_, HCCL_ROOT_INFO_BYTES, &root_info_)) {
+      DvmException(rank_id_, "broadcast root rank failed");
+    }
+    if (HcclCommInitRootInfo(rank_size_, &root_info_, rank_id_, &hccl_comm_) != HCCL_SUCCESS) {
+      DvmException(rank_id_, "init root info failed");
+    }
+    std::cout << "[" << rank_id_ << "] "
+              << "init hccl root info success" << std::endl;
+    owns_hccl_comm_ = true;
+  }
+#endif
 }
 
 Communicator::~Communicator() {
+#ifndef VK_SIM_MODEL
+  if (owns_hccl_comm_) {
+    auto ret = HcclCommDestroy(hccl_comm_);
+    if (ret != ACL_SUCCESS) {
+      DvmException(rank_id_, "reserve virtual memory failed");
+    }
+  }
+#endif
   FreeCommMem();
   delete socket_channel_;
 }
