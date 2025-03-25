@@ -520,9 +520,10 @@ void Communicator::OpenIpcMem() {
       continue;
     }
     aclrtDrvMemHandle handle;
-    if (auto ret = aclrtMemImportFromShareableHandle(peer_mem_handle_[i], dev_id_, &handle) != ACL_SUCCESS) {
+    if (auto ret = aclrtMemImportFromShareableHandle(peer_mem_handle_[i], rank_id_, &handle) != ACL_SUCCESS) {
       std::stringstream oss;
-      oss << "aclrtMemImportFromShareableHandle failed, error code is: " << ret << ", device id is: " << dev_id_;
+      oss << "Please make sure that your Ascend package is released after 03/22/2025. "
+          << "aclrtMemImportFromShareableHandle failed, error code is: " << ret << ", device id is: " << dev_id_;
       DvmException(rank_id_, oss.str().c_str());
     }
     if (aclrtReserveMemAddress((void **)&peer_mem_[i], MAX_BUFFER_BYTES, 0, nullptr, 1) != ACL_SUCCESS) {

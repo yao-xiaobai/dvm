@@ -25,8 +25,12 @@
 #include "pybind11/pybind11.h"
 #include "pybind11/stl.h"
 #include "acl/acl_rt.h"
+#include "hccl/hccl.h"
+#include "hccl/hccl_types.h"
 #include "kernel.h"
+#include "xkernel.h"
 #include "pybind_api.h"
+#include "comm.h"
 
 #define ASCEND_CALL(func)                                                                               \
   do {                                                                                                  \
@@ -97,9 +101,16 @@ std::pair<bool, T> GetScalar(const py::object &obj) {
   return {false, (T)0};
 }
 
-std::unordered_map<std::string, KernelType> kernel_type_map = {
-  {"", kStaticShape},   {"static", kStaticShape},      {"dyn", kDynShape},        {"mix", kStaticMix},
-  {"dyn_mix", kDynMix}, {"parallel", kStaticParallel}, {"stages", kStaticStages}, {"eager", kEager}};
+std::unordered_map<std::string, KernelType> kernel_type_map = {{"", kStaticShape},
+                                                               {"static", kStaticShape},
+                                                               {"dyn", kDynShape},
+                                                               {"mix", kStaticMix},
+                                                               {"dyn_mix", kDynMix},
+                                                               {"parallel", kStaticParallel},
+                                                               {"stages", kStaticStages},
+                                                               {"eager", kEager},
+                                                               {"hccl", kHccl},
+                                                               {"multistream", kMultiStream}};
 
 void *WsAllocCallback(uint64_t size, void *user_data) {
   void *dev_addr = nullptr;
@@ -134,6 +145,12 @@ KernelPy::KernelPy(int dev_id, const std::string &type_str) {
   ASCEND_CALL(aclrtGetDeviceCount(&dev_count));
   ASSERT(static_cast<uint32_t>(dev_id) < dev_count);
   ASCEND_CALL(aclrtSetDevice(dev_id));
+  ASCEND_CALL(aclrtCreateStream(&compute_stream_));
+  if (type == kMultiStream || type == kHccl) {
+    ASCEND_CALL(aclrtCreateStream(&comm_stream_));
+    // 0 means continue on failure(default), 1 means stop on failure
+    ASCEND_CALL(aclrtSetStreamFailureMode(comm_stream_, 1));
+  }
   dev_id_ = dev_id;
   if (type == kEager) {
     kernel_.EagerReset(WsAllocCallback, &eager_wss_);
@@ -144,6 +161,10 @@ KernelPy::KernelPy(int dev_id, const std::string &type_str) {
 }
 
 KernelPy::~KernelPy() {
+  ASCEND_CALL(aclrtDestroyStream(compute_stream_));
+  if (comm_stream_ != nullptr) {
+    ASCEND_CALL(aclrtDestroyStream(comm_stream_));
+  }
   for (auto &it : loads_) {
     if (it.second.dev) {
       ASCEND_CALL(aclrtFree(it.second.dev));
@@ -513,19 +534,67 @@ void KernelPy::InitComm(int rank_id, int rank_size) {
   }
 }
 
+void KernelPy::CommThoughHCCL() {
+  ASSERT(loads_.size() == 1);
+  ASSERT(stores_.size() == 1);
+  static const std::unordered_map<DType, HcclDataType> dtype_map = {
+    {kFloat16, HcclDataType::HCCL_DATA_TYPE_FP16},
+    {kBFloat16, HcclDataType::HCCL_DATA_TYPE_BFP16},
+    {kFloat32, HcclDataType::HCCL_DATA_TYPE_FP32},
+    {kInt32, HcclDataType::HCCL_DATA_TYPE_INT32},
+  };
+  auto &load_info = loads_.begin()->second;
+  auto load_size = std::accumulate(load_info.shape.begin(), load_info.shape.end(), 1, std::multiplies<int64_t>());
+  auto store = stores_.begin()->first;
+  auto &store_info = stores_.begin()->second;
+  if (store_info.host) {
+    std::free(store_info.host);
+  }
+  if (store_info.dev) {
+    ASCEND_CALL(aclrtFree(store_info.dev));
+  }
+  store_info.size = ITEM_SIZE[store->type_id_];
+  for (size_t i = 0; i < store->shape_ref_->size; i++) {
+    store_info.size *= store->shape_ref_->data[i];
+  }
+  store_info.host = std::malloc(store_info.size);
+  ASCEND_CALL(aclrtMalloc(&store_info.dev, store_info.size, ACL_MEM_MALLOC_HUGE_FIRST));
+  auto hccl_kernel = static_cast<HcclKernel *>(kernel_.GetImpl());
+  ASSERT(dtype_map.find(store->type_id_) != dtype_map.end());
+  switch (hccl_kernel->GetCommType()) {
+    case ObjectType::kAllGather:
+      ASCEND_CALL(HcclAllGather(load_info.dev, store_info.dev, load_size, dtype_map.at(store->type_id_),
+                                g_mpc.comm.GetImpl()->GetHcclComm(), comm_stream_));
+      break;
+    case ObjectType::kAllGatherV2:
+      // Never use allgatherv2 in HCCL.
+      ASSERT(0);
+      break;
+    default:
+      ASSERT(0);
+      break;
+  }
+  return;
+}
+
 void KernelPy::Run() {
   if (kernel_.GetImpl()->KType() == kEager) {
-    kernel_.EagerLaunch(nullptr);
+    kernel_.EagerLaunch(compute_stream_);
+  } else if (kernel_.GetImpl()->KType() == kHccl) {
+    CommThoughHCCL();
   } else {
     PrepareIO();
-    ASCEND_CALL(kernel_.Launch(workspace_, nullptr));
+    ASCEND_CALL(kernel_.Launch(workspace_, compute_stream_));
   }
-  auto ret = aclrtSynchronizeStream(nullptr);
+  auto ret = aclrtSynchronizeStream(compute_stream_);
   if (ret != 0) {
     std::cerr << kernel_.GetImpl()->DumpGraph() << std::endl;
     std::cerr << kernel_.GetImpl()->DisAssemble() << std::endl;
     std::cerr << "******** Kernel Execute Exception: " << ret << " ********" << std::endl;
     exit(0);
+  }
+  if (comm_stream_) {
+    ASCEND_CALL(aclrtSynchronizeStream(comm_stream_));
   }
 }
 
@@ -544,12 +613,14 @@ py::object KernelPy::Perf() {
 #else
   // warm up
   if (kernel_.GetImpl()->KType() == kEager) {
-    ASCEND_CALL(kernel_.EagerLaunch(nullptr));
+    ASCEND_CALL(kernel_.EagerLaunch(compute_stream_));
+  } else if (kernel_.GetImpl()->KType() == kHccl) {
+    CommThoughHCCL();
   } else {
     PrepareIO();
-    ASCEND_CALL(kernel_.Launch(workspace_, nullptr));
+    ASCEND_CALL(kernel_.Launch(workspace_, compute_stream_));
   }
-  ASCEND_CALL(aclrtSynchronizeStream(nullptr));
+  ASCEND_CALL(aclrtSynchronizeStream(compute_stream_));
   float min_us = 1e6;
   float max_us = 0.0f;
   float total_us = 0.0f;
@@ -561,14 +632,16 @@ py::object KernelPy::Perf() {
       auto info = s.second;
       ASCEND_CALL(aclrtMemcpy(info.dev, info.size, info.host, info.size, ACL_MEMCPY_HOST_TO_DEVICE));
     }
-    ASCEND_CALL(aclrtRecordEvent(start, nullptr));
+    ASCEND_CALL(aclrtRecordEvent(start, compute_stream_));
     if (kernel_.GetImpl()->KType() == kEager) {
-      ASCEND_CALL(kernel_.EagerLaunch(nullptr));
+      ASCEND_CALL(kernel_.EagerLaunch(compute_stream_));
+    } else if (kernel_.GetImpl()->KType() == kHccl) {
+      CommThoughHCCL();
     } else {
-      ASCEND_CALL(kernel_.Launch(workspace_, nullptr));
+      ASCEND_CALL(kernel_.Launch(workspace_, compute_stream_));
     }
-    ASCEND_CALL(aclrtRecordEvent(end, nullptr));
-    ASCEND_CALL(aclrtSynchronizeStream(nullptr));
+    ASCEND_CALL(aclrtRecordEvent(end, compute_stream_));
+    ASCEND_CALL(aclrtSynchronizeStream(compute_stream_));
     float time_us = 0.0f;
     ASCEND_CALL(aclrtEventElapsedTime(&time_us, start, end));
     time_us *= 1000.0;

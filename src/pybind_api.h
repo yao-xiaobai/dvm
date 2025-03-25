@@ -21,6 +21,7 @@
 #include "pybind11/pybind11.h"
 #include "code.h"
 #include "dvm.h"
+#include "acl/acl_rt.h"
 
 namespace dvm {
 namespace py = pybind11;
@@ -141,6 +142,7 @@ class KernelPy {
  protected:
   ShapeRef *GetShapeRef(const py::object &shape);
   void PrepareIO();
+  void CommThoughHCCL();
 
   struct LoadInfo {
     std::vector<int64_t> shape;
@@ -165,6 +167,8 @@ class KernelPy {
 
   int dev_id_{0};
   void *workspace_{nullptr};
+  aclrtStream compute_stream_{nullptr};
+  aclrtStream comm_stream_{nullptr};
 };
 }  // namespace dvm
 #endif  // _DVM_PYBIND_API_H_

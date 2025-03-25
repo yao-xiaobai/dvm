@@ -637,6 +637,25 @@ void StagesKernel::Dump(std::ostringstream &oss, const std::string &indent) {
   oss << indent << "}";
 }
 
+void HcclKernel::Append(NDObject *obj) {
+  build_ops_.push_back(obj);
+  obj->Normalize(objects_);
+  objects_.emplace_back(obj);
+  if (obj->IsComm()) {
+    comm_type_ = obj->GetObjectType();
+  }
+}
+
+uint64_t HcclKernel::CodeGen() { return 0; }
+
+void HcclKernel::Dump(std::ostringstream &oss, const std::string &indent) { return; }
+
+ObjectType HcclKernel::GetCommType() { return comm_type_; }
+
+void MultiStreamKernel::Append(NDObject *obj) { return; }
+uint64_t MultiStreamKernel::CodeGen() { return 0; }
+void MultiStreamKernel::Dump(std::ostringstream &oss, const std::string &indent) { return; }
+
 class CubeOptimizer {
  public:
   CubeOptimizer(CubeOp *dom) : dom_(dom) { dom_->InferCubeConfig(); }

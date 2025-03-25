@@ -78,6 +78,8 @@ enum KernelType {
   kDynMix,
   kStaticStages,
   kEager,
+  kHccl,
+  kMultiStream,
   kKernelTypelEnd,
 };
 

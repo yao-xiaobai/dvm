@@ -134,6 +134,39 @@ class StagesKernel : public VKernel {
   friend StageCodeWrap;
 };
 
+enum StreamType {
+  kComputeStream,
+  kCommunicationStream,
+};
+class HcclKernel : public VKernel {
+ public:
+  HcclKernel() : VKernel(KernelType::kHccl) {}
+  ~HcclKernel() = default;
+  void Append(NDObject *obj) override;
+  uint64_t CodeGen() override;
+  void Dump(std::ostringstream &oss, const std::string &indent) override;
+  ObjectType GetCommType();
+
+ private:
+  std::vector<NDObject *> build_ops_;
+  std::vector<NDObject *> objects_;
+  ObjectType comm_type_;
+};
+
+class MultiStreamKernel : public VKernel {
+ public:
+  MultiStreamKernel() : VKernel(KernelType::kMultiStream) {}
+  ~MultiStreamKernel() = default;
+  void Append(NDObject *obj) override;
+  uint64_t CodeGen() override;
+  void Dump(std::ostringstream &oss, const std::string &indent) override;
+
+ protected:
+  MixKernel mix_kernel_;
+  HcclKernel hccl_kernel_;
+  StreamType current_stream_{StreamType::kComputeStream};
+};
+
 class EagerVector;
 class EagerArea;
 class VKernelE : public VKernel {

@@ -313,6 +313,10 @@ void Kernel::Reset(KernelType type) {
     kernel_ = new StagesKernel();
   } else if (type == kDynMix) {
     kernel_ = new DynMixKernel();
+  } else if (type == kHccl) {
+    kernel_ = new HcclKernel();
+  } else if (type == kMultiStream) {
+    kernel_ = new MultiStreamKernel();
   } else {
     ASSERT(0);
   }
