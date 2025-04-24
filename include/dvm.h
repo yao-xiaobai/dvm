@@ -85,6 +85,7 @@ enum KernelType {
   kDynMix,
   kStaticStages,
   kEager,
+  kMatMulRS,
   kKernelTypelEnd,
 };
 

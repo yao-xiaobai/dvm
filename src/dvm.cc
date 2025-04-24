@@ -313,6 +313,8 @@ void Kernel::Reset(KernelType type) {
     kernel_ = new StagesKernel();
   } else if (type == kDynMix) {
     kernel_ = new DynMixKernel();
+  } else if (type == kMatMulRS) {
+    kernel_ = new MatMulRSMultiStream();
   } else {
     ASSERT(0);
   }

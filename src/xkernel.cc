@@ -14,11 +14,16 @@
  * limitations under the License.
  */
 
+#include <numeric>
+
 #include <cstdlib>
 #include <cstring>
 #include "xkernel.h"
 #include "comm.h"
 #include "tuning.h"
+#include "acl/acl.h"
+#include "hccl/hccl.h"
+#include "hccl/hccl_types.h"
 
 namespace dvm {
 MixKernel::~MixKernel() {
@@ -822,7 +827,7 @@ class EagerVector : public VectorKernel {
 
   vCubeOp *CodeGenMix(CubeOp *mm) {
     size_t head_reserve = code_.HeadSize() + sizeof(vCubeOp);
-    size_t post_reserve = ReserveCodeSize(); // TODO: visit size
+    size_t post_reserve = ReserveCodeSize();  // TODO: visit size
     code_.Alloc(head_reserve + post_reserve);
     vCubeOp *cube_code = reinterpret_cast<vCubeOp *>(code_.data_ + code_.HeadSize());
     mm->CodeGen(cube_code, System::Instance().lazy_tuner_);
@@ -1411,4 +1416,265 @@ void VKernelE::TunerLaunch(EagerVector *kernel, void *stream) {
   auto tuner = static_cast<LazyCubeTuner *>(System::Instance().lazy_tuner_);
   tuner->Launch(static_cast<CubeOp *>(kernel->next_), kernel->code_, stream);
 }
+
+int MatMulRSMultiStreamWrap::LaunchWrap(void *workspace, void *stream) {
+  // std::ostringstream oss;
+  // DasWrap(oss);
+  // std::cout << oss.str() << std::endl;
+  compute_stream_ = stream;
+  auto hccl_comm = kernel_->comm_->GetHcclComm();
+  auto rank_size = kernel_->comm_->GetRankSize();
+
+  SetSendRecvInfo(workspace);
+  kernel_->vec_kernels_[0]->code_.Launch(workspace, compute_stream_);  // clear kernel
+  aclrtRecordEvent(compute_event_, compute_stream_);
+  for (int i = 0; i < rank_size; i++) {
+    aclrtStreamWaitEvent(comm_stream_, compute_event_);
+    aclrtResetEvent(compute_event_, comm_stream_);
+    HcclBatchSendRecv(info_, 2, hccl_comm, comm_stream_);
+    aclrtRecordEvent(comm_event_, comm_stream_);
+    kernel_->mix_kernels_[i]->code_.Launch(workspace, compute_stream_);  // matmul
+    aclrtStreamWaitEvent(compute_stream_, comm_event_);
+    aclrtResetEvent(comm_event_, compute_stream_);
+    kernel_->vec_kernels_[i + 1]->code_.Launch(workspace, compute_stream_);  // add
+    if (i != rank_size - 1) {
+      aclrtRecordEvent(compute_event_, compute_stream_);
+    }
+  }
+  // aclrtSynchronizeStream(comm_stream_);
+  (void)hccl_comm;
+  return 0;
+}
+
+bool MatMulRSMultiStreamWrap::DasWrap(std::ostringstream &oss) {
+  kernel_->vec_kernels_[0]->code_.DisAssemble(oss);
+  for (size_t i = 0; i < kernel_->mix_kernels_.size(); i++) {
+    kernel_->mix_kernels_[i]->code_.DisAssemble(oss);
+    kernel_->vec_kernels_[i + 1]->code_.DisAssemble(oss);
+    oss << std::endl;
+  }
+  return false;
+}
+
+void MatMulRSMultiStreamWrap::SetSendRecvInfo(void *workspace) {
+  static const std::unordered_map<DType, HcclDataType> dtype_map = {
+    {kFloat16, HcclDataType::HCCL_DATA_TYPE_FP16},
+    {kBFloat16, HcclDataType::HCCL_DATA_TYPE_BFP16},
+    {kFloat32, HcclDataType::HCCL_DATA_TYPE_FP32},
+    {kInt32, HcclDataType::HCCL_DATA_TYPE_INT32},
+  };
+  auto rank_id = kernel_->comm_->GetRankId();
+  auto rank_size = kernel_->comm_->GetRankSize();
+  auto dest_rank = (rank_id + rank_size - 1) % rank_size;
+  auto src_rank = (rank_id + 1) % rank_size;
+  auto clear_kernel_store = kernel_->vec_kernels_[0]->objects_.back();
+  auto type_id = clear_kernel_store->type_id_;
+  auto hccl_type = dtype_map.at(type_id);
+  auto output_size = clear_kernel_store->Size() / 2 / ITEM_SIZE[clear_kernel_store->type_id_];
+  auto send_addr = workspace;
+  auto recv_addr = reinterpret_cast<uint8_t *>(workspace) + clear_kernel_store->Size() / 2;
+
+  info_[0].sendRecvType = HcclSendRecvType::HCCL_RECV;
+  info_[0].buf = recv_addr;
+  info_[0].count = output_size;
+  info_[0].dataType = hccl_type;
+  info_[0].remoteRank = src_rank;
+
+  info_[1].sendRecvType = HcclSendRecvType::HCCL_SEND;
+  info_[1].buf = send_addr;
+  info_[1].count = output_size;
+  info_[1].dataType = hccl_type;
+  info_[1].remoteRank = dest_rank;
+}
+
+MatMulRSMultiStream::~MatMulRSMultiStream() {
+  for (auto obj : objects_) {
+    delete obj;
+  }
+  for (auto vec_kernel : vec_kernels_) {
+    delete vec_kernel;
+  }
+  for (auto mix_kernel : mix_kernels_) {
+    delete mix_kernel;
+  }
+  for (auto shape_ref : shape_ref_manager_) {
+    delete shape_ref;
+  }
+}
+
+void MatMulRSMultiStream::Append(NDObject *obj) {
+  objects_.emplace_back(obj);
+
+  if (obj->IsComm()) {
+    auto comm_op = static_cast<CommOp *>(obj);
+    comm_ = comm_op->comm_;
+  }
+}
+
+uint64_t MatMulRSMultiStream::CodeGen() {
+  // Step 1: Decompose MatMul into multiple small computation kernels which are independent from communication
+  DecomposeKernel(comm_->GetRankSize());
+
+  // Step 2: Compile all the kernels
+  // workspace 0 is used to store the temporary result of matmul, and the received data from src rank
+  workspace_offset_.push_back(vec_kernels_[0]->objects_.back()->Size());
+
+  // workspace 1 is used to store the intermediate result of clear kernel if needed, actually this workspace size is
+  // always 0 at present offset1 = workspace0 + workspace1
+  workspace_offset_.push_back(workspace_offset_.back() + vec_kernels_[0]->CodeGen());
+
+  for (size_t i = 0; i < mix_kernels_.size(); i++) {
+    uint64_t workspace_size_cube = mix_kernels_[i]->CodeGen();
+    if (i == 0) {
+      // workspace 2 is used to store the intermediate result of cube kernel(consider the situation that padding is
+      // required in cubeop)
+      workspace_offset_.push_back(workspace_offset_.back() + workspace_size_cube);
+    }
+    uint64_t workspace_size_acc = vec_kernels_[i + 1]->CodeGen();
+    if (i == 0) {
+      // workspace 3 is used to store the intermediate result of add kernel if needed, actually this workspace size is
+      // always 0 at present
+      workspace_offset_.push_back(workspace_offset_.back() + workspace_size_acc);
+    }
+  }
+  ASSERT(workspace_offset_.size() == 4);
+  uint64_t total_workspace_size = workspace_offset_.back();
+
+  // Step 3: Bind address of inputs/outputs to known address
+  BindAddress();
+
+  code_.InsertWrap(&code_wrap_);
+  return total_workspace_size;
+}
+
+void MatMulRSMultiStream::Dump(std::ostringstream &oss, const std::string &indent) {
+  oss << indent << "vgraph.multistream() {\n";
+  int kernel_idx = 0;
+  std::string body_indent = indent + "  ";
+  oss << body_indent << "// kernel idx: " << kernel_idx++ << std::endl;
+  vec_kernels_[0]->Dump(oss, body_indent);
+  oss << std::endl;
+  for (size_t i = 0; i < mix_kernels_.size(); i++) {
+    oss << body_indent << "// kernel idx: " << kernel_idx++ << std::endl;
+    mix_kernels_[i]->Dump(oss, body_indent);
+    oss << std::endl;
+    oss << body_indent << "// kernel idx: " << kernel_idx++ << std::endl;
+    vec_kernels_[i + 1]->Dump(oss, body_indent);
+    oss << std::endl;
+  }
+  oss << indent << "}";
+  return;
+}
+
+void MatMulRSMultiStream::BindAddress() {
+  io_addr_manager_.resize(3);
+  auto ori_load_lhs = static_cast<NDAccess *>(objects_[0]);
+  auto ori_load_rhs = static_cast<NDAccess *>(objects_[1]);
+  auto ori_store = static_cast<NDAccess *>(objects_[4]);
+  ori_load_lhs->addr_.reloc_ = &io_addr_manager_[0];
+  ori_load_rhs->addr_.reloc_ = &io_addr_manager_[1];
+  ori_store->addr_.reloc_ = &io_addr_manager_[2];
+  // bind clear kernel
+  auto clear_kernel = vec_kernels_[0];
+  auto &clear_kernel_code = clear_kernel->code_;
+  clear_kernel_code.CombineBind(clear_kernel_code, workspace_offset_[0]);
+  auto broadcast_store = static_cast<NDAccess *>(clear_kernel->objects_[2]);
+  code_.BindWorkspace(broadcast_store->addr_, 0);
+  auto lhs_shard_size = ori_load_lhs->Size() / comm_->GetRankSize();
+  auto output_size = workspace_offset_[0] / 2;
+
+  for (size_t i = 0; i < mix_kernels_.size(); i++) {
+    auto mix_kernel = mix_kernels_[i];
+    auto &mix_kernel_code = mix_kernel->code_;
+    clear_kernel_code.CombineBind(mix_kernel_code, workspace_offset_[1]);
+    auto cube_op = mix_kernel->GetCubeOp();
+    auto load_lhs = static_cast<NDAccess *>(cube_op->lhs_);
+    auto load_rhs = static_cast<NDAccess *>(cube_op->rhs_);
+    auto mm_store = static_cast<NDAccess *>(cube_op->output_);
+    // computation order:
+    // rank 0: 1 2 3 0
+    // rank 1: 2 3 0 1
+    // rank 2: 3 0 1 2
+    // rank 3: 0 1 2 3
+    uint64_t offset = lhs_shard_size * ((i + 1 + comm_->GetRankId()) % comm_->GetRankSize());
+    code_.BindOpFast(load_lhs->addr_, ori_load_lhs->addr_, offset);
+    code_.BindOpFast(load_rhs->addr_, ori_load_rhs->addr_);
+    code_.BindOpFast(mm_store->addr_, ori_store->addr_);
+  }
+  for (size_t i = 1; i < vec_kernels_.size(); i++) {
+    auto acc_kernel = vec_kernels_[i];
+    auto &acc_kernel_code = acc_kernel->code_;
+    acc_kernel_code.CombineBind(acc_kernel_code, workspace_offset_[2]);
+    auto add_load_lhs = static_cast<NDAccess *>(acc_kernel->objects_[0]);
+    auto add_load_rhs = static_cast<NDAccess *>(acc_kernel->objects_[1]);
+    auto add_store = static_cast<NDAccess *>(acc_kernel->objects_.back());
+    code_.BindWorkspace(add_load_lhs->addr_, output_size);
+    code_.BindOpFast(add_load_rhs->addr_, ori_store->addr_);
+    if (i == vec_kernels_.size() - 1) {
+      code_.BindOpFast(add_store->addr_, ori_store->addr_);
+    } else {
+      code_.BindWorkspace(add_store->addr_, 0);
+    }
+  }
+}
+
+void MatMulRSMultiStream::DecomposeKernel(size_t shard_num) {
+  auto ori_lhs_shape_ref = objects_[0]->shape_ref_;
+  auto ori_rhs_shape_ref = objects_[1]->shape_ref_;
+  std::vector<int64_t> lhs_shape(ori_lhs_shape_ref->data, ori_lhs_shape_ref->data + ori_lhs_shape_ref->size);
+  lhs_shape[0] /= comm_->GetRankSize();
+  ASSERT(lhs_shape.size() == 2);
+  std::vector<int64_t> rhs_shape(ori_rhs_shape_ref->data, ori_rhs_shape_ref->data + ori_rhs_shape_ref->size);
+  ASSERT(rhs_shape.size() == 2);
+  std::vector<int64_t> out_shape{lhs_shape[0], rhs_shape[1]};
+  std::vector<int64_t> broadcast_shape{out_shape[0] * 2, out_shape[1]};  // output shape of clear kernel
+
+  shape_manager_.emplace_back(lhs_shape);
+  auto lhs_shape_ref = new ShapeRef(shape_manager_.back());
+  shape_ref_manager_.emplace_back(lhs_shape_ref);
+
+  shape_manager_.emplace_back(rhs_shape);
+  auto rhs_shape_ref = new ShapeRef(shape_manager_.back());
+  shape_ref_manager_.emplace_back(rhs_shape_ref);
+
+  shape_manager_.emplace_back(out_shape);
+  auto mm_shape_ref = new ShapeRef(shape_manager_.back());
+  shape_ref_manager_.emplace_back(mm_shape_ref);
+  // set output shape here. This shape is used in test framework to allocate output memory
+  objects_[4]->shape_ref_ = mm_shape_ref;
+
+  shape_manager_.emplace_back(broadcast_shape);
+  auto broadcast_shape_ref = new ShapeRef(shape_manager_.back());
+  shape_ref_manager_.emplace_back(broadcast_shape_ref);
+
+  auto input_type_id = objects_[0]->type_id_;
+  vec_kernels_.emplace_back(new VKernelS());
+  auto broadcast_load = new NDLoadDummy(input_type_id);
+  auto broadcast = new BroadcastScalarOp<float>(0.0, broadcast_shape_ref, input_type_id, broadcast_load);
+  auto broadcast_store = new NDStore(nullptr, broadcast);
+  vec_kernels_.back()->Append(broadcast_load);
+  vec_kernels_.back()->Append(broadcast);
+  vec_kernels_.back()->Append(broadcast_store);
+  for (size_t i = 0; i < shard_num; i++) {
+    mix_kernels_.emplace_back(new MixKernel());
+    auto lhs_load = new NDLoad(nullptr, lhs_shape_ref, input_type_id);
+    auto rhs_load = new NDLoad(nullptr, rhs_shape_ref, input_type_id);
+    auto matmul = new CubeOp(lhs_load, rhs_load, false, false);
+    auto matmul_store = new NDStore(nullptr, matmul);
+    mix_kernels_.back()->Append(lhs_load);
+    mix_kernels_.back()->Append(rhs_load);
+    mix_kernels_.back()->Append(matmul);
+    mix_kernels_.back()->Append(matmul_store);
+    vec_kernels_.emplace_back(new VKernelS());
+    auto add_lhs_load = new NDLoad(nullptr, mm_shape_ref, input_type_id);
+    auto add_rhs_load = new NDLoad(nullptr, mm_shape_ref, input_type_id);
+    auto add = new BinaryOp(BinaryOpType::kAdd, add_lhs_load, add_rhs_load);
+    auto add_store = new NDStore(add);
+    vec_kernels_.back()->Append(add_lhs_load);
+    vec_kernels_.back()->Append(add_rhs_load);
+    vec_kernels_.back()->Append(add);
+    vec_kernels_.back()->Append(add_store);
+  }
+}
+
 }  // namespace dvm

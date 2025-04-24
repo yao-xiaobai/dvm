@@ -826,7 +826,7 @@ class DisAssembler {
     DumpVal("swizzle", op->swizzle, oss);
     oss << ", ";
     DumpVal("group_num", op->group_num, oss);
-  
+
     if (op->flags & V_CUBE_FLAG_GROUPED_LIST) {
       oss << ", ";
       DumpVal("group_list", reinterpret_cast<void *>(op->gm_group_list), oss);
@@ -923,7 +923,7 @@ class DisAssembler {
     auto offset = vGetBitRange(entry, V_ENTRY_VE_VISIT_OFFSET_OFFSET, V_ENTRY_VE_VISIT_OFFSET_BITS);
     auto visit_code = reinterpret_cast<bcodeptr_t>(bcode + offset * sizeof(uint64_t));
     vVisitMix visit;
-    vVisitMix::Decode(visit_code , visit);
+    vVisitMix::Decode(visit_code, visit);
     vShard2D shard;
     vVisitMix::DecodeShard(visit_code, shard);
     oss << sub_indent << "aiv(sub_tile_num=[" << visit.subtile0 << ", " << visit.subtile1 << "], "
@@ -1097,10 +1097,10 @@ void Code::CombineBind(const Code &code, uint64_t ws_base) {
   }
   if (auto op = code.bind_ops_) {
     for (auto next = op->bind_list_; next != nullptr; next = next->bind_list_) {
-      BindOp(*op, *(op->op));
+      BindOp(*op, *(op->addr_with_offset.addr));
       op = next;
     }
-    BindOp(*op, *(op->op));
+    BindOp(*op, *(op->addr_with_offset.addr));
   }
 }
 
@@ -1112,9 +1112,9 @@ void Code::Combine(const Code &code, uint64_t ws_base) {
 }
 
 void Code::BindOp(RelocAddr &op, const RelocAddr &target) {
-  op.op = &target;
+  op.addr_with_offset.addr = &target;
   for (auto x = bind_ops_; x != nullptr; x = x->bind_list_) {
-    if (x == op.op) {
+    if (x == op.addr_with_offset.addr) {
       InsertBind(x->bind_list_, op);
       return;
     }

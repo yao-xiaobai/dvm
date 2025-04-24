@@ -21,6 +21,8 @@
 #include <vector>
 #include <map>
 #include "kernel.h"
+#include "acl/acl_rt.h"
+#include "hccl/hccl_types.h"
 
 namespace dvm {
 class MixKernel : public VKernel {
@@ -32,6 +34,7 @@ class MixKernel : public VKernel {
   uint64_t CodeGen() override;
   void Dump(std::ostringstream &oss, const std::string &indent) override;
   void SetTuner(CubeTuner *tuner) { tuner_ = tuner; }
+  CubeOp *GetCubeOp() { return cube_op_; }
 
  protected:
   void EmplacePostFusion(NDObject *replaced_node, NDObject *replacing_node);
@@ -261,6 +264,62 @@ class VKernelE : public VKernel {
   WsAllocFunc ws_alloc_;
   void *user_data_;
   friend EagerArea;
+};
+
+class MatMulRSMultiStream;
+class MatMulRSMultiStreamWrap : public CodeWrap {
+ public:
+  MatMulRSMultiStreamWrap(MatMulRSMultiStream *kernel) : kernel_{kernel} {
+    aclrtCreateStream(&comm_stream_);
+    aclrtCreateEvent(&comm_event_);
+    aclrtCreateEvent(&compute_event_);
+  }
+  ~MatMulRSMultiStreamWrap() {
+    aclrtDestroyStream(&comm_stream_);
+    aclrtDestroyEvent(compute_event_);
+    aclrtDestroyEvent(comm_event_);
+  }
+  int LaunchWrap(void *workspace, void *stream) override;
+  bool DasWrap(std::ostringstream &oss) override;
+  // set send recv infomation which is required by HcclBatchSendRecv
+  inline void SetSendRecvInfo(void *workspace);
+
+ private:
+  MatMulRSMultiStream *kernel_;
+  aclrtStream comm_stream_;
+  aclrtStream compute_stream_;
+  aclrtEvent comm_event_;
+  aclrtEvent compute_event_;
+  HcclSendRecvItem info_[2];
+};
+
+class MatMulRSMultiStream : public VKernel {
+ public:
+  MatMulRSMultiStream() : VKernel(KernelType::kMatMulRS), code_wrap_{this} {}
+  ~MatMulRSMultiStream();
+  void Append(NDObject *obj) override;
+  uint64_t CodeGen() override;
+  void Dump(std::ostringstream &oss, const std::string &indent) override;
+  std::vector<MixKernel *> mix_kernels_;
+  std::vector<VKernelS *> vec_kernels_;  // including one clear kernel and several accumulation kernels
+  const Communicator *comm_;
+
+ private:
+  /**
+   * @brief decompose the large kernel into multiple small kernels which are parallelizable with communication
+   * @param shard_num the number of shards of matmul, this parameter always equals to rank size
+   */
+  void DecomposeKernel(size_t shard_num);
+  /**
+   * Bind inputs/outputs address of decomposed kernel to known address
+   */
+  void BindAddress();
+  std::vector<NDObject *> objects_;
+  std::vector<std::vector<int64_t>> shape_manager_;
+  std::vector<ShapeRef *> shape_ref_manager_;
+  std::vector<uint64_t> workspace_offset_;
+  std::vector<uint64_t> io_addr_manager_;
+  MatMulRSMultiStreamWrap code_wrap_;
 };
 }  // namespace dvm
 #endif  // _DVM_X_KERNEL_H_

@@ -421,7 +421,7 @@ class NDObject {
   ObjectType obj_id_;
   DType type_id_;
   int reserved_;
-  int index_;
+  int index_{0};
   int reuse_dep_;
   uint32_t flags_{0};
   uint64_t *insn_;       // when in optimization passes, used to point to the next NDObject
@@ -1081,7 +1081,7 @@ class AllReduceOpBase : public CommOp {
 template <bool is_bf16>
 class AllReduceOp : public AllReduceOpBase {
  public:
-  AllReduceOp(NDObject *input, const Communicator *comm) : AllReduceOpBase(input, comm) {};
+  AllReduceOp(NDObject *input, const Communicator *comm) : AllReduceOpBase(input, comm){};
   void Normalize(std::vector<NDObject *> &run_ops) override;
   int Emit(VectorKernel &k) override;
   int MatmulEmit(VectorKernel &k);  // used when lhs_ is Matmul

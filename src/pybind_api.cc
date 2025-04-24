@@ -98,8 +98,9 @@ std::pair<bool, T> GetScalar(const py::object &obj) {
 }
 
 std::unordered_map<std::string, KernelType> kernel_type_map = {
-  {"", kStaticShape},   {"static", kStaticShape},      {"dyn", kDynShape},        {"mix", kStaticMix},
-  {"dyn_mix", kDynMix}, {"parallel", kStaticParallel}, {"stages", kStaticStages}, {"eager", kEager}};
+  {"", kStaticShape},        {"static", kStaticShape}, {"dyn", kDynShape},
+  {"mix", kStaticMix},       {"dyn_mix", kDynMix},     {"parallel", kStaticParallel},
+  {"stages", kStaticStages}, {"eager", kEager},        {"mm_rs", kMatMulRS}};
 
 void *WsAllocCallback(uint64_t size, void *user_data) {
   void *dev_addr = nullptr;

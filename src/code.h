@@ -27,11 +27,10 @@ namespace dvm {
 
 class VisitCoder {
  public:
-  void AddReloc(uint64_t *pc, uint64_t offset) {
-    rel_relocs_.emplace_back(pc, offset);
-  }
+  void AddReloc(uint64_t *pc, uint64_t offset) { rel_relocs_.emplace_back(pc, offset); }
   void Clear() { rel_relocs_.clear(); }
-  std::vector<std::pair<uint64_t *, uint64_t >> rel_relocs_;
+  std::vector<std::pair<uint64_t *, uint64_t>> rel_relocs_;
+
  protected:
   ~VisitCoder() = default;
 };
@@ -47,10 +46,16 @@ struct RedVisitCoder : public VisitCoder {
 
 class MixVisitCoder : public VisitCoder {};
 
+struct RelocAddr;
+struct RelocAddrwithOffset {
+  const RelocAddr *addr;
+  uint64_t offset;
+};
+
 struct RelocAddr {
-  void Reloc(void *dst) {
+  void Reloc(void *dst, uint64_t offset = 0) {
     if (reloc_) {
-      *reloc_ = reinterpret_cast<uint64_t>(dst);
+      *reloc_ = reinterpret_cast<uint64_t>(reinterpret_cast<uint8_t *>(dst) + offset);
     }
   }
   void Update(uint64_t *insn) { reloc_ = insn; }
@@ -59,7 +64,7 @@ struct RelocAddr {
   union {  // NOTICE: bind after codegen
     void *gm;
     uint64_t ws;
-    const RelocAddr *op;
+    RelocAddrwithOffset addr_with_offset;
     uint64_t data;
   };
   uint64_t *reloc_{nullptr};
@@ -135,14 +140,16 @@ class Code : public CodeWrap {
     UpdateHead(0, V_ENTRY_FLAG_CUBE_MIX, V_ENTRY_TYPE_C);
   }
 
-  void UpdateMix(const MixVisitCoder *visit, uint64_t slice[], uint64_t tail[], uint64_t stride[], uint64_t subtile0, uint64_t subtile1) {
+  void UpdateMix(const MixVisitCoder *visit, uint64_t slice[], uint64_t tail[], uint64_t stride[], uint64_t subtile0,
+                 uint64_t subtile1) {
     target_ = kTargetMix;
     uint64_t *visit_code = reinterpret_cast<uint64_t *>(data_ + data_size_);
     data_size_ += vVisitMix::Encode(visit_code, slice, tail, stride, subtile0, subtile1) * sizeof(uint64_t);
     for (auto &r : visit->rel_relocs_) {
       *(r.first + r.second) |= static_cast<uint64_t>(visit_code - r.first);
     }
-    uint64_t offset = visit_code - reinterpret_cast<uint64_t *>(data_) - (HeadSize() + sizeof(vCubeOp)) / sizeof(uint64_t);
+    uint64_t offset =
+      visit_code - reinterpret_cast<uint64_t *>(data_) - (HeadSize() + sizeof(vCubeOp)) / sizeof(uint64_t);
     uint64_t data =
       g_visit_func_offset[V_VISIT_MIX] << V_ENTRY_VE_VISIT_ID_OFFSET | offset << V_ENTRY_VE_VISIT_OFFSET_OFFSET;
     UpdateHead(data, V_ENTRY_FLAG_CUBE_MIX, V_ENTRY_TYPE_VE);
@@ -178,15 +185,16 @@ class Code : public CodeWrap {
       op->Reloc(static_cast<char *>(workspace) + op->ws);
     }
     for (auto op = bind_ops_; op != nullptr; op = op->bind_list_) {
-      op->Reloc(reinterpret_cast<void *>(*op->op->reloc_));
+      op->Reloc(reinterpret_cast<void *>(*op->addr_with_offset.addr->reloc_), op->addr_with_offset.offset);
     }
   }
   void BindWorkspace(RelocAddr &op, uint64_t offset) {
     op.ws = offset;
     InsertBind(bind_wss_, op);
   }
-  void BindOpFast(RelocAddr &op, const RelocAddr &target) {
-    op.op = &target;
+  void BindOpFast(RelocAddr &op, const RelocAddr &target, uint64_t offset = 0) {
+    op.addr_with_offset.addr = &target;
+    op.addr_with_offset.offset = offset;
     InsertBind(bind_ops_, op);
   }
   void BindOp(RelocAddr &op, const RelocAddr &target);

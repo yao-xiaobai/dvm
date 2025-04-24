@@ -50,6 +50,7 @@ class Tester(Kernel):
             os.environ["DEVICE_ID"] = str(comm.Get_rank())
             os.environ["RANK_SIZE"] = str(comm.Get_size())
         self.comm = comm
+        self.ker_type = ker_type
         dev_id = int(os.getenv("DEVICE_ID"))
         Kernel.__init__(self, dev_id, ker_type)
         self.is_dyn = "dyn" in ker_type
@@ -128,7 +129,7 @@ class Tester(Kernel):
             self.is_codegen = True
 
     def run(self, verbose=False):
-        if not self.is_dyn and verbose:
+        if not self.is_dyn and self.ker_type != "mm_rs" and verbose:
             print("******* before tiling *******")
             print(self.dump())
         self.codegen()

@@ -46,6 +46,7 @@ class Communicator {
   uint8_t *GetPeerMemPtr(size_t i) const { return peer_mem_[i % rank_size_]; };
   const int GetRankId() const { return rank_id_; }
   const int GetRankSize() const { return rank_size_; }
+  HcclComm GetHcclComm() const { return hccl_comm_; }
 
  private:
   /**
