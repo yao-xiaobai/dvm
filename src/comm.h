@@ -20,7 +20,10 @@
 #include <vector>
 
 #include "isa.h"
+#ifndef VK_SIM_MODEL
 #include "acl/acl_rt.h"
+#include "hccl/hccl_types.h"
+#endif
 
 namespace dvm {
 constexpr size_t MAX_RANK_SIZE = 8;
@@ -30,7 +33,13 @@ class SocketChannel;
 
 class Communicator {
  public:
-  Communicator(int rank_id, int rank_size);
+  /**
+   * @brief constructor of dvm communicator
+   * @param rank_id
+   * @param rank_size
+   * @param hccl_comm communicator of hccl. If this argument is nullptr, then a new communicator should be created
+   */
+  Communicator(int rank_id, int rank_size, HcclComm hccl_comm = nullptr);
   ~Communicator();
   bool Init();
 
@@ -84,8 +93,11 @@ class Communicator {
   bool inited_;
   int rank_id_;    // global rank id
   int rank_size_;  // global rank size
+  HcclComm hccl_comm_{nullptr};
+  bool owns_hccl_comm_{false};
+  HcclRootInfo root_info_;
   static int communicator_id_;
-  int dev_id_;                                    // local device id
+  int dev_id_{-1};                                // local device id
   aclrtDrvMemHandle physical_mem_handle_;         // physical memory handle of current device
   uint8_t *peer_mem_[MAX_RANK_SIZE] = {};         // virtual memory addr of peer memory
   uint64_t peer_mem_handle_[MAX_RANK_SIZE] = {};  // shareable memory handle of peer memory

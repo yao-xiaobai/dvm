@@ -16,7 +16,7 @@ LD_FLAGS = -L${ASCEND_PATH}/latest/toolkit/tools/simulator/Ascend$(sim)/lib -lru
 CFLGAS += -DVK_SIM_MODEL
 CCE_FLGAS_C220 += -g
 else
-LD_FLAGS = -L${ASCEND_PATH}/latest/lib64 -lascendcl
+LD_FLAGS = -L${ASCEND_PATH}/latest/lib64 -lascendcl -lhccl
 endif
 
 ifneq ($(asan),)
