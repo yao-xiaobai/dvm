@@ -2353,7 +2353,9 @@ void GmmOp::CodeGen(vCubeOp *op, CubeTuner *tuner) {
   batch_c0_ = 1;
   batch_c1_ = 1;
   op->batch_cast = 0;
-  op->flags |= V_CUBE_FLAG_GROUPED_LIST;
+  if (group_type_ == kSplit_M) {
+    op->flags |= V_CUBE_FLAG_GROUP_M;
+  }
   if (group_type_ == kSplit_K) {
     op->flags |= V_CUBE_FLAG_GROUP_K;
   }

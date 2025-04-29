@@ -827,7 +827,7 @@ class DisAssembler {
     oss << ", ";
     DumpVal("group_num", op->group_num, oss);
   
-    if (op->flags & V_CUBE_FLAG_GROUPED_LIST) {
+    if (op->flags & V_CUBE_FLAG_GROUP_M || op->flags & V_CUBE_FLAG_GROUP_K) {
       oss << ", ";
       DumpVal("group_list", reinterpret_cast<void *>(op->gm_group_list), oss);
       oss << ", ";

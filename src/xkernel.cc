@@ -300,7 +300,7 @@ uint64_t MixKernel::AlignCodeGen() {
   if (cube_code->flags & V_CUBE_FLAG_WITH_BIAS) {
     static_cast<NDAccess *>(cube_op_->bias_)->addr_.Update(&cube_code->gm_bias);
   }
-  if (cube_code->flags & V_CUBE_FLAG_GROUPED_LIST) {
+  if (cube_code->flags & V_CUBE_FLAG_GROUP_M || cube_code->flags & V_CUBE_FLAG_GROUP_K) {
     static_cast<NDAccess *>(static_cast<GmmOp *>(cube_op_)->group_list_)->addr_.Update(&cube_code->gm_group_list);
   }
   cube_op_->output_->addr_.Update(&cube_code->gm_c);
@@ -822,7 +822,7 @@ class EagerVector : public VectorKernel {
 
   vCubeOp *CodeGenMix(CubeOp *mm) {
     size_t head_reserve = code_.HeadSize() + sizeof(vCubeOp);
-    size_t post_reserve = ReserveCodeSize(); // TODO: visit size
+    size_t post_reserve = ReserveCodeSize();  // TODO: visit size
     code_.Alloc(head_reserve + post_reserve);
     vCubeOp *cube_code = reinterpret_cast<vCubeOp *>(code_.data_ + code_.HeadSize());
     mm->CodeGen(cube_code, System::Instance().lazy_tuner_);

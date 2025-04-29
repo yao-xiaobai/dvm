@@ -409,6 +409,9 @@ class MatMul {
 
   // Compute global memory offset of matrix A and B based on batch idx of matrix C
   __force_inline__ __aicore__ void ComputeOffset(uint64_t c_idx, uint64_t &offset_a, uint64_t &offset_b) {
+    if (flags & V_CUBE_FLAG_GROUP_K) {
+      c_idx = 0;
+    }
     uint64_t a_idx = c_idx;
     uint64_t b_idx = c_idx;
     if (batch_cast) {
@@ -456,7 +459,8 @@ class TileVisitor {
     swizzle_ = op->swizzle;
     gm_msg_ = reinterpret_cast<__gm__ vMixGroupMsg *>(op->gm_pos + sizeof(vMixGroupMsg) * block_idx);
     pos_last_ = pos_ = INVALID_TILE_POS;
-    if (m.flags & V_CUBE_FLAG_GROUPED_LIST) {
+    gm_c_offfset_ = 0;
+    if (m.flags & V_CUBE_FLAG_GROUP_M || m.flags & V_CUBE_FLAG_GROUP_K) {
       group_info_ = op->group_list_size << V_GMM_G_SIZE_OFFSET;
       gm_group_list_ = reinterpret_cast<__gm__ int64_t *>(op->gm_group_list);
       tile_loop_ = block_idx;
@@ -480,8 +484,8 @@ class TileVisitor {
         m.gm_b += m.kb_align * m.n_align;
         m.gm_bias += m.n_real * m.BiasTypeSize();
       }
-      if (!(m.flags & V_CUBE_FLAG_PINGPONG_STORE)) {
-        m.gm_c += m.m_real * m.n_real * (m.flags & V_CUBE_FLAG_OUT_FP32 ? 2 : 1);
+      if (!(m.flags & V_CUBE_FLAG_PINGPONG_STORE) && m.flags & V_CUBE_FLAG_GROUP_M) {
+        gm_c_offfset_ += m.m_real * m.n_real;
       }
       group_info_ += (m.m_loop * m.n_loop) << V_GMM_BLOCK_OFF_OFFSET;
     }
@@ -498,17 +502,12 @@ class TileVisitor {
       m.m_loop = CeilDiv(m.m_real, m.m0);
     }
     gm_group_list_++;
-    pos_last_ = pos_ = INVALID_TILE_POS;
     tile_loop_ += (m.m_loop * m.n_loop) << 32;
   }
 
   __force_inline__ __aicore__ bool Forward(M &m) {
     if ((m.flags & V_CUBE_FLAG_GROUP_SET) && pos_ != INVALID_TILE_POS) {
-      uint64_t pos = pos_;
-      if (m.flags & V_CUBE_FLAG_GROUPED_LIST) { // NOTICE: only for splik-k mode
-        pos += (BlockIdxOffset() / (m.m_loop * m.n_loop)) << V_MM_POS_C_OFFSET;
-      }
-      gm_msg_->pos[m.flags & V_PINGPONG_FLAG_GROUP_MSG ? 1 : 0] = pos;
+      gm_msg_->pos[m.flags & V_PINGPONG_FLAG_GROUP_MSG ? 1 : 0] = pos_;
       m.flags ^= V_PINGPONG_FLAG_GROUP_MSG;
       dcci(gm_msg_, 0);
       set_flag(PIPE_S, PIPE_FIX, EVENT_ID0);
@@ -519,25 +518,26 @@ class TileVisitor {
         wait_flag_dev(1);
       }
     }
-    while (GroupListSize() > 0 && !HasNext()) {
-      UpdateGmm<false>(m);
-      UpdateNext(m);
-    }
     if (!HasNext()) {
       return false;
     }
     pos_last_ = pos_;
     pos_ = pos_next_;
     tile_loop_ += block_num;
-    UpdateNext(m);
     return true;
   }
 
-  __aicore__ void UpdateNext(const M &m) {
+  __force_inline__ __aicore__ void UpdateNext(M &m) {
     uint64_t tile_idx = vGetBitRange(tile_loop_, 0, 32);
     uint64_t tile_num = vGetBitRange(tile_loop_, 32, 32);
+    while (GroupListSize() > 0 && tile_idx >= tile_num) {
+      UpdateGmm<false>(m);
+      tile_num = vGetBitRange(tile_loop_, 32, 32);
+    }
     if (tile_idx < tile_num) {
-      tile_idx -= BlockIdxOffset();
+      if (m.flags & V_CUBE_FLAG_GROUP_M) {
+        tile_idx -= BlockIdxOffset();
+      }
       uint64_t core_loop = m.m_loop * m.n_loop;
       uint64_t cidx = tile_idx / core_loop;
       tile_idx -= cidx * core_loop;
@@ -579,6 +579,7 @@ class TileVisitor {
   __gm__ vMixGroupMsg *gm_msg_;
   __gm__ int64_t *__restrict__ gm_group_list_;
   uint64_t group_info_;
+  uint64_t gm_c_offfset_;
 };
 
 template <typename T>
@@ -618,7 +619,8 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
     uint64_t cidx = visit.CurC();
     uint64_t midx = visit.CurM();
     uint64_t nidx = visit.CurN();
-    uint64_t batch_offset = cidx * mat.m_real * mat.n_real;
+    uint64_t batch_offset = cidx * mat.m_real * mat.n_real + visit.gm_c_offfset_;
+    uint64_t cur_k_loop = mat.k_loop;
     uint64_t offset_a, offset_b;
     mat.ComputeOffset(cidx, offset_a, offset_b);
     uint64_t m_actual = (midx == (mat.m_loop - 1)) ? (mat.m_real - midx * mat.m0) : mat.m0;
@@ -641,7 +643,7 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
       set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID5);
     }
     uint64_t shuffle_k = mat.shuffle_k;
-    for (uint64_t k = 0; k < mat.k_loop; ++k) {
+    for (uint64_t k = 0; k < cur_k_loop; ++k) {
       uint64_t k_actual = (shuffle_k == mat.k_loop - 1) ? (mat.k_real - shuffle_k * mat.k0) : mat.k0;
       uint64_t k_round = RoundUp(k_actual, BLOCK_SIZE);
       uint64_t k_part_loop = CeilDiv(k_actual, mat.k0_part_len);
@@ -662,16 +664,17 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
         wait_flag(PIPE_MTE1, PIPE_MTE2, event_id_next + 2);
         mat.LoadB(n_l1b, mat.gm_b + offset_b, shuffle_k, nidx, k_actual_next, n_actual);
         set_flag(PIPE_MTE2, PIPE_MTE1, event_id_next + 2);
-      } else if (visit.HasNext()) {
+      } else if (visit.UpdateNext(mat); visit.HasNext()) {
         uint64_t n_cidx = visit.NextC();
         uint64_t n_midx = visit.NextM();
         uint64_t n_nidx = visit.NextN();
         mat.ComputeOffset(n_cidx, offset_a, offset_b);
         uint64_t m_actual_next = (n_midx == (mat.m_loop - 1)) ? (mat.m_real - n_midx * mat.m0) : mat.m0;
         uint64_t n_actual_next = (n_nidx == (mat.n_loop - 1)) ? (mat.n_real - n_nidx * mat.n0) : mat.n0;
+     
         bool load_a_flag = false;
         bool load_b_flag = false;
-        if (mat.k_loop == 1 && visit.HasLast()) {
+        if (mat.k_loop == 1 && visit.HasLast() && !(mat.flags & V_CUBE_FLAG_GROUP_K)) {
           uint64_t c_idx_n_last = visit.LastC();
           uint64_t last_offset_a, last_offset_b;
           mat.ComputeOffset(c_idx_n_last, last_offset_a, last_offset_b);
@@ -714,7 +717,7 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
         wait_flag(PIPE_MTE1, PIPE_M, mte1_mad_event_id);
         bool init_c = (k == 0 && k_part_idx == 0);
         uint8_t unit_flag = 0b10;  // do not allow reading from L0C
-        if (k == mat.k_loop - 1 && k_part_idx == k_part_loop - 1) {
+        if (k == cur_k_loop - 1 && k_part_idx == k_part_loop - 1) {
           unit_flag = 0b11;  // allow reading from L0C
         }
         if ((mat.flags & V_CUBE_FLAG_WITH_BIAS) && init_c) {

@@ -1349,7 +1349,7 @@ struct vStoreAG {
 #define V_CUBE_FLAG_WITH_BIAS (1ul << 10)
 #define V_CUBE_FLAG_BIAS_FP16 (1ul << 11)
 #define V_CUBE_FLAG_PEER_STORE (1ul << 12)
-#define V_CUBE_FLAG_GROUPED_LIST (1ul << 13)
+#define V_CUBE_FLAG_GROUP_M (1ul << 13)
 #define V_CUBE_FLAG_GROUP_K (1ul << 14)
 #define V_CUBE_FLAG_DTYPE_OFFSET 30  // [30, 31]
 
