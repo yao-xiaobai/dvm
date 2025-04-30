@@ -121,6 +121,7 @@ class KernelPy {
   py::object DisAssemble();
   py::object DumpGraph();
   py::object Perf();
+  py::object Msprof(const std::string &path, int64_t test_num);
 
   static void SetDeterm(bool enable) { SetDeterministic(enable); }
   static void SetTuning(bool enable) { SetOnlineTuning(enable); }

@@ -25,12 +25,43 @@
 #include "pybind11/pybind11.h"
 #include "pybind11/stl.h"
 #include "acl/acl_rt.h"
+#include "acl/acl_prof.h"
 #include "hccl/hccl.h"
 #include "kernel.h"
 #include "pybind_api.h"
+#include "msprof.h"
 
 namespace dvm {
 namespace {
+const size_t TEST_NUM = 10;
+
+class ProfileMgr {
+ public:
+  ProfileMgr() = default;
+  ~ProfileMgr() = default;
+  void ProfStart(const std::string &path) {
+    aclprofInit(path.c_str(), path.length());
+    int32_t device_id;
+    aclrtGetDevice(&device_id);
+    uint32_t device_list[1] = {static_cast<uint32_t>(device_id)};
+    uint32_t device_num = 1;
+    uint64_t mask =
+      ACL_PROF_ACL_API | ACL_PROF_AICORE_METRICS | ACL_PROF_TASK_TIME | ACL_PROF_TRAINING_TRACE | ACL_PROF_AICPU;
+    acl_config_ = aclprofCreateConfig(device_list, device_num, ACL_AICORE_ARITHMETIC_UTILIZATION, nullptr, mask);
+
+    aclprofStart(acl_config_);
+  }
+
+  void ProfStop() {
+    aclprofStop(acl_config_);
+    aclprofDestroyConfig(acl_config_);
+    aclprofFinalize();
+  }
+
+ private:
+  aclprofConfig *acl_config_;
+};
+
 inline void F32ToBF16(float *input, uint16_t *output, uint32_t size) {
   while (size-- != 0) {
     *output++ = BFloat16(*input++).int_value();
@@ -81,6 +112,12 @@ std::pair<bool, T> GetScalar(const py::object &obj) {
     return {true, py::cast<T>(obj)};
   }
   return {false, (T)0};
+}
+
+inline void ResetStoreMemory(const std::vector<KernelPy::StoreInfo> &stores) {
+  for (auto &info : stores) {
+    ERROR_CHECK(aclrtMemcpy(info.dev, info.size, info.host, info.size, ACL_MEMCPY_HOST_TO_DEVICE));
+  }
 }
 
 static std::unordered_map<std::string, ReduceOpType> reduce_map = {
@@ -504,7 +541,8 @@ py::object KernelPy::Load(const py::object &shape, const std::string &type) {
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
-py::object KernelPy::ViewLoad(const py::object &shape, const py::object &stride, int64_t offset, const std::string &type) {
+py::object KernelPy::ViewLoad(const py::object &shape, const py::object &stride, int64_t offset,
+                              const std::string &type) {
   auto &info = loads_.emplace_back();
   info.shape = GetVector(shape);
   auto shape_ref = shape_.emplace_back(new ShapeRef(info.shape));
@@ -770,40 +808,62 @@ void KernelPy::DryRun(int core_idx, bool cube_core) {
 }
 
 py::object KernelPy::Perf() {
-#define TEST_NUM 10
   // warm up
   if (kernel_.GetImpl()->KType() != kEager) {
     PrepareIO();
   }
   runner_->Run(kernel_, workspace_, true);
-  float min_us = 1e6;
-  float max_us = 0.0f;
-  float total_us = 0.0f;
-  aclrtEvent start, end;
-  ERROR_CHECK(aclrtCreateEvent(&start));
-  ERROR_CHECK(aclrtCreateEvent(&end));
-  for (int i = 0; i < TEST_NUM; i++) {
-    for (auto &info : stores_) {
-      ERROR_CHECK(aclrtMemcpy(info.dev, info.size, info.host, info.size, ACL_MEMCPY_HOST_TO_DEVICE));
-    }
-    ERROR_CHECK(aclrtRecordEvent(start, nullptr));
+  TimeProfiler profiler;
+  for (size_t i = 0; i < TEST_NUM; i++) {
+    ResetStoreMemory(stores_);
+    profiler.RecordStart();
     runner_->Run(kernel_, workspace_, false);
-    ERROR_CHECK(aclrtRecordEvent(end, nullptr));
-    ERROR_CHECK(aclrtSynchronizeStream(nullptr));
-    float time_us = 0.0f;
-    ERROR_CHECK(aclrtEventElapsedTime(&time_us, start, end));
-    time_us *= 1000.0;
-    if (time_us < min_us) {
-      min_us = time_us;
-    }
-    if (time_us > max_us) {
-      max_us = time_us;
-    }
-    total_us += time_us;
+    profiler.RecordEnd();
   }
-  ERROR_CHECK(aclrtDestroyEvent(start));
-  ERROR_CHECK(aclrtDestroyEvent(end));
+  auto [min_us, max_us, total_us] = profiler.GetResult();
   return py::make_tuple(py::float_(min_us), py::float_(max_us), py::float_(total_us / float(TEST_NUM)));
+}
+
+py::object KernelPy::Msprof(const std::string &path, int64_t test_num) {
+  ProfileMgr mgr;
+  if (kernel_.GetImpl()->KType() == kEager) {
+    runner_->Run(kernel_, workspace_, true);
+    mgr.ProfStart(path);
+    while (test_num--) {
+      ResetStoreMemory(stores_);
+      kernel_.EagerMsprofLaunch(nullptr);
+    }
+  } else {
+    PrepareIO();
+    runner_->Run(kernel_, workspace_, true);
+    mgr.ProfStart(path);
+    constexpr const char *kTempFusionOp = "TempFusionOp";
+    RelocTable reloc_table;
+    std::vector<void *> inputs_addr;
+    std::vector<void *> outputs_addr;
+    std::vector<NDObject *> inputs;
+    std::vector<NDObject *> outputs;
+    for (auto &info : loads_) {
+      inputs_addr.emplace_back(info.dev);
+      inputs.emplace_back(info.op);
+    }
+    for (auto &info : stores_) {
+      outputs_addr.emplace_back(info.dev);
+      outputs.emplace_back(info.op);
+    }
+    reloc_table.inputs = inputs.data();
+    reloc_table.outputs = outputs.data();
+    reloc_table.inputs_size = inputs.size();
+    reloc_table.outputs_size = outputs.size();
+    while (test_num--) {
+      ResetStoreMemory(stores_);
+      ERROR_CHECK(kernel_.MsprofLaunch(kTempFusionOp, kTempFusionOp, reloc_table, inputs_addr.data(),
+                                       outputs_addr.data(), workspace_, nullptr));
+    }
+  }
+  aclrtSynchronizeStream(nullptr);
+  mgr.ProfStop();
+  return py::none();
 }
 
 void KernelPy::Input(const py::object &load, const py::object &array) {
@@ -1019,6 +1079,7 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("das", &KernelPy::DisAssemble, "disassemble code")
     .def("dump", &KernelPy::DumpGraph, "dump graph")
     .def("perf", &KernelPy::Perf, "perf test")
+    .def("msprof", &KernelPy::Msprof, "perf test")
     .def("run", &KernelPy::Run, "run kernel")
     .def("dry_run", &KernelPy::DryRun, "dry run vm")
     .def_static("init_comm", &KernelPy::InitComm, "init communicatior")

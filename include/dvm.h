@@ -94,7 +94,7 @@ enum KernelType {
 
 class NDObject;
 class VKernel;
-class MsProfHelper;
+class MsprofHelper;
 class Communicator;
 
 struct ShapeRef {
@@ -227,13 +227,13 @@ class Kernel {
   void Infer();
   int Launch(void *workspace, void *stream);
   int Launch(const RelocTable &reloc_table, void **inputs, void **outputs, void *workspace, void *stream);
-  int MsProfLaunch(const char *op_name, const char *op_fullname, const RelocTable &reloc_table, void **inputs,
+  int MsprofLaunch(const char *op_name, const char *op_fullname, const RelocTable &reloc_table, void **inputs,
                    void **outputs, void *workspace, void *stream);
 
   void EagerReset(WsAllocFunc ws_alloc, void *user_data);
   void EagerCodeGen(const RelocEntry *reloc_table, size_t reloc_size);
   int EagerLaunch(void *stream);
-  int EagerMsProfLaunch(void *stream);
+  int EagerMsprofLaunch(void *stream);
   void EagerClear();
 
   ShapeRef *GetShape(NDObject *op) const;
@@ -246,7 +246,7 @@ class Kernel {
 
  protected:
   VKernel *kernel_;
-  MsProfHelper *msprof_helper_;
+  MsprofHelper *msprof_helper_;
 };
 
 void SetDeterministic(bool enable);

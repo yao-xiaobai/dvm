@@ -15,6 +15,8 @@
 
 import os
 import sys
+import subprocess
+import csv
 import inspect
 import numpy as np
 from ._dvm_py import Kernel, ShapeRef
@@ -91,7 +93,7 @@ class Tester(Kernel):
             return Kernel.view_load(self, shape, stride, arr_dtype)
         dtype = str(arr_dtype.dtype)
         if real_dtype:
-            assert(real_dtype == "bfloat16")
+            assert (real_dtype == "bfloat16")
             arr_dtype = Kernel.convert_to_bf16(self, arr_dtype)
             dtype = real_dtype
         op = Kernel.view_load(self, shape, stride, offset, dtype)
@@ -235,6 +237,40 @@ class Tester(Kernel):
     def dry_run(self, core_id = 0, is_cube = False):
         self.codegen()
         Kernel.dry_run(self, core_id, is_cube)
+
+    def run_msprof(self, path, test_num = 10):
+        self.codegen()
+        self.msprof(path, test_num)
+        if not os.path.isdir(path):
+            print(f"Invalid directory: {path}")
+            return
+        subprocess.run(
+            ["msprof", f"--export=on", f"--output={path}"],
+            check=True,
+            stdout=subprocess.DEVNULL
+        )
+        output_lines = []
+        for folder_name in sorted(os.listdir(path)):
+            folder_path = os.path.join(path, folder_name)
+            if os.path.isdir(folder_path) and "PROF" in folder_name:
+                profiler_dir = os.path.join(
+                    folder_path, "mindstudio_profiler_output")
+                if os.path.isdir(profiler_dir):
+                    for file_name in sorted(os.listdir(profiler_dir)):
+                        file_path = os.path.join(profiler_dir, file_name)
+                        if (os.path.isfile(file_path) and
+                            "op_statistic" in file_name and
+                                file_name.lower().endswith(".csv")):
+                            with open(file_path, "r", encoding="utf-8", newline="") as f:
+                                reader = list(csv.reader(f))
+                            col_widths = [max(len(cell) for cell in col)
+                                          for col in zip(*reader)]
+                            table = "\n".join(
+                                " | ".join(cell.ljust(width) for cell, width in zip(row, col_widths))
+                                for row in reader
+                            )
+                            output_lines.append(f"\n===== {file_path} =====\n{table}")
+        return "\n\n".join(output_lines)
 
     def set_passes(self, *pass_names):
         self.passes = []

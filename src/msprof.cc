@@ -46,13 +46,13 @@ constexpr uint32_t kTensorInfoBytesWithCap = 56U;
 namespace dvm {
 const TensorDtypeMs MAP_DTYPE_TO_MSDTYPE[DType::kTypeEnd + 1] = {BOOL_,  FLOAT16_, DT_BF16,         FLOAT32_,
                                                                  INT32_, INT64_,   NUMBER_TYPE_END_};
-class MsProfHolder {
+class MsprofHolder {
  public:
-  MsProfHolder();
-  ~MsProfHolder() = default;
+  MsprofHolder();
+  ~MsprofHolder() = default;
 
-  static MsProfHolder &Instance() {
-    static MsProfHolder instance;
+  static MsprofHolder &Instance() {
+    static MsprofHolder instance;
     return instance;
   }
   uint64_t (*msprof_sys_cycle_time_)();
@@ -62,7 +62,7 @@ class MsProfHolder {
   int32_t (*msprof_report_additional_info_)(uint32_t agingFlag, const VOID_PTR data, uint32_t length);
 };
 
-MsProfHolder::MsProfHolder() {
+MsprofHolder::MsprofHolder() {
   void *handle = dlopen("libprofapi.so", RTLD_LAZY | RTLD_LOCAL);
   EXCEPTION_IF(handle == nullptr, "Load libprofapi.so failed");
   msprof_sys_cycle_time_ = reinterpret_cast<uint64_t (*)()>(dlsym(handle, "MsprofSysCycleTime"));
@@ -89,11 +89,11 @@ void InitLaunchApi(const uint64_t name_hash, MsprofApi *api) {
   api->itemId = name_hash;
 }
 uint64_t GetMsprofHashId(const char *info) {
-  uint64_t hash_id = MsProfHolder::Instance().msprof_get_hash_id_(info, strlen(info));
+  uint64_t hash_id = MsprofHolder::Instance().msprof_get_hash_id_(info, strlen(info));
   return hash_id;
 }
 
-void MsProfHelper::BuildSingleTensorInfo(const uint64_t opName_hash_id, const size_t index_begin,
+void MsprofHelper::BuildSingleTensorInfo(const uint64_t opName_hash_id, const size_t index_begin,
                                          const size_t index_end, TensorInfoWrapper *tensor_info_wrapper) {
   auto &tensor_info = tensor_info_wrapper->tensor_info;
   tensor_info.type = MSPROF_REPORT_NODE_TENSOR_INFO_TYPE;
@@ -117,7 +117,7 @@ void MsProfHelper::BuildSingleTensorInfo(const uint64_t opName_hash_id, const si
   }
 }
 
-void MsProfHelper::UpdateTensorShape(const size_t index_begin, const size_t index_end,
+void MsprofHelper::UpdateTensorShape(const size_t index_begin, const size_t index_end,
                                      TensorInfoWrapper *tensor_info_wrapper) {
   auto prof_tensor_data = reinterpret_cast<MsprofTensorInfo *>(tensor_info_wrapper->tensor_info.data);
   for (size_t tensor_index = index_begin; tensor_index < index_end; tensor_index++) {
@@ -129,7 +129,7 @@ void MsProfHelper::UpdateTensorShape(const size_t index_begin, const size_t inde
   }
 }
 
-void MsProfHelper::InitReportNode() {
+void MsprofHelper::InitReportNode() {
   MsprofCompactInfo &basic_info = addition_info_.node_basic_info;
   basic_info.level = MSPROF_REPORT_NODE_LEVEL;
   basic_info.type = MSPROF_REPORT_NODE_BASIC_INFO_TYPE;
@@ -155,7 +155,7 @@ void MsProfHelper::InitReportNode() {
   InitLaunchApi(opName_hash_id, &addition_info_.api);
 }
 
-void MsProfHelper::UpdateReportNode(uint32_t block_dim) {
+void MsprofHelper::UpdateReportNode(uint32_t block_dim) {
   addition_info_.node_basic_info.data.nodeBasicInfo.blockDim = block_dim;
   size_t total_size = info_.input_size + info_.output_size;
   for (size_t i = 0U; i < total_size; i += MSPROF_GE_TENSOR_DATA_NUM) {
@@ -164,8 +164,8 @@ void MsProfHelper::UpdateReportNode(uint32_t block_dim) {
   }
 }
 
-void MsProfHelper::Update(uint32_t kernel_target) {
-  addition_info_.api.beginTime = MsProfHolder::Instance().msprof_sys_cycle_time_();
+void MsprofHelper::Update(uint32_t kernel_target) {
+  addition_info_.api.beginTime = MsprofHolder::Instance().msprof_sys_cycle_time_();
   auto &prof_node_basic_info = addition_info_.node_basic_info.data.nodeBasicInfo;
   if (kernel_target == Code::kTargetCube) {
     prof_node_basic_info.taskType = static_cast<uint32_t>(TaskInfoTaskType::TASK_TYPE_AI_CORE);
@@ -176,33 +176,58 @@ void MsProfHelper::Update(uint32_t kernel_target) {
   }
 }
 
-void MsProfHelper::ReportTask() {
-  const uint64_t prof_time = MsProfHolder::Instance().msprof_sys_cycle_time_();
+void MsprofHelper::ReportTask() {
+  const uint64_t prof_time = MsprofHolder::Instance().msprof_sys_cycle_time_();
   addition_info_.node_basic_info.timeStamp = prof_time;
   auto tid = syscall(SYS_gettid);
   addition_info_.node_basic_info.threadId = static_cast<uint32_t>(tid);
 
-  auto compact_ret = MsProfHolder::Instance().msprof_report_compact_info_(false, &addition_info_.node_basic_info,
+  auto compact_ret = MsprofHolder::Instance().msprof_report_compact_info_(false, &addition_info_.node_basic_info,
                                                                           sizeof(MsprofCompactInfo));
   EXCEPTION_IF(compact_ret != MSPROF_ERROR_NONE, "MsprofReportCompactInfo failed.");
   if (addition_info_.node_basic_info.data.nodeBasicInfo.taskType ==
       static_cast<uint32_t>(TaskInfoTaskType::TASK_TYPE_MIX_AIC)) {
     addition_info_.context_id_info.threadId = static_cast<uint32_t>(tid);
     addition_info_.context_id_info.timeStamp = prof_time;
-    auto context_ret = MsProfHolder::Instance().msprof_report_additional_info_(false, &addition_info_.context_id_info,
+    auto context_ret = MsprofHolder::Instance().msprof_report_additional_info_(false, &addition_info_.context_id_info,
                                                                                sizeof(MsprofAdditionalInfo));
     EXCEPTION_IF(context_ret != MSPROF_ERROR_NONE, "MsprofReportAdditionalInfo failed.");
   }
   for (auto &tensor_info_wrapper : addition_info_.tensor_info_wrappers) {
     tensor_info_wrapper.tensor_info.timeStamp = prof_time;
     tensor_info_wrapper.tensor_info.threadId = static_cast<uint32_t>(tid);
-    auto addition_ret = MsProfHolder::Instance().msprof_report_additional_info_(false, &tensor_info_wrapper.tensor_info,
+    auto addition_ret = MsprofHolder::Instance().msprof_report_additional_info_(false, &tensor_info_wrapper.tensor_info,
                                                                                 sizeof(MsprofAdditionalInfo));
     EXCEPTION_IF(addition_ret != MSPROF_ERROR_NONE, "MsprofReportAdditionalInfo failed.");
   }
   addition_info_.api.endTime = prof_time;
   addition_info_.api.threadId = static_cast<uint32_t>(tid);
-  auto api_ret = MsProfHolder::Instance().msprof_report_api_(false, &addition_info_.api);
+  auto api_ret = MsprofHolder::Instance().msprof_report_api_(false, &addition_info_.api);
   EXCEPTION_IF(api_ret != MSPROF_ERROR_NONE, "MsprofReportAdditionalInfo failed.");
 }
+
+TimeProfiler::TimeProfiler() : min_us_(1e6), max_us_(0.0f), total_us_(0.0f) {
+  ERROR_CHECK(aclrtCreateEvent(&start_));
+  ERROR_CHECK(aclrtCreateEvent(&end_));
+}
+
+TimeProfiler::~TimeProfiler() {
+  ERROR_CHECK(aclrtDestroyEvent(start_));
+  ERROR_CHECK(aclrtDestroyEvent(end_));
+}
+
+void TimeProfiler::RecordStart() { ERROR_CHECK(aclrtRecordEvent(start_, nullptr)); }
+
+void TimeProfiler::RecordEnd() {
+  ERROR_CHECK(aclrtRecordEvent(end_, nullptr));
+  ERROR_CHECK(aclrtSynchronizeStream(nullptr));
+  float time_us = 0.0f;
+  ERROR_CHECK(aclrtEventElapsedTime(&time_us, start_, end_));
+  time_us *= 1000.0;
+  min_us_ = std::min(min_us_, time_us);
+  max_us_ = std::max(max_us_, time_us);
+  total_us_ += time_us;
+}
+
+std::tuple<float, float, float> TimeProfiler::GetResult() { return std::make_tuple(min_us_, max_us_, total_us_); }
 }  // namespace dvm

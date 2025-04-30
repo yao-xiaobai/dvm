@@ -18,6 +18,7 @@
 #include <iostream>
 #include "acl/acl_rt.h"
 #include "tuning.h"
+#include "msprof.h"
 #include "xkernel.h"
 #include "ops.h"
 
@@ -152,31 +153,14 @@ void OnlineCubeTuner::Tuning(TuneData &td, const TuningInfo &parameter) {
   ManualCubeTuner tuner(parameter);
   static_cast<MixKernel *>(td.kernel.GetImpl())->SetTuner(&tuner);
   td.kernel.CodeGen();
-  float min_us = 1e6;
-  float max_us = 0.0f;
-  float total_us = 0.0f;
-  aclrtEvent start, end;
-  ERROR_CHECK(aclrtCreateEvent(&start));
-  ERROR_CHECK(aclrtCreateEvent(&end));
+  TimeProfiler profiler;
   uint32_t test_num = 10;
   for (uint32_t i = 0; i < test_num; i++) {
-    ERROR_CHECK(aclrtRecordEvent(start, nullptr));
+    profiler.RecordStart();
     ERROR_CHECK(td.kernel.Launch(nullptr, nullptr));
-    ERROR_CHECK(aclrtRecordEvent(end, nullptr));
-    ERROR_CHECK(aclrtSynchronizeStream(nullptr));
-    float time_us = 0.0f;
-    ERROR_CHECK(aclrtEventElapsedTime(&time_us, start, end));
-    time_us *= 1000.0;
-    if (time_us < min_us) {
-      min_us = time_us;
-    }
-    if (time_us > max_us) {
-      max_us = time_us;
-    }
-    total_us += time_us;
+    profiler.RecordEnd();
   }
-  ERROR_CHECK(aclrtDestroyEvent(start));
-  ERROR_CHECK(aclrtDestroyEvent(end));
+  auto [min_us, max_us, total_us] = profiler.GetResult();
   auto mean_time = (total_us - min_us - max_us) / (test_num - 2);
   if (mean_time < td.best_time) {
     td.best_time = mean_time;
