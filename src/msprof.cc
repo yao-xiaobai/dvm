@@ -20,11 +20,14 @@
 #include <cstring>
 #include <unistd.h>
 #include <sys/syscall.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #include "kernel.h"
 #include "msprof.h"
 
 using ShapeVector = std::vector<int64_t>;
 
+namespace {
 // GE task info task_type
 enum class TaskInfoTaskType {
   TASK_TYPE_AI_CORE = 0,
@@ -44,6 +47,133 @@ enum class TaskInfoTaskType {
 constexpr uint32_t kTensorInfoBytes = 44UL;
 constexpr uint32_t kTensorInfoBytesWithCap = 56U;
 
+bool is_directory(const std::string &path) {
+  struct stat info;
+  if (stat(path.c_str(), &info) != 0) {
+    return false;  // stat failed
+  }
+  return (info.st_mode & S_IFDIR) != 0;  // Check if it's a directory
+}
+
+bool is_regular_file(const std::string &path) {
+  struct stat info;
+  if (stat(path.c_str(), &info) != 0) {
+    return false;  // stat failed
+  }
+  return (info.st_mode & S_IFREG) != 0;  // Check if it's a regular file
+}
+
+bool exists(const std::string &path) {
+  struct stat buffer;
+  return (stat(path.c_str(), &buffer) == 0);  // Check if path exists
+}
+
+float extractAvgUsFromCsv(const std::string &baseFolderPath) {
+  std::string targetFolderPrefix = "PROF";
+  std::string csvFilePath;
+
+  DIR *dir = opendir(baseFolderPath.c_str());
+  if (dir == nullptr) {
+    std::cerr << "Failed to open directory: " << strerror(errno) << std::endl;
+    return -1.0f;  // Error condition
+  }
+
+  struct dirent *entry;
+  while ((entry = readdir(dir)) != nullptr) {
+    std::string folderName = entry->d_name;
+    std::string folderPath = baseFolderPath + "/" + folderName;
+
+    // Check if it's a directory and matches the prefix
+    if (is_directory(folderPath) && folderName.find(targetFolderPrefix) != std::string::npos) {
+      std::string profilerFolderPath = folderPath + "/mindstudio_profiler_output";
+
+      if (is_directory(profilerFolderPath)) {
+        DIR *profilerDir = opendir(profilerFolderPath.c_str());
+        if (profilerDir == nullptr) {
+          std::cerr << "Failed to open directory: " << strerror(errno) << std::endl;
+          closedir(dir);
+          return -1.0f;
+        }
+
+        struct dirent *profilerEntry;
+        while ((profilerEntry = readdir(profilerDir)) != nullptr) {
+          std::string fileName = profilerEntry->d_name;
+          std::string filePath = profilerFolderPath + "/" + fileName;
+
+          // Check if it's a regular file and has the ".csv" extension
+          if (is_regular_file(filePath) && fileName.find("op_statistic") != std::string::npos &&
+              fileName.substr(fileName.find_last_of(".") + 1) == "csv") {
+            csvFilePath = filePath;
+            break;
+          }
+        }
+        closedir(profilerDir);
+      }
+
+      if (!csvFilePath.empty()) {
+        break;
+      }
+    }
+  }
+
+  closedir(dir);
+
+  if (csvFilePath.empty()) {
+    std::cerr << "没有找到符合条件的 CSV 文件!" << std::endl;
+    return -1.0f;  // 如果没有找到文件，返回 -1.0 表示出错
+  }
+
+  std::ifstream file(csvFilePath);
+  if (!file.is_open()) {
+    std::cerr << "无法打开文件: " << csvFilePath << std::endl;
+    return -1.0f;  // 如果无法打开文件，返回 -1.0 表示出错
+  }
+
+  std::string line;
+  std::vector<std::string> headers;
+
+  if (std::getline(file, line)) {
+    std::stringstream ss(line);
+    std::string column;
+    while (std::getline(ss, column, ',')) {
+      headers.push_back(column);
+    }
+  }
+
+  int avgIndex = -1;
+  for (size_t i = 0; i < headers.size(); ++i) {
+    if (headers[i] == "Avg Time(us)") {
+      avgIndex = i;
+      break;
+    }
+  }
+
+  if (avgIndex == -1) {
+    std::cerr << "'Avg(us)' 列未找到!" << std::endl;
+    return -1.0f;
+  }
+
+  while (std::getline(file, line)) {
+    std::stringstream ss(line);
+    std::string value;
+    int columnIndex = 0;
+    while (std::getline(ss, value, ',')) {
+      if (columnIndex == avgIndex) {
+        try {
+          return std::stof(value);
+        } catch (const std::invalid_argument &e) {
+          std::cerr << "转换 'Avg(us)' 值失败: " << e.what() << std::endl;
+          return -1.0f;  // 转换失败时返回 -1.0
+        }
+      }
+      columnIndex++;
+    }
+  }
+
+  file.close();
+  return -1.0f;  // 如果读取失败，返回 -1.0
+}
+}  // namespace
 namespace dvm {
 const TensorDtypeMs MAP_DTYPE_TO_MSDTYPE[DType::kTypeEnd + 1] = {BOOL_,  FLOAT16_, DT_BF16,         FLOAT32_,
                                                                  INT32_, INT64_,   NUMBER_TYPE_END_};
@@ -193,5 +323,46 @@ void MsProfHelper::ReportTask() {
   addition_info_.api.threadId = static_cast<uint32_t>(tid);
   auto api_ret = MsProfHolder::Instance().msprof_report_api_(false, &addition_info_.api);
   EXCEPTION_IF(api_ret != MSPROF_ERROR_NONE, "MsprofReportAdditionalInfo failed.");
+}
+
+void ProfileMgr::ProfStart() {
+  aclprofInit(TEMPORARY_PROFILE_PATH.c_str(), TEMPORARY_PROFILE_PATH.length());
+  int32_t device_id;
+  aclrtGetDevice(&device_id);
+  uint32_t device_list[1] = {static_cast<uint32_t>(device_id)};
+  uint32_t device_num = 1;
+  uint64_t mask =
+    ACL_PROF_ACL_API | ACL_PROF_AICORE_METRICS | ACL_PROF_TASK_TIME | ACL_PROF_TRAINING_TRACE | ACL_PROF_AICPU;
+  acl_config_ = aclprofCreateConfig(device_list, device_num, ACL_AICORE_ARITHMETIC_UTILIZATION, nullptr, mask);
+
+  aclprofStart(acl_config_);
+}
+
+void ProfileMgr::ProfStop() {
+  aclprofStop(acl_config_);
+  aclprofDestroyConfig(acl_config_);
+  aclprofFinalize();
+}
+
+float ProfileMgr::AnalyzeProfTime() {
+  EXCEPTION_IF(!exists(TEMPORARY_PROFILE_PATH) || !is_directory(TEMPORARY_PROFILE_PATH),
+               "ProfileMgr AnalyzeProfTime Error");
+
+  // Prepare the command to run
+  std::string command = "msprof --export=on --output=" + TEMPORARY_PROFILE_PATH + " > /dev/null 2>&1";
+  std::string rm_command = "rm -rf " + TEMPORARY_PROFILE_PATH;
+
+  // Execute the command
+  int ret = system(command.c_str());
+  EXCEPTION_IF(ret != 0, "msprof export failed.");
+
+  // Extract average time from CSV
+  float time = extractAvgUsFromCsv(TEMPORARY_PROFILE_PATH);
+
+  // Remove the directory and all its contents
+  ret = system(rm_command.c_str());
+  EXCEPTION_IF(ret != 0, "Failed to remove temporary profile directory.");
+
+  return time;
 }
 }  // namespace dvm

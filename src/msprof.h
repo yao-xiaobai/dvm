@@ -19,6 +19,9 @@
 
 #include <vector>
 #include <dvm.h>
+#include <fstream>
+#include "acl/acl_prof.h"
+#include "acl/acl_rt.h"
 #include "experiment/msprof/toolchain/prof_api.h"
 #include "experiment/msprof/toolchain/prof_common.h"
 #include "experiment/msprof/toolchain/prof_data_config.h"
@@ -127,6 +130,21 @@ struct NodeInfo {
   std::vector<ShapeRef *> shapes;
   std::vector<TensorDtypeMs> data_types;
 };
+
+const std::string TEMPORARY_PROFILE_PATH = "dvm_prof/";
+
+class ProfileMgr {
+ public:
+  ProfileMgr() = default;
+  ~ProfileMgr() = default;
+  void ProfStart();
+  void ProfStop();
+  float AnalyzeProfTime();
+
+ private:
+  aclprofConfig *acl_config_;
+};
+
 class MsProfHelper {
  public:
   MsProfHelper() = default;

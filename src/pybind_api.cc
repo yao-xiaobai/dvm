@@ -27,6 +27,7 @@
 #include "acl/acl_rt.h"
 #include "kernel.h"
 #include "pybind_api.h"
+#include "msprof.h"
 
 #define ASCEND_CALL(func)                                                                               \
   do {                                                                                                  \
@@ -103,7 +104,7 @@ std::unordered_map<std::string, KernelType> kernel_type_map = {
 
 void *WsAllocCallback(uint64_t size, void *user_data) {
   void *dev_addr = nullptr;
-  ASCEND_CALL(aclrtMalloc(&dev_addr, size, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+  ASCEND_CALL(aclrtMalloc(&dev_addr, size, ACL_MEM_MALLOC_HUGE_FIRST));
   ASSERT(user_data);
   static_cast<std::vector<void *> *>(user_data)->push_back(dev_addr);
   return dev_addr;
@@ -458,7 +459,7 @@ void KernelPy::CodeGen(const py::object &pass_names) {
       }
       info.host = std::malloc(info.size);
       const uint64_t reserve_mem = 512;
-      ASCEND_CALL(aclrtMalloc(&info.dev, info.size + reserve_mem, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+      ASCEND_CALL(aclrtMalloc(&info.dev, info.size + reserve_mem, ACL_MEM_MALLOC_HUGE_FIRST));
       if (info.clear_mem) {
         std::memset(info.host, 0, info.size);
         ASCEND_CALL(aclrtMemcpy(info.dev, info.size, info.host, info.size, ACL_MEMCPY_HOST_TO_DEVICE));
@@ -494,7 +495,7 @@ void KernelPy::CodeGen(const py::object &pass_names) {
     workspace_ = nullptr;
   }
   if (workspace_size > 0) {
-    ASCEND_CALL(aclrtMalloc(&workspace_, workspace_size, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+    ASCEND_CALL(aclrtMalloc(&workspace_, workspace_size, ACL_MEM_MALLOC_HUGE_FIRST));
   }
 }
 
@@ -587,6 +588,59 @@ py::object KernelPy::Perf() {
 #endif
 }
 
+py::object KernelPy::MsProfPerf() {
+#ifdef VK_SIM_MODEL
+  return py::none();
+#else
+  ProfileMgr mgr;
+  if (kernel_.GetImpl()->KType() == kEager) {
+    ASCEND_CALL(kernel_.EagerLaunch(nullptr));
+    ASCEND_CALL(aclrtSynchronizeStream(nullptr));
+    for (auto &s : stores_) {
+      auto info = s.second;
+      ASCEND_CALL(aclrtMemcpy(info.dev, info.size, info.host, info.size, ACL_MEMCPY_HOST_TO_DEVICE));
+    }
+    mgr.ProfStart();
+    ASCEND_CALL(kernel_.EagerMsProfLaunch(nullptr));
+  } else {
+    PrepareIO();
+    ASCEND_CALL(kernel_.Launch(workspace_, nullptr));
+    ASCEND_CALL(aclrtSynchronizeStream(nullptr));
+    for (auto &s : stores_) {
+      auto info = s.second;
+      ASCEND_CALL(aclrtMemcpy(info.dev, info.size, info.host, info.size, ACL_MEMCPY_HOST_TO_DEVICE));
+    }
+    RelocTable reloc_table;
+    std::vector<void *> inputs_addr;
+    std::vector<void *> outputs_addr;
+    std::vector<NDObject *> inputs;
+    std::vector<NDObject *> outputs;
+    for (auto &[node, info] : loads_) {
+      inputs_addr.emplace_back(info.dev);
+      inputs.emplace_back(node);
+    }
+    for (auto &[node, info] : stores_) {
+      outputs_addr.emplace_back(info.dev);
+      outputs.emplace_back(node);
+    }
+    reloc_table.inputs = inputs.data();
+    reloc_table.outputs = outputs.data();
+    reloc_table.inputs_size = inputs.size();
+    reloc_table.outputs_size = outputs.size();
+
+    std::string op_name = "test_dvm";
+    mgr.ProfStart();
+    ASCEND_CALL(kernel_.MsProfLaunch(op_name.c_str(), op_name.c_str(), reloc_table, inputs_addr.data(),
+                                     outputs_addr.data(), workspace_, nullptr));
+  }
+  ASCEND_CALL(aclrtSynchronizeStream(nullptr));
+  mgr.ProfStop();
+  auto time_us = mgr.AnalyzeProfTime();
+  return py::make_tuple(py::float_(time_us), py::float_(time_us), py::float_(time_us));
+  mgr.ProfStop();
+#endif
+}
+
 void KernelPy::Input(const py::object &load, const py::object &array) {
   auto op = static_cast<NDAccess *>(load.cast<NDOpPyPtr>()->Get());
   auto it = loads_.find(op);
@@ -598,7 +652,7 @@ void KernelPy::Input(const py::object &load, const py::object &array) {
   auto input = py::array(array);
   py::buffer_info buf = input.request();
   size_t size = buf.itemsize * buf.size;
-  ASCEND_CALL(aclrtMalloc(&info.dev, size, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+  ASCEND_CALL(aclrtMalloc(&info.dev, size, ACL_MEM_MALLOC_HUGE_FIRST));
   ASCEND_CALL(aclrtMemcpy(info.dev, size, buf.ptr, size, ACL_MEMCPY_HOST_TO_DEVICE));
   if (kernel_.GetImpl()->KType() == kDynShape || kernel_.GetImpl()->KType() == kDynMix) {
     info.shape.resize(buf.ndim);
@@ -660,7 +714,7 @@ void KernelPy::PrepareIO() {
     }
     info.host = std::malloc(info.size);
     const uint64_t reserve_mem = 512;
-    ASCEND_CALL(aclrtMalloc(&info.dev, info.size + reserve_mem, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+    ASCEND_CALL(aclrtMalloc(&info.dev, info.size + reserve_mem, ACL_MEM_MALLOC_HUGE_FIRST));
     if (info.clear_mem) {
       std::memset(info.host, 0, info.size);
       ASCEND_CALL(aclrtMemcpy(info.dev, info.size, info.host, info.size, ACL_MEMCPY_HOST_TO_DEVICE));
@@ -813,6 +867,7 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("das", &KernelPy::DisAssemble, "disassemble code")
     .def("dump", &KernelPy::DumpGraph, "dump graph")
     .def("perf", &KernelPy::Perf, "perf test")
+    .def("msprof_perf", &KernelPy::MsprofPerf, "perf test")
     .def("run", &KernelPy::Run, "run kernel")
     .def("dry_run", &KernelPy::DryRun, "dry run vm")
     .def("init_comm", &KernelPy::InitComm, "init communicatior")

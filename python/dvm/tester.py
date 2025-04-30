@@ -210,6 +210,11 @@ class Tester(Kernel):
         self.codegen()
         Kernel.dry_run(self, core_id, is_cube)
 
+    def run_msprof_perf(self):
+        self.codegen()
+        perf = self.msprof_perf()
+        return PerformanceResult(perf)
+
     def set_passes(self, *pass_names):
         self.passes = []
         for pass_name in pass_names:
