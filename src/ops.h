@@ -385,6 +385,7 @@ class NDObject {
   // re-infer shape(nd_) from its inputs nd_
   virtual void Normalize(std::vector<NDObject *> &run_ops) {}
   virtual void Shard(const ShardParam &sp);
+  virtual void RecoverInput() {}
   // tile nd range
   virtual void Tile(const TileParam &tp);
   virtual int Emit(VectorKernel &k) = 0;
@@ -753,6 +754,7 @@ class _BinaryNormalizer {
   _BinaryNormalizer() = default;
   ~_BinaryNormalizer();
   void Normalize(NDObject *self, std::vector<NDObject *> &run_ops);
+  void RecoverInput(NDObject *self);
   std::vector<NDObject *> lhs_stuff_ops_;
   std::vector<NDObject *> rhs_stuff_ops_;
   ShapeWithRef shape_;
@@ -763,6 +765,7 @@ class BinaryOp : public NDObject {
   BinaryOp(int op_type, NDObject *lhs, NDObject *rhs);
   void Normalize(std::vector<NDObject *> &run_ops) override { norm_.Normalize(this, run_ops); }
   int Emit(VectorKernel &k) override;
+  void RecoverInput() override { norm_.RecoverInput(this); }
   void Dump(bool verbose, std::ostringstream &oss) override;
 
   static int QueryId(const std::string &op_name);
@@ -780,6 +783,7 @@ class PowerOp : public FlexOp {
   }
   void Normalize(std::vector<NDObject *> &run_ops) override { norm_.Normalize(this, run_ops); }
   int Emit(VectorKernel &k) override;
+  void RecoverInput() override { norm_.RecoverInput(this); }
   void Dump(bool verbose, std::ostringstream &oss) override;
 
  protected:
@@ -791,6 +795,7 @@ class CompareOp : public FlexOp {
   CompareOp(int op_type, NDObject *lhs, NDObject *rhs);
   void Normalize(std::vector<NDObject *> &run_ops) override { norm_.Normalize(this, run_ops); }
   int Emit(VectorKernel &k) override;
+  void RecoverInput() override { norm_.RecoverInput(this); }
   void Dump(bool verbose, std::ostringstream &oss) override;
 
  protected:
@@ -808,6 +813,7 @@ class SelectOp : public FlexOp {
   ~SelectOp();
   void Normalize(std::vector<NDObject *> &run_ops) override;
   int Emit(VectorKernel &k) override;
+  void RecoverInput() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
  private:
@@ -842,6 +848,7 @@ class BroadcastOp : public _BroadcastOp {
   }
   ~BroadcastOp();
   void Normalize(std::vector<NDObject *> &run_ops) override;
+  void RecoverInput() override;
 
  private:
   std::vector<NDObject *> stuff_ops_;
@@ -894,7 +901,7 @@ class _ReduceOp : public FlexOp {
 
   NDSpaceData ndd_;
 
-protected:
+ protected:
   int red_op_;
   int start_dim_;
   int end_dim_;
@@ -914,6 +921,7 @@ class ReduceOp : public _ReduceOp {
   }
   ~ReduceOp();
   void Normalize(std::vector<NDObject *> &run_ops) override;
+  void RecoverInput() override;
   void Tile(const TileParam &tp) override;
   int Emit(VectorKernel &k) override;
 
@@ -937,7 +945,11 @@ class ReduceOp : public _ReduceOp {
 class OneHotOp : public NDObject {
  public:
   OneHotOp(NDObject *indices, ShapeRef *depth, int axis, scode_t on_value, scode_t off_value, DType type_id)
-    : NDObject(indices, nullptr, type_id, kOneHot), on_value_(on_value), off_value_(off_value), axis_(axis), depth_(depth) {
+      : NDObject(indices, nullptr, type_id, kOneHot),
+        on_value_(on_value),
+        off_value_(off_value),
+        axis_(axis),
+        depth_(depth) {
     nd_.data = &ndd_;
     shape_ref_ = &shape_;
     MESS(depth_dim_, 20);

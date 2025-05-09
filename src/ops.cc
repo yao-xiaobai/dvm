@@ -901,9 +901,7 @@ int NDStore::Emit(VectorKernel &k) {
 
 void NDStore::Dump(bool verbose, std::ostringstream &oss) { oss << "Store"; }
 
-void NDStore::DimChanged(NDObject *op) {
-  static_cast<NDStore *>(op)->UpdateDimMask();
-}
+void NDStore::DimChanged(NDObject *op) { static_cast<NDStore *>(op)->UpdateDimMask(); }
 
 int CopyOp::Emit(VectorKernel &k) {
   return EmitCopy(insn_, xbuf_, lhs_->xbuf_, nd_.stride_back() * ITEM_SIZE[type_id_]);
@@ -1125,7 +1123,7 @@ _BinaryNormalizer::~_BinaryNormalizer() {
   }
 }
 
-void _BinaryNormalizer::Normalize(NDObject *self, std::vector<NDObject *> &run_ops) {
+void _BinaryNormalizer::RecoverInput(NDObject *self) {
   // recover original input
   if (!lhs_stuff_ops_.empty()) {
     self->lhs_ = lhs_stuff_ops_[0]->lhs_;
@@ -1133,6 +1131,10 @@ void _BinaryNormalizer::Normalize(NDObject *self, std::vector<NDObject *> &run_o
   if (!rhs_stuff_ops_.empty()) {
     self->rhs_ = rhs_stuff_ops_[0]->lhs_;
   }
+}
+
+void _BinaryNormalizer::Normalize(NDObject *self, std::vector<NDObject *> &run_ops) {
+  RecoverInput(self);
   // update shape_ref_
   auto lhs_data = self->lhs_->shape_ref_->data;
   auto rhs_data = self->rhs_->shape_ref_->data;
@@ -1277,13 +1279,8 @@ int PowerOp::Emit(VectorKernel &k) {
 void PowerOp::Dump(bool verbose, std::ostringstream &oss) { oss << "Power"; }
 
 void SelectOp::Normalize(std::vector<NDObject *> &run_ops) {
-  // recover original input
+  RecoverInput();
   NDObject **input[] = {&lhs_, &rhs_, &xhs_};
-  for (size_t i = 0; i < 3; i++) {
-    if (!stuff_ops_[i].empty()) {
-      *input[i] = stuff_ops_[i][0]->lhs_;
-    }
-  }
   auto max_size = std::max({lhs_->shape_ref_->size, rhs_->shape_ref_->size, xhs_->shape_ref_->size});
   shape_.Resize(max_size);
   for (size_t i = 0; i < max_size; ++i) {
@@ -1325,6 +1322,16 @@ void SelectOp::Normalize(std::vector<NDObject *> &run_ops) {
   if (rhs_bc) insert_broadcast(1);
   if (xhs_bc) insert_broadcast(2);
   nd_ = lhs_->nd_;
+}
+
+void SelectOp::RecoverInput() {
+  // recover original input
+  NDObject **input[] = {&lhs_, &rhs_, &xhs_};
+  for (size_t i = 0; i < 3; i++) {
+    if (!stuff_ops_[i].empty()) {
+      *input[i] = stuff_ops_[i][0]->lhs_;
+    }
+  }
 }
 
 SelectOp::~SelectOp() {
@@ -1461,10 +1468,7 @@ BroadcastOp::~BroadcastOp() {
 }
 
 void BroadcastOp::Normalize(std::vector<NDObject *> &run_ops) {
-  // recover original input
-  if (!stuff_ops_.empty()) {
-    lhs_ = stuff_ops_[0]->lhs_;
-  }
+  RecoverInput();
   // update nd_ from shape_ref_
   auto dims = dst_shape_ref_->size;
   ndd_.dims.resize(dims);
@@ -1487,6 +1491,12 @@ void BroadcastOp::Normalize(std::vector<NDObject *> &run_ops) {
     for (size_t i = 0; i < stuff_idx; ++i) {
       run_ops.push_back(stuff_ops_[i]);
     }
+  }
+}
+
+void BroadcastOp::RecoverInput() {
+  if (!stuff_ops_.empty()) {
+    lhs_ = stuff_ops_[0]->lhs_;
   }
 }
 
@@ -1791,6 +1801,12 @@ void ReduceOp::Normalize(std::vector<NDObject *> &run_ops) {
   round_tile_.resize(0);
 }
 
+void ReduceOp::RecoverInput() {
+  if (!stuff_ops_.empty()) {
+    lhs_ = stuff_ops_[0];
+  }
+}
+
 void ReduceOp::Tile(const TileParam &tp) {
   CollectRoundTile(ndd_.dims, tp, round_tile_);
   _ReduceOp::Tile(tp);
@@ -1938,7 +1954,7 @@ bool OneHotOp::AlignNdd(NDSpaceData *ndd) {
       if (auto dim = dims[i]; dim > 1 && dim != ndd_[i]) {
         dims.resize(size + 1);
         for (auto j = size; j > depth_dim; --j) {
-          dims[j] = dims[j -1];
+          dims[j] = dims[j - 1];
         }
         dims[depth_dim] = 1;
         return true;
@@ -2083,6 +2099,9 @@ CubeOp::CubeOp(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObjec
 }
 
 void CubeOp::InferCubeConfig() {
+  tactics_.enable_pad = false;
+  tactics_.enable_splitk = false;
+  tactics_.enable_bias_cast = false;
   auto GetPad = [this](int64_t pad_size, int64_t &pad) {
     if (pad_size % ALIGN_128 == 0 || (pad_size <= ALIGN_256 && pad_size % ALIGN_32 == 0)) {
       return;
