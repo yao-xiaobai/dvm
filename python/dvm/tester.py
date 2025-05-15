@@ -240,7 +240,7 @@ class CommScope:
 
     def __init__(self, *ids):
         self.ids = ids
-
+        self.comm_type = ""
     def __enter__(self):
         if self.ids:
             rank_size = len(self.ids)
@@ -250,9 +250,23 @@ class CommScope:
         else:
             ids_str = os.environ["ASCEND_RT_VISIBLE_DEVICES"]
             rank_size = len(ids_str.split(","))
-        Kernel.fork(rank_size)
+        Kernel.fork(rank_size, self.comm_type)
         os.environ["DEVICE_ID"] = str(Kernel.rank_id())
         return Kernel
 
     def __exit__(self, type, value, trace):
         Kernel.join()
+
+class HcclScope(CommScope):
+    """
+    Create an hccl comm domain scope.
+
+    Examples:
+        >>> from dvm.tester import HcclScope, Tester
+        >>> with HcclScope(0, 1, 2, 3):
+        >>>     t = Tester()
+        >>>     ...
+    """
+    def __init__(self, *ids):
+        self.ids = ids
+        self.comm_type = "hccl"

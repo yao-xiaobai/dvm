@@ -92,6 +92,7 @@ class DimArray;
 struct ShardParam {
   enum { PARTIAL_SIZE = 2 };
   int base;
+  bool sink;
   const DimArray *dom;
   uint64_t tile[PARTIAL_SIZE];
   uint64_t tail[PARTIAL_SIZE];

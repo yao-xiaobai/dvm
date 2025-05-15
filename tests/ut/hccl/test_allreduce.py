@@ -1,0 +1,43 @@
+# Copyright 2025 Huawei Technologies Co., Ltd
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ============================================================================
+
+import numpy as np
+from dvm.tester import Tester
+import pytest
+
+def _expect_ar(a):
+    t = Tester("hccl")
+    x1 = t.load(a)
+    x2 = t.allreduce(x1)
+    x3 = t.store(x2)
+    t.run()
+    return t.output(x3) 
+
+def test_vec_ar(comm):
+    t = Tester("comm_pipe")
+    t.stage_switch("static")
+    a = np.random.normal(0, 1, [4, 8192]).astype(np.float32)
+    x1 = t.load(a)
+    x2 = t.binary("Add", x1, 0.1)
+    x3 = t.binary("Mul", x2, 0.5)
+    x4 = t.stage_store(x3)
+    t.stage_switch("hccl")
+    x5 = t.stage_load(x4)
+    x6 = t.allreduce(x5)
+    expect_x4 = (a + 0.1) * 0.5
+    expect_x6 = _expect_ar(expect_x4)
+    x7 = t.store_expect(x6, expect_x6)
+    assert (t.run_check())
+

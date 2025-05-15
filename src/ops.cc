@@ -440,17 +440,19 @@ int NDLoadDummy::Emit(VectorKernel &k) {
 void NDLoadDummy::Dump(bool verbose, std::ostringstream &oss) { oss << "LoadDummy"; }
 
 void NDLoad::Shard(const ShardParam &sp) {
-  for (int i = ndd_.size() - 1; i > sp.base + 1; --i) {
-    if (auto factor = sp.dom->operator[](i); factor > 1) {
-      UpdateRoundTile(ndd_[i] > 1, factor, round_tile_);
+  if (sp.sink) {
+    for (int i = ndd_.size() - 1; i > sp.base + 1; --i) {
+      if (auto factor = sp.dom->operator[](i); factor > 1) {
+        UpdateRoundTile(ndd_[i] > 1, factor, round_tile_);
+      }
     }
-  }
-  flags_ |= OBJ_FLAG_LOAD_SHARD_ROUND;
-  if (ndd_[sp.base + 1] == 1 && sp.tile[sp.base + 1] > 1) {
-    flags_ |= OBJ_FLAG_LOAD_SHARD_BCAST1;
-  }
-  if (ndd_[sp.base] == 1 && sp.tile[sp.base] > 1) {
-    flags_ |= OBJ_FLAG_LOAD_SHARD_BCAST0;
+    flags_ |= OBJ_FLAG_LOAD_SHARD_ROUND;
+    if (ndd_[sp.base + 1] == 1 && sp.tile[sp.base + 1] > 1) {
+      flags_ |= OBJ_FLAG_LOAD_SHARD_BCAST1;
+    }
+    if (ndd_[sp.base] == 1 && sp.tile[sp.base] > 1) {
+      flags_ |= OBJ_FLAG_LOAD_SHARD_BCAST0;
+    }
   }
   NDObject::Shard(sp);
 }
@@ -714,17 +716,19 @@ void NDStore::Normalize(std::vector<NDObject *> &run_ops) {
 }
 
 void NDStore::Shard(const ShardParam &sp) {
-  for (int i = nd_.size() - 1; i > sp.base + 1; --i) {
-    if (auto factor = sp.dom->operator[](i); factor > 1) {
-      UpdateRoundTile(elem_dim_mask_ & (1u << i), factor, round_tile_);
+  if (sp.sink) {
+    for (int i = nd_.size() - 1; i > sp.base + 1; --i) {
+      if (auto factor = sp.dom->operator[](i); factor > 1) {
+        UpdateRoundTile(elem_dim_mask_ & (1u << i), factor, round_tile_);
+      }
     }
-  }
-  flags_ |= OBJ_FLAG_STORE_SHARD_ROUND;
-  if ((elem_dim_mask_ & 1u << (sp.base + 1)) == 0 && sp.tile[sp.base + 1] > 1) {
-    flags_ |= OBJ_FLAG_STORE_SHARD_BCAST1;
-  }
-  if ((elem_dim_mask_ & 1u << (sp.base)) == 0 && sp.tile[sp.base] > 1) {
-    flags_ |= OBJ_FLAG_STORE_SHARD_BCAST0;
+    flags_ |= OBJ_FLAG_STORE_SHARD_ROUND;
+    if ((elem_dim_mask_ & 1u << (sp.base + 1)) == 0 && sp.tile[sp.base + 1] > 1) {
+      flags_ |= OBJ_FLAG_STORE_SHARD_BCAST1;
+    }
+    if ((elem_dim_mask_ & 1u << (sp.base)) == 0 && sp.tile[sp.base] > 1) {
+      flags_ |= OBJ_FLAG_STORE_SHARD_BCAST0;
+    }
   }
   NDObject::Shard(sp);
 }

@@ -101,6 +101,14 @@ class System {
   uint64_t EventNum() const { return event_num_; }
   SocType SocName() const { return soc_name_; }
 
+  void *comm_stream_{nullptr};
+  void *CommStream() {
+    if (comm_stream_ == nullptr) {
+      comm_stream_ = CreateStream();
+    }
+    return comm_stream_;
+  }
+
   // features config
   bool deterministic_{false};
   CubeTuner *online_tuner_{nullptr};
@@ -115,6 +123,7 @@ class System {
   rtError_t rtGetC2cCtrlAddr(uint64_t *addr, uint32_t *len) const { return rt_get_c2c_addr_(addr, len); }
 
   LaunchFunc rt_kernel_launch_;
+  void *CreateStream();
 
  private:
   System();

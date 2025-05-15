@@ -174,6 +174,9 @@ System::System() {
 }
 
 System::~System() {
+  if (comm_stream_) {
+    aclrtDestroyStream(comm_stream_);
+  }
   if (online_tuner_) {
     delete online_tuner_;
   }
@@ -181,5 +184,12 @@ System::~System() {
     delete lazy_tuner_;
   }
   dlclose(rt_handle_);
+}
+
+void *System::CreateStream() {
+  aclrtStream stream;
+  auto ret = aclrtCreateStream(&stream);
+  EXCEPTION_IF(ret != 0, "aclrtCreateStream");
+  return stream;
 }
 }  // namespace dvm

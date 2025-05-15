@@ -124,7 +124,7 @@ class KernelPy {
   static void SetDeterm(bool enable) { SetDeterministic(enable); }
   static void SetTuning(bool enable) { SetOnlineTuning(enable); }
 
-  static void Fork(int size);
+  static void Fork(int size, const std::string &comm_type);
   static void Join();
   static void Barrier();
   static int RankId();

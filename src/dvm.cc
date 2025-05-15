@@ -21,6 +21,7 @@
 #include "dvm.h"
 #include "kernel.h"
 #include "xkernel.h"
+#include "ckernel.h"
 #include "msprof.h"
 #include "tuning.h"
 #include "comm.h"
@@ -346,10 +347,19 @@ Comm::~Comm() {
 }
 
 bool Comm::Init(int rank_id, int rank_size) {
-  if (!comm_) {
-    comm_ = new Communicator(rank_id, rank_size);
+  if (comm_) {
+    delete comm_;
   }
-  return comm_->Init();
+  auto comm = new MemoryComm(rank_id, rank_size);
+  comm_ = comm;
+  return comm->Init();
+}
+
+void Comm::Init(void *hccl_comm) {
+  if (comm_) {
+    delete comm_;
+  }
+  comm_ = new HcclComm(hccl_comm);
 }
 
 Kernel::Kernel() : kernel_{nullptr}, msprof_helper_{nullptr} {}
@@ -375,6 +385,10 @@ void Kernel::Reset(KernelType type) {
     kernel_ = new StagesKernel();
   } else if (type == kDynMix) {
     kernel_ = new DynMixKernel();
+  } else if (type == kCommPipe) {
+    kernel_ = new CommPipeKernel();
+  } else if (type == kHccl) {
+    kernel_ = new HcclCommKernel();
   } else {
     ASSERT(0);
   }
@@ -701,21 +715,39 @@ int Kernel::ParallelNext() {
 }
 
 void Kernel::StageSwitch(KernelType type) {
-  ASSERT(kernel_->KType() == KernelType::kStaticStages);
-  static_cast<StagesKernel *>(kernel_)->StageSwitch(type);
+  auto ktype = kernel_->KType();
+  if (ktype == KernelType::kStaticStages) {
+    static_cast<StagesKernel *>(kernel_)->StageSwitch(type);
+  } else if (ktype == KernelType::kCommPipe) {
+    static_cast<CommPipeKernel *>(kernel_)->StageSwitch(type);
+  } else {
+    ASSERT(0);
+  }
 }
 
 NDObject *Kernel::StageLoad(NDObject *stage_store) {
-  ASSERT(kernel_->KType() == KernelType::kStaticStages);
   auto op = new NDLoad(nullptr, stage_store->shape_ref_, stage_store->type_id_);
-  static_cast<StagesKernel *>(kernel_)->StageLoad(op, static_cast<NDStore *>(stage_store));
+  auto ktype = kernel_->KType();
+  if (ktype == KernelType::kStaticStages) {
+    static_cast<StagesKernel *>(kernel_)->StageLoad(op, static_cast<NDStore *>(stage_store));
+  } else if (ktype == KernelType::kCommPipe) {
+    static_cast<CommPipeKernel *>(kernel_)->StageLoad(op, static_cast<NDStore *>(stage_store));
+  } else {
+    ASSERT(0);
+  }
   return op;
 }
 
 NDObject *Kernel::StageStore(NDObject *input) {
-  ASSERT(kernel_->KType() == KernelType::kStaticStages);
   auto op = new NDStore(nullptr, input);
-  static_cast<StagesKernel *>(kernel_)->StageStore(op);
+  auto ktype = kernel_->KType();
+  if (ktype == KernelType::kStaticStages) {
+    static_cast<StagesKernel *>(kernel_)->StageStore(op);
+  } else if (ktype == KernelType::kCommPipe) {
+    static_cast<CommPipeKernel *>(kernel_)->StageStore(op);
+  } else {
+    ASSERT(0);
+  }
   return op;
 }
 

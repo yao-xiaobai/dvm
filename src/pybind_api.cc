@@ -25,6 +25,7 @@
 #include "pybind11/pybind11.h"
 #include "pybind11/stl.h"
 #include "acl/acl_rt.h"
+#include "hccl/hccl.h"
 #include "kernel.h"
 #include "pybind_api.h"
 
@@ -99,7 +100,8 @@ std::pair<bool, T> GetScalar(const py::object &obj) {
 
 std::unordered_map<std::string, KernelType> kernel_type_map = {
   {"", kStaticShape},   {"static", kStaticShape},      {"dyn", kDynShape},        {"mix", kStaticMix},
-  {"dyn_mix", kDynMix}, {"parallel", kStaticParallel}, {"stages", kStaticStages}, {"eager", kEager}};
+  {"dyn_mix", kDynMix}, {"parallel", kStaticParallel}, {"stages", kStaticStages}, {"eager", kEager},
+  {"hccl", kHccl},      {"comm_pipe", kCommPipe}};
 
 void *WsAllocCallback(uint64_t size, void *user_data) {
   void *dev_addr = nullptr;
@@ -116,6 +118,7 @@ struct MpCtx {
   int shmid{0};
   volatile int64_t *bars{nullptr};
   Comm comm;
+  HcclComm hccl{nullptr};
 };
 MpCtx g_mpc;
 }  // end namespace
@@ -721,10 +724,11 @@ void KernelPy::ResetEager() {
   shape_vec_.clear();
 }
 
-void KernelPy::Fork(int size) {
+void KernelPy::Fork(int size, const std::string &comm_type) {
   ASSERT(size <= static_cast<int>(sizeof(g_mpc.pids) / sizeof(pid_t)));
   g_mpc.rank_size = size;
-  g_mpc.shmid = ::shmget(IPC_PRIVATE, 1024, IPC_CREAT | 0600);
+  auto shm_size = 1024 + sizeof(HcclRootInfo);
+  g_mpc.shmid = ::shmget(IPC_PRIVATE, shm_size, IPC_CREAT | 0600);
   for (int i = 1; i < size; ++i) {
     g_mpc.rank_id = i;
     auto pid = ::fork();
@@ -740,11 +744,26 @@ INIT_COMM:
   g_mpc.bars = (int64_t *)shmat(g_mpc.shmid, nullptr, 0);
   g_mpc.bars[rank_id] = 0;
   ASCEND_CALL(aclrtSetDevice(rank_id));
-  g_mpc.comm.Init(rank_id, size);
+  if (comm_type == "hccl") {
+    auto shm_info = (HcclRootInfo *)(g_mpc.bars + size);
+    if (rank_id == 0) {
+      HcclRootInfo root_info;
+      ASCEND_CALL(HcclGetRootInfo(&root_info));
+      std::memcpy(shm_info, &root_info, sizeof(root_info));
+    }
+    Barrier();
+    ASCEND_CALL(HcclCommInitRootInfo(size, shm_info, rank_id, &g_mpc.hccl));
+    g_mpc.comm.Init(g_mpc.hccl);
+  } else {
+    g_mpc.comm.Init(rank_id, size);
+  }
 }
 
 void KernelPy::Join() {
   // TODO: free g_mpc.comm
+  if (g_mpc.hccl) {
+    ASCEND_CALL(HcclCommDestroy(g_mpc.hccl));
+  }
   ::shmdt((void *)(g_mpc.bars));
   if (g_mpc.rank_id > 0) {
     ::exit(0);
@@ -843,7 +862,7 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("init_comm", &KernelPy::InitComm, "init communicatior")
     .def_static("set_determ", &KernelPy::SetDeterm, "set deterministic")
     .def_static("set_online_tuning", &KernelPy::SetTuning, "set online tuning")
-    .def_static("fork", &KernelPy::Fork, "fork process")
+    .def_static("fork", &KernelPy::Fork, "fork process", py::arg("size"), py::arg("comm_type") = "")
     .def_static("join", &KernelPy::Join, "join process")
     .def_static("barrier", &KernelPy::Barrier, "barrier process")
     .def_static("rank_id", &KernelPy::RankId, "get current rank id")

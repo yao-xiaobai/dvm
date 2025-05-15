@@ -356,6 +356,7 @@ uint64_t MixKernel::AlignCodeGen() {
   }
   ShardParam shard;
   shard.base = 0;
+  shard.sink = true;
   shard.dom = &cube_op_->ndd_.dims;
   shard.tile[0] = cube_op_->n0_;
   shard.tail[0] = cube_op_->n_real_ % cube_op_->n0_;
@@ -827,6 +828,7 @@ class EagerVector : public VectorKernel {
     NormalizeDomain();
     ShardParam shard;
     shard.base = 0;
+    shard.sink = true;
     shard.dom = &mm->ndd_.dims;
     shard.tile[0] = mm->n0_;
     shard.tail[0] = mm->n_real_ % mm->n0_;

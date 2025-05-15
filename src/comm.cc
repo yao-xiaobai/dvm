@@ -34,6 +34,7 @@
 #include "system.h"
 #ifndef VK_SIM_MODEL
   #include "acl/acl_rt.h"
+  #include "hccl/hccl.h"
 #endif
 
 namespace dvm {
@@ -347,19 +348,22 @@ bool SocketChannel::ServerRecvSend(const uint8_t *send_buf, size_t send_size, ui
   return true;
 }
 
-int Communicator::communicator_id_ = -1;
+int MemoryComm::communicator_id_ = -1;
 
-Communicator::Communicator(int rank_id, int rank_size) : inited_(false), rank_id_(rank_id), rank_size_(rank_size) {
+MemoryComm::MemoryComm(int rank_id, int rank_size) : inited_(false) {
   communicator_id_++;
   socket_channel_ = new SocketChannel(rank_id_, rank_size_, communicator_id_);
+  rank_id_ = rank_id;
+  rank_size_ = rank_size;
+  peer_mem_ = peer_mem_data_;
 }
 
-Communicator::~Communicator() {
+MemoryComm::~MemoryComm() {
   FreeCommMem();
   delete socket_channel_;
 }
 
-void Communicator::InitMem() {
+void MemoryComm::InitMem() {
 #ifndef VK_SIM_MODEL
   // step 1: reserve virtual memory address
   auto ret = aclrtReserveMemAddress((void **)&peer_mem_[rank_id_], MAX_BUFFER_BYTES, 0, nullptr, 1);
@@ -392,7 +396,7 @@ void Communicator::InitMem() {
 #endif
 }
 
-void Communicator::CollectDev() {
+void MemoryComm::CollectDev() {
 #ifndef VK_SIM_MODEL
   int virtual_dev_id{0};
   (void)aclrtGetDevice(&virtual_dev_id);
@@ -419,7 +423,7 @@ void Communicator::CollectDev() {
 #endif
 }
 
-void Communicator::CollectPid(std::vector<int32_t> &pids) {
+void MemoryComm::CollectPid(std::vector<int32_t> &pids) {
 #ifndef VK_SIM_MODEL
   if (aclrtDeviceGetBareTgid(&pids[rank_id_]) != ACL_SUCCESS) {
     DvmException(rank_id_, "DeviceGetBareTgid failed");
@@ -431,7 +435,7 @@ void Communicator::CollectPid(std::vector<int32_t> &pids) {
 #endif
 }
 
-void Communicator::CollectShareableHandle() {
+void MemoryComm::CollectShareableHandle() {
 #ifndef VK_SIM_MODEL
   if (aclrtMemExportToShareableHandle(physical_mem_handle_, ACL_MEM_HANDLE_TYPE_NONE, 0, &peer_mem_handle_[rank_id_]) !=
       ACL_SUCCESS) {
@@ -445,7 +449,7 @@ void Communicator::CollectShareableHandle() {
 #endif
 }
 
-void Communicator::SetPidToShareableHandle(std::vector<int32_t> &pids) {
+void MemoryComm::SetPidToShareableHandle(std::vector<int32_t> &pids) {
 #ifndef VK_SIM_MODEL
   for (int i = 0; i < rank_size_; i++) {
     if (i == rank_id_) {
@@ -459,7 +463,7 @@ void Communicator::SetPidToShareableHandle(std::vector<int32_t> &pids) {
 #endif
 }
 
-void Communicator::OpenIpcMem() {
+void MemoryComm::OpenIpcMem() {
 #ifndef VK_SIM_MODEL
   static std::mutex mut;
   std::lock_guard<std::mutex> lock(mut);
@@ -483,7 +487,7 @@ void Communicator::OpenIpcMem() {
 #endif
 }
 
-void Communicator::InitCommon() {
+void MemoryComm::InitCommon() {
 #ifndef VK_SIM_MODEL
   for (size_t i = 0; i < static_cast<size_t>(rank_size_); i++) {
     if (static_cast<size_t>(rank_id_) == i) {
@@ -505,7 +509,7 @@ void Communicator::InitCommon() {
 #endif
 }
 
-void Communicator::InitCommMem() {
+void MemoryComm::InitCommMem() {
   InitMem();
 
   std::vector<int32_t> pids(MAX_RANK_SIZE);
@@ -523,7 +527,7 @@ void Communicator::InitCommMem() {
   }
 }
 
-void Communicator::FreeCommMem() {
+void MemoryComm::FreeCommMem() {
 #ifndef VK_SIM_MODEL
   for (size_t i = 0; i < static_cast<size_t>(rank_size_); i++) {
     // step 1: unmap virtual memory address and physical memory space
@@ -542,7 +546,7 @@ void Communicator::FreeCommMem() {
 #endif
 }
 
-bool Communicator::Init() {
+bool MemoryComm::Init() {
   if (inited_) {
     return true;
   }
@@ -553,4 +557,13 @@ bool Communicator::Init() {
   inited_ = true;
   return true;
 }
+
+HcclComm::HcclComm(void *hccl) : hccl_(hccl) {
+  uint32_t data;
+  HcclGetRankId(hccl, &data);
+  rank_id_ = data;
+  HcclGetRankSize(hccl, &data);
+  rank_size_ = data;
+}
+
 }  // namespace dvm
