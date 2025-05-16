@@ -352,9 +352,9 @@ int MemoryComm::communicator_id_ = -1;
 
 MemoryComm::MemoryComm(int rank_id, int rank_size) : inited_(false) {
   communicator_id_++;
-  socket_channel_ = new SocketChannel(rank_id_, rank_size_, communicator_id_);
   rank_id_ = rank_id;
   rank_size_ = rank_size;
+  socket_channel_ = new SocketChannel(rank_id_, rank_size_, communicator_id_);
   peer_mem_ = peer_mem_data_;
 }
 
