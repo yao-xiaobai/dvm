@@ -211,6 +211,9 @@ py::object KernelPy::Select(const py::object &cond, const py::object &lhs, const
 }
 
 py::object KernelPy::Reduce(const std::string &type, const py::object &input, const py::object &dims, bool keepdims) {
+  if (type != "sum") {
+    throw py::value_error("Unsupported Reduce type: " + type);
+  }
   auto in_obj = input.cast<NDOpPyPtr>()->Get();
   auto dims_ref = GetShapeRef(dims);
   auto op = kernel_.Reduce(ReduceOpType::kSum, in_obj, dims_ref, keepdims);
@@ -277,7 +280,7 @@ py::object KernelPy::Copy(const py::object &input) {
 }
 
 py::object KernelPy::OneHot(const py::object &indices, int depth, int axis, const py::object &on_value,
-                           const py::object &off_value, const std::string &dtype) {
+                            const py::object &off_value, const std::string &dtype) {
   auto indices_obj = indices.cast<NDOpPyPtr>()->Get();
   auto depth_ref = shape_.emplace_back(new ShapeRef(shape_vec_.emplace_back(1, depth)));
   auto type_id = StringToTypeID(dtype);
@@ -362,9 +365,17 @@ py::object KernelPy::ElementAny(const py::object &input) {
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
-py::object KernelPy::AllReduce(const py::object &input) {
+py::object KernelPy::AllReduce(const std::string &type, const py::object &input) {
   auto input_obj = input.cast<NDOpPyPtr>()->Get();
-  auto op = kernel_.AllReduce(input_obj, &g_mpc.comm);
+  ReduceOpType reduce_type{ReduceOpType::kReduceOpEnd};
+  if (type == "sum") {
+    reduce_type = ReduceOpType::kSum;
+  } else if (type == "max") {
+    reduce_type = ReduceOpType::kMax;
+  } else {
+    throw py::value_error("Unsupported AllReduce type: " + type);
+  }
+  auto op = kernel_.AllReduce(reduce_type, input_obj, &g_mpc.comm);
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 

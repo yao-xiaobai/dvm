@@ -74,6 +74,7 @@ enum BinaryOpType {
 
 enum ReduceOpType {
   kSum = 0,
+  kMax,
   kReduceOpEnd,
 };
 
@@ -204,7 +205,7 @@ class Kernel {
                           NDObject *group_list, GroupType group_type);
 
   // collective communication
-  NDObject *AllReduce(NDObject *input, const Comm *comm);
+  NDObject *AllReduce(int op_type, NDObject *input, const Comm *comm);
   NDObject *AllGather(NDObject *input, const Comm *comm);
   NDObject *AllGatherV2(NDObject *input, const Comm *comm);
   NDObject *ReduceScatter(NDObject *input, const Comm *comm);

@@ -895,7 +895,7 @@ class _ReduceOp : public FlexOp {
 
   NDSpaceData ndd_;
 
-protected:
+ protected:
   int red_op_;
   int start_dim_;
   int end_dim_;
@@ -944,7 +944,11 @@ class ReduceOp : public _ReduceOp {
 class OneHotOp : public NDObject {
  public:
   OneHotOp(NDObject *indices, ShapeRef *depth, int axis, scode_t on_value, scode_t off_value, DType type_id)
-    : NDObject(indices, nullptr, type_id, kOneHot), on_value_(on_value), off_value_(off_value), axis_(axis), depth_(depth) {
+      : NDObject(indices, nullptr, type_id, kOneHot),
+        on_value_(on_value),
+        off_value_(off_value),
+        axis_(axis),
+        depth_(depth) {
     nd_.data = &ndd_;
     shape_ref_ = &shape_;
     MESS(depth_dim_, 20);
@@ -1136,7 +1140,7 @@ class ReduceScatterOp : public CommOp {
 
 class AllReduceOpBase : public CommOp {
  public:
-  AllReduceOpBase(NDObject *input, const Communicator *comm);
+  AllReduceOpBase(int op_type, NDObject *input, const Communicator *comm);
   void Normalize(std::vector<NDObject *> &run_ops) override;
   void Tile(const TileParam &tp) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
@@ -1145,14 +1149,15 @@ class AllReduceOpBase : public CommOp {
   int tail_dim_{-1};
   int tail_size_{0};
   bool use_twoshot_{false};
-  vSimdInsnID add_id_;
+  vSimdInsnID insn_id_;
 };
 
 // Design: AllReduce is used before codegen, then codegen will generate PeerLoad and PeerStore
 template <bool is_bf16>
 class AllReduceOp : public AllReduceOpBase {
  public:
-  AllReduceOp(NDObject *input, const Communicator *comm) : AllReduceOpBase(input, comm) {};
+  AllReduceOp(int op_type, NDObject *input, const Communicator *comm)
+      : AllReduceOpBase(op_type, input, comm){};
   void Normalize(std::vector<NDObject *> &run_ops) override;
   int Emit(VectorKernel &k) override;
   int MatmulEmit(VectorKernel &k);  // used when lhs_ is Matmul

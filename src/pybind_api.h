@@ -90,7 +90,7 @@ class KernelPy {
   py::object Copy(const py::object &input);
   py::object OneHot(const py::object &indices, int depth, int axis, const py::object &on_value,
                     const py::object &off_value, const std::string &dtype);
-  py::object AllReduce(const py::object &input);
+  py::object AllReduce(const std::string &type, const py::object &input);
   py::object AllGather(const py::object &input);
   py::object AllGatherV2(const py::object &input);
   py::object ReduceScatter(const py::object &input);

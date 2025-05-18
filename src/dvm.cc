@@ -289,7 +289,8 @@ NDObject *GetBinaryS(Kernel *kernel, int op_type, T val, NDObject *input) {
     case BinaryOpType::kGreaterEqual:
     case BinaryOpType::kLess: {
       if (auto type_id = input->type_id_; type_id != kInt32) {
-        auto obj = new CompareScalarOp(rhs_val ? binary_map[op_type] : lhs_val_binary_map[op_type], input, EncodeScalar(val, type_id));
+        auto obj = new CompareScalarOp(rhs_val ? binary_map[op_type] : lhs_val_binary_map[op_type], input,
+                                       EncodeScalar(val, type_id));
         vkernel->Append(obj);
         return obj;
       }
@@ -492,7 +493,8 @@ template <typename T>
 NDObject *Kernel::Binary(int op_type, T val, NDObject *rhs) {
   NDObject *obj = GetBinaryS<T, false>(this, op_type, val, rhs);
   if (obj == nullptr) {
-    NDObject *broadcast = new BroadcastScalarOp(EncodeScalar(val, rhs->type_id_), rhs->shape_ref_, rhs->type_id_, nullptr);
+    NDObject *broadcast =
+      new BroadcastScalarOp(EncodeScalar(val, rhs->type_id_), rhs->shape_ref_, rhs->type_id_, nullptr);
     kernel_->Append(broadcast);
     return Binary(op_type, broadcast, rhs);
   }
@@ -503,7 +505,8 @@ template <typename T>
 NDObject *Kernel::Binary(int op_type, NDObject *lhs, T val) {
   NDObject *obj = GetBinaryS<T, true>(this, op_type, val, lhs);
   if (obj == nullptr) {
-    NDObject *broadcast = new BroadcastScalarOp(EncodeScalar(val, lhs->type_id_), lhs->shape_ref_, lhs->type_id_, nullptr);
+    NDObject *broadcast =
+      new BroadcastScalarOp(EncodeScalar(val, lhs->type_id_), lhs->shape_ref_, lhs->type_id_, nullptr);
     kernel_->Append(broadcast);
     return Binary(op_type, lhs, broadcast);
   }
@@ -655,12 +658,12 @@ NDObject *Kernel::PadStore(void *addr, NDObject *input, int64_t pad_size) {
   return obj;
 }
 
-NDObject *Kernel::AllReduce(NDObject *input, const Comm *comm) {
+NDObject *Kernel::AllReduce(int op_type, NDObject *input, const Comm *comm) {
   NDObject *obj;
   if (input->type_id_ == DType::kBFloat16) {
-    obj = new AllReduceOp<true>(input, comm->GetImpl());
+    obj = new AllReduceOp<true>(op_type, input, comm->GetImpl());
   } else {
-    obj = new AllReduceOp<false>(input, comm->GetImpl());
+    obj = new AllReduceOp<false>(op_type, input, comm->GetImpl());
   }
   kernel_->Append(obj);
   return obj;
