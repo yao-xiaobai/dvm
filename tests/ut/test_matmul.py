@@ -367,6 +367,7 @@ def test_matmul_skip_loadL1(shape_a, shape_b):
     o = t.store_expect(c, np_c, 2e-3)
     assert (t.run_check())
 
+@pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
     [[256, 256], [81960, 256]],
 ])
@@ -384,6 +385,7 @@ def test_matmul_n_big(shape_a, shape_b):
     o = t.store_expect(d, np_c + zx, 2e-3)
     assert (t.run_check())
 
+@pytest.mark.mix
 def test_dyn_matmul():
     t = Tester('dyn_mix')
     x = t.load([-1, -1], "float16")

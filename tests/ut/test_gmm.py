@@ -130,7 +130,6 @@ def test_gmm_bias(m, n, k, group_list):
     t.store_expect(res, expect)
     assert t.run_check()
 
-
 @pytest.mark.mix
 @pytest.mark.parametrize("m, n, k, group_list", [[1024, 4096, 512, [512, 1024]]])
 def test_gmm_bias_bf16(m, n, k, group_list):
@@ -152,7 +151,7 @@ def test_gmm_bias_bf16(m, n, k, group_list):
     t.store_expect(res, expect, 3e-3)
     assert t.run_check()
 
-
+@pytest.mark.mix
 def test_dyn_gmm_type0():
     t = Tester("dyn_mix")
     x = t.load([-1, 256], "float16")
@@ -235,6 +234,7 @@ def test_gmm_type2_postfusion(m, n, k, group_list):
     assert t.run_check()
 
 
+@pytest.mark.mix
 def test_dyn_gmm_type2():
     t = Tester("dyn_mix")
     x = t.load([4096, -1], "float16")

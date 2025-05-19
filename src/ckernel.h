@@ -17,9 +17,7 @@
 #ifndef _DVM_C_KERNEL_H_
 #define _DVM_C_KERNEL_H_
 
-#ifndef VK_SIM_MODEL
 #include "hccl/hccl.h"
-#endif
 #include "kernel.h"
 
 namespace dvm {

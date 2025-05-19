@@ -31,11 +31,9 @@
 #include <cstring>
 #include <cstdlib>
 
+#include "acl/acl_rt.h"
+#include "hccl/hccl.h"
 #include "system.h"
-#ifndef VK_SIM_MODEL
-  #include "acl/acl_rt.h"
-  #include "hccl/hccl.h"
-#endif
 
 namespace dvm {
 namespace {
@@ -53,14 +51,12 @@ enum TopologyType : int64_t {
   TOPOLOGY_HCCS_SW
 };
 
-#ifndef VK_SIM_MODEL
 void DvmException(int rank_id, const char *error_str) {
   std::ostringstream oss;
   oss << "[" << rank_id << "]"
       << "DVM EXCEPTION. reason: " << error_str;
   throw std::runtime_error(oss.str());
 }
-#endif
 }  // namespace
 
 class SocketChannel {
@@ -329,8 +325,7 @@ bool SocketChannel::ClientSendRecv(const uint8_t *send_buf, size_t send_size, ui
 }
 
 bool SocketChannel::ServerRecvSend(const uint8_t *send_buf, size_t send_size, uint8_t *recv_buf) {
-#ifndef VK_SIM_MODEL
-  memcpy_s(recv_buf, send_size, send_buf, send_size);
+  std::memcpy(recv_buf, send_buf, send_size);
 
   for (int i = 1; i < rank_size_; ++i) {
     if (Recv(client_fds_[i], recv_buf + i * send_size, send_size, 0) <= 0) {
@@ -343,8 +338,6 @@ bool SocketChannel::ServerRecvSend(const uint8_t *send_buf, size_t send_size, ui
       return false;
     }
   }
-#endif
-
   return true;
 }
 
@@ -364,7 +357,6 @@ MemoryComm::~MemoryComm() {
 }
 
 void MemoryComm::InitMem() {
-#ifndef VK_SIM_MODEL
   // step 1: reserve virtual memory address
   auto ret = aclrtReserveMemAddress((void **)&peer_mem_[rank_id_], MAX_BUFFER_BYTES, 0, nullptr, 1);
   if (ret != ACL_SUCCESS) {
@@ -392,12 +384,9 @@ void MemoryComm::InitMem() {
   if (ret != ACL_SUCCESS) {
     DvmException(rank_id_, "memset shared mem falied");
   }
-  return;
-#endif
 }
 
 void MemoryComm::CollectDev() {
-#ifndef VK_SIM_MODEL
   int virtual_dev_id{0};
   (void)aclrtGetDevice(&virtual_dev_id);
   const char *gvalue = std::getenv("ASCEND_RT_VISIBLE_DEVICES");
@@ -420,11 +409,9 @@ void MemoryComm::CollectDev() {
   if (!ret) {
     DvmException(rank_id_, "Collect device info failed");
   }
-#endif
 }
 
 void MemoryComm::CollectPid(std::vector<int32_t> &pids) {
-#ifndef VK_SIM_MODEL
   if (aclrtDeviceGetBareTgid(&pids[rank_id_]) != ACL_SUCCESS) {
     DvmException(rank_id_, "DeviceGetBareTgid failed");
   }
@@ -432,11 +419,9 @@ void MemoryComm::CollectPid(std::vector<int32_t> &pids) {
   if (!ret) {
     DvmException(rank_id_, "Collect pid failed");
   }
-#endif
 }
 
 void MemoryComm::CollectShareableHandle() {
-#ifndef VK_SIM_MODEL
   if (aclrtMemExportToShareableHandle(physical_mem_handle_, ACL_MEM_HANDLE_TYPE_NONE, 0, &peer_mem_handle_[rank_id_]) !=
       ACL_SUCCESS) {
     DvmException(rank_id_, "aclrtMemExportToShareableHandle failed");
@@ -446,11 +431,9 @@ void MemoryComm::CollectShareableHandle() {
   if (!ret) {
     DvmException(rank_id_, "Collect name failed");
   }
-#endif
 }
 
 void MemoryComm::SetPidToShareableHandle(std::vector<int32_t> &pids) {
-#ifndef VK_SIM_MODEL
   for (int i = 0; i < rank_size_; i++) {
     if (i == rank_id_) {
       continue;
@@ -460,11 +443,9 @@ void MemoryComm::SetPidToShareableHandle(std::vector<int32_t> &pids) {
       DvmException(rank_id_, "aclrtMemSetPidToShareableHandle failed");
     }
   }
-#endif
 }
 
 void MemoryComm::OpenIpcMem() {
-#ifndef VK_SIM_MODEL
   static std::mutex mut;
   std::lock_guard<std::mutex> lock(mut);
   for (int i = 0; i < rank_size_; i++) {
@@ -484,11 +465,9 @@ void MemoryComm::OpenIpcMem() {
       DvmException(rank_id_, "map virtual memory addr to physical memory addr failed");
     }
   }
-#endif
 }
 
 void MemoryComm::InitCommon() {
-#ifndef VK_SIM_MODEL
   for (size_t i = 0; i < static_cast<size_t>(rank_size_); i++) {
     if (static_cast<size_t>(rank_id_) == i) {
       continue;
@@ -506,7 +485,6 @@ void MemoryComm::InitCommon() {
       DvmException(rank_id_, "aclrtDeviceEnablePeerAccess failed");
     }
   }
-#endif
 }
 
 void MemoryComm::InitCommMem() {
@@ -528,7 +506,6 @@ void MemoryComm::InitCommMem() {
 }
 
 void MemoryComm::FreeCommMem() {
-#ifndef VK_SIM_MODEL
   for (size_t i = 0; i < static_cast<size_t>(rank_size_); i++) {
     // step 1: unmap virtual memory address and physical memory space
     if (aclrtUnmapMem(reinterpret_cast<void *>(peer_mem_[i])) != ACL_SUCCESS) {
@@ -543,7 +520,6 @@ void MemoryComm::FreeCommMem() {
   if (aclrtFreePhysical(physical_mem_handle_) != ACL_SUCCESS) {
     DvmException(rank_id_, "aclrtFreePhysical failed");
   }
-#endif
 }
 
 bool MemoryComm::Init() {

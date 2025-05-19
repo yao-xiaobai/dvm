@@ -567,9 +567,6 @@ void KernelPy::DryRun(int core_idx, bool cube_core) {
 
 py::object KernelPy::Perf() {
 #define TEST_NUM 10
-#ifdef VK_SIM_MODEL
-  return py::none();
-#else
   // warm up
   if (kernel_.GetImpl()->KType() == kEager) {
     ASCEND_CALL(kernel_.EagerLaunch(nullptr));
@@ -611,7 +608,6 @@ py::object KernelPy::Perf() {
   ASCEND_CALL(aclrtDestroyEvent(start));
   ASCEND_CALL(aclrtDestroyEvent(end));
   return py::make_tuple(py::float_(min_us), py::float_(max_us), py::float_(total_us / float(TEST_NUM)));
-#endif
 }
 
 void KernelPy::Input(const py::object &load, const py::object &array) {

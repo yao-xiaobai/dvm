@@ -17,19 +17,9 @@
 #include <unordered_map>
 #include <vector>
 #include <cstring>
+#include "acl/acl_rt.h"
 #include "code.h"
 #include "ops.h"
-
-#ifndef VK_SIM_MODEL
-#include "acl/acl_rt.h"
-#else
-#define aclrtMallocHost(addr, size) \
-  0;                                \
-  *addr = std::malloc(size)
-#define aclrtFreeHost(addr) \
-  0;                        \
-  std::free(addr)
-#endif
 
 namespace dvm {
 namespace {
@@ -1139,16 +1129,12 @@ void Code::BindOp(RelocAddr &op, const RelocAddr &target) {
 }
 
 int Code::LaunchEx(void *workspace, void *stream) {
-#ifdef VK_SIM_MODEL
-  return -1;
-#else
   auto data_dev = reinterpret_cast<uint8_t *>(workspace);
   auto ret = aclrtMemcpyAsync(data_dev, data_size_, data_, data_size_, ACL_MEMCPY_HOST_TO_DEVICE, stream);
   EXCEPTION_IF(ret != 0, "aclrtMemcpyAsync error");
   uint64_t args[] = {reinterpret_cast<uint64_t>(data_dev), *(reinterpret_cast<uint64_t *>(data_) + 1)};
   auto stub_func = System::Instance().StubFunc(target_);
   return System::Instance().rtKernelLaunch(stub_func, block_dim_, args, sizeof(args), stream);
-#endif
 }
 
 uint64_t Code::ReserveCodeSpace(uint64_t workspace_size) {

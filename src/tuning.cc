@@ -17,9 +17,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <cstring>
-#ifndef VK_SIM_MODEL
 #include "acl/acl_rt.h"
-#endif
 #include "tuning.h"
 #include "xkernel.h"
 #include "ops.h"
@@ -58,7 +56,6 @@ class ManualCubeTuner : public CubeTuner {
 CubeTuner::~CubeTuner() {}
 
 void OnlineCubeTuner::GenTile(CubeOp *op, vCubeOp *code) {
-#ifndef VK_SIM_MODEL
   auto &tuning_table = CubeTuner::CacheTable();
   TuningInfo &best_tuning = tuning_table[GenKey(op, code)];
   if (best_tuning.swizzle == 0) {
@@ -87,7 +84,6 @@ void OnlineCubeTuner::GenTile(CubeOp *op, vCubeOp *code) {
   code->swizzle = best_tuning.swizzle;
   op->core_loop_ = best_tuning.core_loop;
   op->block_dim_ = best_tuning.block_dim;
-#endif
 }
 
 void OnlineCubeTuner::TileV3(TuneData &td, CubeOp *mm, vCubeOp *op) {
@@ -163,7 +159,6 @@ void OnlineCubeTuner::TileV3(TuneData &td, CubeOp *mm, vCubeOp *op) {
 }
 
 void OnlineCubeTuner::Tuning(TuneData &td, const TuningInfo &parameter) {
-#ifndef VK_SIM_MODEL
   ManualCubeTuner tuner(parameter);
   static_cast<MixKernel *>(td.kernel.GetImpl())->SetTuner(&tuner);
   td.kernel.CodeGen();
@@ -197,7 +192,6 @@ void OnlineCubeTuner::Tuning(TuneData &td, const TuningInfo &parameter) {
     td.best_time = mean_time;
     td.best_para = parameter;
   }
-#endif
 }
 
 LazyCubeTuner::~LazyCubeTuner() {
@@ -267,7 +261,6 @@ void LazyCubeTuner::GenTile(CubeOp *op, vCubeOp *code) {
 }
 
 int LazyCubeTuner::Launch(CubeOp *op, Code &code, void *stream) {
-#ifndef VK_SIM_MODEL
   auto cube_code = reinterpret_cast<vCubeOp *>(code.data_ + code.HeadSize());
   uint32_t space_idx = cube_code->unique_id;
   if (space_idx == (uint32_t)-1) {
@@ -296,7 +289,6 @@ int LazyCubeTuner::Launch(CubeOp *op, Code &code, void *stream) {
     std::unique_lock<std::mutex> lock(ctx->mutex_);
     ctx->cond_var_.notify_all();
   }
-#endif
   return 0;
 }
 
