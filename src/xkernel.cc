@@ -1018,8 +1018,11 @@ VKernelE::VKernelE(WsAllocFunc func, void *user_data)
   areas_.reserve(16);
   kernels_.reserve(8);
   if (g_eager_pv_width == -1) {
-    const char *width = getenv("DVM_EAGER_PV_WIDTH");
-    g_eager_pv_width = width != nullptr ? std::stoi(width) : 8;
+    if (const char *width = getenv("DVM_EAGER_PV_WIDTH"); width != nullptr) {
+      g_eager_pv_width = std::stoi(width);
+    } else {
+      g_eager_pv_width = System::Instance().deterministic_ ? 0 : 8;
+    }
     ASSERT(g_eager_pv_width <= EagerVector::kMaxPvNum);
   }
 }
