@@ -28,6 +28,7 @@ def _expect_ar(a):
 def test_vec_ar(comm):
     t = Tester("comm_pipe")
     t.stage_switch("static")
+    np.random.seed(2)
     a = np.random.normal(0, 1, [4, 8192]).astype(np.float32)
     x1 = t.load(a)
     x2 = t.binary("Add", x1, 0.1)
@@ -36,8 +37,20 @@ def test_vec_ar(comm):
     t.stage_switch("hccl")
     x5 = t.stage_load(x4)
     x6 = t.allreduce(x5)
-    expect_x4 = (a + 0.1) * 0.5
-    expect_x6 = _expect_ar(expect_x4)
-    x7 = t.store_expect(x6, expect_x6)
+    x7 = t.store_expect(x6, (a + 0.1) * 0.5 * t.rank_size())
     assert (t.run_check())
 
+def test_ar_vec(comm):
+    t = Tester("comm_pipe")
+    np.random.seed(1)
+    a = np.random.normal(0, 1, [4, 8192]).astype(np.float32)
+    t.stage_switch("hccl")
+    x1 = t.load(a)
+    x2 = t.allreduce(x1)
+    x3 = t.stage_store(x2)
+    t.stage_switch("static")
+    x4 = t.stage_load(x3)
+    x5 = t.binary("Add", x4, 0.1)
+    x6 = t.binary("Mul", x5, 0.5)
+    x7 = t.store_expect(x6, (a * t.rank_size() + 0.1) * 0.5)
+    assert (t.run_check())

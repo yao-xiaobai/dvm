@@ -120,8 +120,8 @@ int AllReduceCommTask::Launch(uint64_t offset, uint64_t count, void *stream) {
   offset *= ITEM_SIZE[comm_->type_id_];
   auto send_buf = reinterpret_cast<uint8_t *>(input_->addr_.gm) + offset;
   auto recv_buf = reinterpret_cast<uint8_t *>(output_->addr_.gm) + offset;
-  int ret = HcclAllReduce(send_buf, recv_buf, count, data_type_, op_, domain_, stream);
-  return ret;
+  ERROR_CHECK(HcclAllReduce(send_buf, recv_buf, count, data_type_, op_, domain_, stream));
+  return 0;
 }
 
 void AllReduceCommTask::Dump(std::ostringstream &oss, const std::string &indent) {
@@ -134,12 +134,12 @@ int HcclCommWrap::LaunchWrap(void *workspace, void *stream) {
   }
   auto comm_stream = System::Instance().CommStream();
   aclrtEvent event;
-  aclrtCreateEvent(&event);
+  ERROR_CHECK(aclrtCreateEvent(&event));
   auto ret = comm_->Launch(0, count_, comm_stream);
-  aclrtRecordEvent(event, comm_stream);
-  aclrtStreamWaitEvent(stream, event);
-  aclrtResetEvent(stream, event);
-  aclrtDestroyEvent(event);
+  ERROR_CHECK(aclrtRecordEvent(event, comm_stream));
+  ERROR_CHECK(aclrtStreamWaitEvent(stream, event));
+  ERROR_CHECK(aclrtResetEvent(event, stream));
+  ERROR_CHECK(aclrtDestroyEvent(event));
   return ret;
 }
 
@@ -185,19 +185,45 @@ int PrevCommWrap::LaunchWrap(void *workspace, void *stream) {
     for (uint64_t j = 0; j < code.repeat; ++j) {
       code.Reloc(offset);
       code.code->Launch(ws_ptr, stream);
-      aclrtRecordEvent(event_, stream);
-      aclrtStreamWaitEvent(comm_stream, event_);
+      ERROR_CHECK(aclrtRecordEvent(event_, stream));
+      ERROR_CHECK(aclrtStreamWaitEvent(comm_stream, event_));
       comm_->Launch(offset, code.stride, comm_stream);
       ws_ptr += code.ws;
       offset += code.stride;
     }
   };
-  pipe_launch(prev_->body_);
-  if (prev_->tail_.code) {
-    pipe_launch(prev_->tail_);
+  pipe_launch(kernel_->body_);
+  if (kernel_->tail_.code) {
+    pipe_launch(kernel_->tail_);
   }
-  aclrtRecordEvent(event_, comm_stream);
-  aclrtStreamWaitEvent(stream, event_);
+  // TODO: donot wait if comm_stream is from user
+  ERROR_CHECK(aclrtRecordEvent(event_, comm_stream));
+  ERROR_CHECK(aclrtStreamWaitEvent(stream, event_));
+  ERROR_CHECK(aclrtResetEvent(event_, stream));
+  return 0;
+}
+
+int CommPostWrap::LaunchWrap(void *workspace, void *stream) {
+  uint64_t offset = 0;
+  auto ws_ptr = static_cast<uint8_t *>(workspace);
+  ws_ptr += stage_reloc_.Reloc(workspace);
+  auto comm_stream = System::Instance().CommStream();
+  auto pipe_launch = [&offset, &ws_ptr, comm_stream, stream, this](ShardKernel::ShardCode &code) {
+    for (uint64_t j = 0; j < code.repeat; ++j) {
+      comm_->Launch(offset, code.stride, comm_stream);
+      ERROR_CHECK(aclrtRecordEvent(event_, comm_stream));
+      ERROR_CHECK(aclrtStreamWaitEvent(stream, event_));
+      code.Reloc(offset);
+      code.code->Launch(ws_ptr, stream);
+      ws_ptr += code.ws;
+      offset += code.stride;
+    }
+  };
+  pipe_launch(kernel_->body_);
+  if (kernel_->tail_.code) {
+    pipe_launch(kernel_->tail_);
+  }
+  ERROR_CHECK(aclrtResetEvent(event_, stream));
   return 0;
 }
 
@@ -241,8 +267,11 @@ void CommPipeKernel::Append(NDObject *obj) {
 uint64_t CommPipeKernel::CodeGen() {
   if (mode_ == kModeNone) {
     if (prev_ == nullptr) {
+      ASSERT(post_ != nullptr);
+      auto task = comm_.Task();
+      wrap_ = new CommPostWrap(task, post_);
+      task->output_offset_ = true;
       mode_ = kCommPost;
-      // TODO: wrap_
     } else if (post_ == nullptr) {
       wrap_ = new PrevCommWrap(prev_, comm_.Task());
       mode_ = kPrevComm;
@@ -264,6 +293,26 @@ uint64_t CommPipeKernel::CodeGen() {
       auto &reloc = wrap->stage_reloc_;
       reloc.from = &(GetStageStore(task->input_)->addr_);
       reloc.to = &task->input_->addr_;
+      reloc.stride = size;
+      ws += size;
+    }
+    return ws;
+  } else if (mode_ == kCommPost) {
+    uint64_t ws = post_->ShardGen(npart);
+    auto wrap = static_cast<CommPostWrap *>(wrap_);
+    auto task = comm_.Task();
+    task->Normalize();
+    if (task->output_->CheckFlag(OBJ_FLAG_STAGE_IO)) {
+      auto size = task->output_->Size();
+      auto &reloc = wrap->stage_reloc_;
+      reloc.from = &task->output_->addr_;
+      for (auto io : post_->ios_) {
+        if (io->CheckFlag(OBJ_FLAG_STAGE_IO)) {
+          ASSERT(GetStageStore(io) == task->output_);
+          reloc.to = &io->addr_;
+          break;
+        }
+      }
       reloc.stride = size;
       ws += size;
     }
@@ -306,7 +355,7 @@ std::string &CommPipeKernel::DisAssemble() {
     oss << std::endl;
   }
   if (post_) {
-    oss << "// prev kernel" << std::endl;
+    oss << "// post kernel" << std::endl;
     post_->ShardDas(oss);
     oss << std::endl;
   }

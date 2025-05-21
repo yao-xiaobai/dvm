@@ -53,6 +53,12 @@ namespace dvm {
   } while (0)
 void DvmException(const char *error_str);
 
+#define ERROR_CHECK(func)  do {            \
+    if ((func) != 0) {                     \
+      DvmException(#func);                 \
+    }                                      \
+  } while (0)
+
 enum AiCoreArch {
   kAiCore_C220,
 };

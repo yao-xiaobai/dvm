@@ -171,7 +171,7 @@ class HcclCommKernel : public VKernel {
 
 class PrevCommWrap : public CodeWrap {
  public:
-  PrevCommWrap(ShardKernel *prev, CommTask *comm) : prev_(prev), comm_(comm) { aclrtCreateEvent(&event_); }
+  PrevCommWrap(ShardKernel *prev, CommTask *comm) : kernel_(prev), comm_(comm) { aclrtCreateEvent(&event_); }
   ~PrevCommWrap() { aclrtDestroyEvent(event_); }
   int LaunchWrap(void *workspace, void *stream) override;
 
@@ -189,9 +189,15 @@ class PrevCommWrap : public CodeWrap {
   StageReloc stage_reloc_;
 
  protected:
-  ShardKernel *prev_;
+  ShardKernel *kernel_;
   CommTask *comm_;
   aclrtEvent event_;
+};
+
+class CommPostWrap : public PrevCommWrap {
+ public:
+  CommPostWrap(CommTask *comm, ShardKernel *post) : PrevCommWrap(post, comm) {}
+  int LaunchWrap(void *workspace, void *stream) override;
 };
 
 class CommPipeKernel : public VKernel {
