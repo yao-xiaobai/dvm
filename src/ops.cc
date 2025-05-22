@@ -905,9 +905,7 @@ int NDStore::Emit(VectorKernel &k) {
 
 void NDStore::Dump(bool verbose, std::ostringstream &oss) { oss << "Store"; }
 
-void NDStore::DimChanged(NDObject *op) {
-  static_cast<NDStore *>(op)->UpdateDimMask();
-}
+void NDStore::DimChanged(NDObject *op) { static_cast<NDStore *>(op)->UpdateDimMask(); }
 
 int CopyOp::Emit(VectorKernel &k) {
   return EmitCopy(insn_, xbuf_, lhs_->xbuf_, nd_.stride_back() * ITEM_SIZE[type_id_]);
@@ -1755,7 +1753,8 @@ void ReduceOp::Normalize(std::vector<NDObject *> &run_ops) {
     if (input->nd_[d] == 1) continue;
     if (d != red_ext) {
       if (lead_dim == -1) {
-        for (lead_dim = 0; lead_dim < d && input->nd_[lead_dim] == 1; lead_dim++);
+        for (lead_dim = 0; lead_dim < d && input->nd_[lead_dim] == 1; lead_dim++)
+          ;
       }
       if (red_start >= 0) {
         _ReduceOp *obj;
@@ -1781,7 +1780,8 @@ void ReduceOp::Normalize(std::vector<NDObject *> &run_ops) {
       red_start = d;
     }
     red_end = d;
-    for (red_ext = d + 1; red_ext < static_cast<int>(input->nd_.size()) && input->nd_[red_ext] == 1; red_ext++);
+    for (red_ext = d + 1; red_ext < static_cast<int>(input->nd_.size()) && input->nd_[red_ext] == 1; red_ext++)
+      ;
   }
   ndd_.dims = input->nd_.dims();
   if (red_start != -1) {
@@ -1947,7 +1947,7 @@ bool OneHotOp::AlignNdd(NDSpaceData *ndd) {
       if (auto dim = dims[i]; dim > 1 && dim != ndd_[i]) {
         dims.resize(size + 1);
         for (auto j = size; j > depth_dim; --j) {
-          dims[j] = dims[j -1];
+          dims[j] = dims[j - 1];
         }
         dims[depth_dim] = 1;
         return true;
@@ -2853,9 +2853,15 @@ int ReduceScatterOp::MultiLoadEmit(VectorKernel &k) {
   return code_size;
 }
 
-AllReduceOpBase::AllReduceOpBase(NDObject *input, const Communicator *comm)
+AllReduceOpBase::AllReduceOpBase(int op_type, NDObject *input, const Communicator *comm)
     : CommOp(input, comm, ObjectType::kAllReduce) {
-  add_id_ = binary_id_list[kAdd].ids[type_id_ == kBFloat16 ? kFloat32 : type_id_];
+  if (op_type == ReduceOpType::kSum) {
+    insn_id_ = binary_id_list[kAdd].ids[type_id_ == kBFloat16 ? kFloat32 : type_id_];
+  } else if (op_type == ReduceOpType::kMax) {
+    insn_id_ = binary_id_list[kMaximum].ids[type_id_ == kBFloat16 ? kFloat32 : type_id_];
+  } else {
+    ASSERT(0);
+  }
   max_type_ = type_id_ == kBFloat16 ? kFloat32 : type_id_;
 }
 
@@ -2932,7 +2938,7 @@ int AllReduceOp<is_bf16>::MatmulEmit(VectorKernel &k) {
 
     // Twoshot Stage 1
     bool is_begin = true;
-    uint64_t add_dst = xbufs_[1] + per_rank_offset * rank_id;
+    uint64_t binary_dst = xbufs_[1] + per_rank_offset * rank_id;
     uint64_t rhs = xbufs_[0];
     uint64_t rhs2 = 0;
     uint64_t lhs = lhs_->xbuf_ + per_rank_offset * rank_id;
@@ -2940,16 +2946,16 @@ int AllReduceOp<is_bf16>::MatmulEmit(VectorKernel &k) {
     if constexpr (is_bf16) {
       // avoid address after cast
       ASSERT(xbuf_size_ % (2 * SIMD_BLOCK_SIZE) == 0);
-      add_dst = xbufs_[1] + xbuf_size_ / 2;
+      binary_dst = xbufs_[1] + xbuf_size_ / 2;
       vUnary op;
-      op.xd = add_dst;
+      op.xd = binary_dst;
       auto cast_id = cast_id_list[kBFloat16][kFloat32];
       op.xn = lhs;
       op.count = this_rank_count;
       current_insn = insn_ + code_size;
       code_size += vUnary::Encode(current_insn, cast_id, op);
       *current_insn |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
-      lhs = add_dst;
+      lhs = binary_dst;
     }
 
     for (int i = 1; i < rank_size; ++i) {
@@ -2990,13 +2996,13 @@ int AllReduceOp<is_bf16>::MatmulEmit(VectorKernel &k) {
         *current_insn |= 0x1ul << V_HEAD_WAIT_FLAG_OFFSET | forward_event << V_HEAD_WAIT_EVENT_OFFSET;
       }
 
-      vBinary add;
-      add.xd = add_dst;
-      add.xn = is_begin ? lhs : add_dst;
-      add.xm = rhs2;
-      add.count = this_rank_count;
+      vBinary binary_op;  // this binary op can be add or max
+      binary_op.xd = binary_dst;
+      binary_op.xn = is_begin ? lhs : binary_dst;
+      binary_op.xm = rhs2;
+      binary_op.count = this_rank_count;
       current_insn = insn_ + code_size;
-      code_size += vBinary::Encode(current_insn, add_id_, add);
+      code_size += vBinary::Encode(current_insn, insn_id_, binary_op);
       *current_insn |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
       if (type_id_ != kBFloat16) {
         *current_insn |= 0x1ul << V_HEAD_WAIT_FLAG_OFFSET | forward_event << V_HEAD_WAIT_EVENT_OFFSET;
@@ -3014,12 +3020,12 @@ int AllReduceOp<is_bf16>::MatmulEmit(VectorKernel &k) {
       vUnary op;
       op.xd = xbufs_[1] + per_rank_offset * rank_id;
       auto cast_id = cast_id_list[kFloat32][kBFloat16];
-      op.xn = add_dst;
+      op.xn = binary_dst;
       op.count = this_rank_count;
       current_insn = insn_ + code_size;
       code_size += vUnary::Encode(current_insn, cast_id, op);
       *current_insn |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
-      add_dst = xbufs_[1] + per_rank_offset * rank_id;
+      binary_dst = xbufs_[1] + per_rank_offset * rank_id;
     }
 
     // TwoShot stage 2
@@ -3028,7 +3034,7 @@ int AllReduceOp<is_bf16>::MatmulEmit(VectorKernel &k) {
     vPeerDMA p_store;
     p_store.peer_mem = comm_->GetPeerMemPtr(rank_id) + PEERMEM_TWOSHOT_OFFSET;
     p_store.flag_mem = comm_->GetPeerMemPtr(rank_id) + PEERMEM_TWOSHOT_FLAG_OFFSET;
-    p_store.xn = add_dst;  // store result of Allreduce
+    p_store.xn = binary_dst;  // store result of Allreduce
     p_store.tile_stride = tile_stride_size;
     p_store.lenburst = this_rank_lenburst;
     p_store.tail_lenburst = p_store.lenburst;
@@ -3089,7 +3095,7 @@ int AllReduceOp<is_bf16>::MatmulEmit(VectorKernel &k) {
     }
 
     bool is_begin = true;
-    uint64_t add_dst = xbuf_;
+    uint64_t binary_dst = xbuf_;
     uint64_t rhs = 0;
     uint64_t rhs2 = 0;
     bool is_ping = true;
@@ -3139,13 +3145,13 @@ int AllReduceOp<is_bf16>::MatmulEmit(VectorKernel &k) {
         *current_insn |= 0x1ul << V_HEAD_WAIT_FLAG_OFFSET | forward_event << V_HEAD_WAIT_EVENT_OFFSET;
       }
 
-      vBinary add;
-      add.xd = add_dst;
-      add.xn = is_begin ? lhs : add_dst;
-      add.xm = rhs2;
-      add.count = ndd_.stride_back();
+      vBinary binary_op;  // this binary op can be add or max
+      binary_op.xd = binary_dst;
+      binary_op.xn = is_begin ? lhs : binary_dst;
+      binary_op.xm = rhs2;
+      binary_op.count = ndd_.stride_back();
       current_insn = insn_ + code_size;
-      code_size += vBinary::Encode(current_insn, add_id_, add);
+      code_size += vBinary::Encode(current_insn, insn_id_, binary_op);
       *current_insn |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
       if (type_id_ != kBFloat16) {
         *current_insn |= 0x1ul << V_HEAD_WAIT_FLAG_OFFSET | forward_event << V_HEAD_WAIT_EVENT_OFFSET;
@@ -3162,7 +3168,7 @@ int AllReduceOp<is_bf16>::MatmulEmit(VectorKernel &k) {
       vUnary op;
       op.xd = xbuf_;
       auto cast_id = cast_id_list[kFloat32][kBFloat16];
-      op.xn = add_dst;
+      op.xn = binary_dst;
       op.count = ndd_.stride_back();
       current_insn = insn_ + code_size;
       code_size += vUnary::Encode(current_insn, cast_id, op);
@@ -3241,22 +3247,22 @@ int AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
     uint64_t rhs = xbufs_[0];
     uint64_t rhs2 = 0;
     auto lhs = lhs_->xbuf_ + per_rank_offset * rank_id;
-    uint64_t add_dst = xbufs_[1] + per_rank_offset * rank_id;  // used as destnation of add
+    uint64_t binary_dst = xbufs_[1] + per_rank_offset * rank_id;  // used as destnation of add
 
     // bf16 would be cast to f32 to be added
     if constexpr (is_bf16) {
       // avoid address after cast
       ASSERT(xbuf_size_ % (2 * SIMD_BLOCK_SIZE) == 0);
-      add_dst = xbufs_[1] + xbuf_size_ / 2;
+      binary_dst = xbufs_[1] + xbuf_size_ / 2;
       vUnary op;
-      op.xd = add_dst;
+      op.xd = binary_dst;
       auto cast_id = cast_id_list[kBFloat16][kFloat32];
       op.xn = lhs;
       op.count = this_rank_block * num_in_block;
       current_insn = insn_ + code_size;
       code_size += vUnary::Encode(current_insn, cast_id, op);
       *current_insn |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
-      lhs = add_dst;
+      lhs = binary_dst;
     }
 
     for (int i = 1; i < rank_size; ++i) {
@@ -3290,13 +3296,13 @@ int AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
         *current_insn |= 0x1ul << V_HEAD_WAIT_FLAG_OFFSET | forward_event << V_HEAD_WAIT_EVENT_OFFSET;
       }
 
-      vBinary add;
-      add.xd = add_dst;
-      add.xn = is_begin ? lhs : add_dst;
-      add.xm = rhs2;
-      add.count = this_rank_block * num_in_block;
+      vBinary binary_op;
+      binary_op.xd = binary_dst;
+      binary_op.xn = is_begin ? lhs : binary_dst;
+      binary_op.xm = rhs2;
+      binary_op.count = this_rank_block * num_in_block;
       current_insn = insn_ + code_size;
-      code_size += vBinary::Encode(current_insn, add_id_, add);
+      code_size += vBinary::Encode(current_insn, insn_id_, binary_op);
       *current_insn |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
       if (type_id_ != kBFloat16) {
         *current_insn |= 0x1ul << V_HEAD_WAIT_FLAG_OFFSET | forward_event << V_HEAD_WAIT_EVENT_OFFSET;
@@ -3310,12 +3316,12 @@ int AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
       vUnary op;
       op.xd = xbufs_[1] + per_rank_offset * rank_id;
       auto cast_id = cast_id_list[kFloat32][kBFloat16];
-      op.xn = add_dst;
+      op.xn = binary_dst;
       op.count = this_rank_block * num_in_block;
       current_insn = insn_ + code_size;
       code_size += vUnary::Encode(current_insn, cast_id, op);
       *current_insn |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
-      add_dst = xbufs_[1] + per_rank_offset * rank_id;
+      binary_dst = xbufs_[1] + per_rank_offset * rank_id;
     }
 
     // TwoShot stage 2
@@ -3328,7 +3334,7 @@ int AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
     vPeerDMA p_store2;
     p_store2.peer_mem = comm_->GetPeerMemPtr(rank_id) + PEERMEM_TWOSHOT_OFFSET;
     p_store2.flag_mem = comm_->GetPeerMemPtr(rank_id) + PEERMEM_TWOSHOT_FLAG_OFFSET;
-    p_store2.xn = add_dst;  // store result of Allreduce
+    p_store2.xn = binary_dst;  // store result of Allreduce
     p_store2.tile_stride = tile_stride_size;
     p_store2.lenburst = this_rank_block;
     p_store2.tail_lenburst = p_store2.lenburst;
@@ -3433,13 +3439,13 @@ int AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
         *current_insn |= 0x1ul << V_HEAD_WAIT_FLAG_OFFSET | forward_event << V_HEAD_WAIT_EVENT_OFFSET;
       }
 
-      vBinary add;
-      add.xd = xbuf_;
-      add.xn = is_begin ? lhs : xbuf_;
-      add.xm = rhs2;
-      add.count = ndd_.stride_back();
+      vBinary binary_op;
+      binary_op.xd = xbuf_;
+      binary_op.xn = is_begin ? lhs : xbuf_;
+      binary_op.xm = rhs2;
+      binary_op.count = ndd_.stride_back();
       current_insn = insn_ + code_size;
-      code_size += vBinary::Encode(current_insn, add_id_, add);
+      code_size += vBinary::Encode(current_insn, insn_id_, binary_op);
       *current_insn |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
       if (type_id_ != kBFloat16) {
         *current_insn |= 0x1ul << V_HEAD_WAIT_FLAG_OFFSET | forward_event << V_HEAD_WAIT_EVENT_OFFSET;

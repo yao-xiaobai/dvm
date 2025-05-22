@@ -20,7 +20,7 @@ import pytest
 def _expect_ar(a):
     t = Tester("hccl")
     x1 = t.load(a)
-    x2 = t.allreduce(x1)
+    x2 = t.allreduce("sum", x1)
     x3 = t.store(x2)
     t.run()
     return t.output(x3) 
@@ -36,7 +36,7 @@ def test_vec_ar(comm):
     x4 = t.stage_store(x3)
     t.stage_switch("hccl")
     x5 = t.stage_load(x4)
-    x6 = t.allreduce(x5)
+    x6 = t.allreduce("sum", x5)
     x7 = t.store_expect(x6, (a + 0.1) * 0.5 * t.rank_size())
     assert (t.run_check())
 

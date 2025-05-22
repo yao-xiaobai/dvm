@@ -30,15 +30,15 @@ class SocketChannel;
 
 class Communicator {
  public:
-  virtual ~Communicator(){}
+  virtual ~Communicator() {}
 
   uint8_t *GetPeerMemPtr(size_t i) const { return peer_mem_[i % rank_size_]; };
   const int GetRankId() const { return rank_id_; }
   const int GetRankSize() const { return rank_size_; }
 
  protected:
-  int rank_id_;    // global rank id
-  int rank_size_;  // global rank size
+  int rank_id_;         // global rank id
+  int rank_size_;       // global rank size
   uint8_t **peer_mem_;  // virtual memory addr of peer memory
 };
 
