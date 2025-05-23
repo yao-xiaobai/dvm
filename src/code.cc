@@ -98,6 +98,8 @@ void DumpAtomicCum(const DumpInfo &dump_info, std::ostringstream &oss) {
   vAtomicCum::Decode(dump_info.insn, *dump_info.insn, op);
   oss << op.count;
   oss << " " << reinterpret_cast<void *>(op.xd) << ", " << reinterpret_cast<void *>(op.xn);
+  oss << " //";
+  DumpVal("red_op", op.red_op, oss);
   if (op.round_rank > 0) {
     oss << ", ";
     DumpRounds(op.round_rank, dump_info.insn + vAtomicCum::ROUND_OFFSET, oss);
@@ -273,6 +275,8 @@ void DumpStoreAtomic(const DumpInfo &dump_info, std::ostringstream &oss) {
   DumpVal("iter_tail", op.iter_tail, oss);
   oss << ", ";
   DumpVal("pad_size", op.pad_size, oss);
+  oss << ", ";
+  DumpVal("red_op", op.red_op, oss);
   if (op.round_rank > 0) {
     oss << ", ";
     DumpRounds(op.round_rank, dump_info.insn + vStoreAtomic::ROUND_OFFSET, oss);
@@ -452,7 +456,7 @@ void DumpNop(const DumpInfo &dump_info, std::ostringstream &oss) { oss << "0"; }
 void DumpClearPad(const DumpInfo &dump_info, std::ostringstream &oss) {
   vClearPad op;
   vClearPad::Decode(dump_info.insn, *dump_info.insn, op);
-  oss << op.iter_size << "x" << op.iter_num << " " << reinterpret_cast<void *>(op.xd) << " //";
+  oss << op.iter_size << "x" << op.iter_num << " " << reinterpret_cast<void *>(op.xd) << ", " << op.scalar << " //";
   DumpVal("iter_stride", op.iter_stride, oss);
   oss << ", ";
   DumpVal("simd_width", op.simd_width, oss);
@@ -471,8 +475,7 @@ void DumpElementAny(const DumpInfo &dump_info, std::ostringstream &oss) {
 void DumpOneHot(const DumpInfo &dump_info, std::ostringstream &oss) {
   vOneHot op;
   vOneHot::Decode(dump_info.insn, op);
-  oss << op.data_size << " " << reinterpret_cast<void *>(op.xd) << ", "
-      << reinterpret_cast<void *>(op.xn) << " //";
+  oss << op.data_size << " " << reinterpret_cast<void *>(op.xd) << ", " << reinterpret_cast<void *>(op.xn) << " //";
   DumpVal("mode", op.mode, oss);
   oss << ", ";
   DumpVal("iter_num", op.iter_num, oss);
@@ -666,8 +669,12 @@ std::unordered_map<uint64_t, std::tuple<DumpFunc *, std::string, std::string>> o
   {V_SEL_INT32, {&DumpSelect, "Select", "int32"}},
   {V_RSUM_X, {&DumpReduceX, "SumX", "fp32"}},
   {V_RSUM_Y, {&DumpReduceY, "SumY", "fp32"}},
+  {V_RMAX_X, {&DumpReduceX, "MaxX", "fp32"}},
+  {V_RMAX_Y, {&DumpReduceY, "MaxY", "fp32"}},
+  {V_RMIN_X, {&DumpReduceX, "MinX", "fp32"}},
+  {V_RMIN_Y, {&DumpReduceY, "MinY", "fp32"}},
   {V_RSUM_JOIN, {&DumpReduceJoin, "SumJoin", "fp32"}},
-  {V_CLR_PAD, {&DumpClearPad, "ClrPad", "fp32"}},
+  {V_CLR_PAD, {&DumpClearPad, "ClrPad", "b32"}},
   {V_ELEMENT_ANY, {&DumpElementAny, "ElementAny", "fp32"}},
   {V_REMOVEPAD, {&DumpRemovePad, "RemovePad", "u32"}},
   {V_REMOVEPAD_U16, {&DumpRemovePad, "RemovePad", "u16"}},
@@ -836,7 +843,7 @@ class DisAssembler {
     DumpVal("swizzle", op->swizzle, oss);
     oss << ", ";
     DumpVal("group_num", op->group_num, oss);
-  
+
     if (op->flags & V_CUBE_FLAG_GROUPED_LIST) {
       oss << ", ";
       DumpVal("group_list", reinterpret_cast<void *>(op->gm_group_list), oss);
@@ -933,7 +940,7 @@ class DisAssembler {
     auto offset = vGetBitRange(entry, V_ENTRY_VE_VISIT_OFFSET_OFFSET, V_ENTRY_VE_VISIT_OFFSET_BITS);
     auto visit_code = reinterpret_cast<bcodeptr_t>(bcode + offset * sizeof(uint64_t));
     vVisitMix visit;
-    vVisitMix::Decode(visit_code , visit);
+    vVisitMix::Decode(visit_code, visit);
     vShard2D shard;
     vVisitMix::DecodeShard(visit_code, shard);
     oss << sub_indent << "aiv(sub_tile_num=[" << visit.subtile0 << ", " << visit.subtile1 << "], "

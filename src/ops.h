@@ -868,7 +868,6 @@ class BroadcastScalarOp : public NDObject {
 
 class _ReduceOp : public FlexOp {
  public:
-  enum { SUM, MAX, MIN };
   _ReduceOp(NDObject *input, int red_op)
       : FlexOp(input, nullptr, input->type_id_, ObjectType::kReduce), red_op_(red_op) {
     nd_.data = &ndd_;
@@ -894,9 +893,9 @@ class _ReduceOp : public FlexOp {
   static void DimChanged(NDObject *op);
 
   NDSpaceData ndd_;
+  int red_op_;
 
  protected:
-  int red_op_;
   int start_dim_;
   int end_dim_;
   int tail_dim_;
@@ -910,7 +909,7 @@ class ReduceOp : public _ReduceOp {
       : _ReduceOp(input, red_op), keepdims_(keepdims) {
     dims_ref_ = dims_ref;
     shape_ref_ = &shape_;
-    if (System::Instance().deterministic_) {
+    if (System::Instance().deterministic_ && red_op_ == ReduceOpType::kSum) {
       ws_num_ = 2;
       visit_ = new RedVisitCoder();
     } else {

@@ -20,7 +20,7 @@
 #include <numeric>
 #include <algorithm>
 #include <mutex>
-#include <float.h>
+#include <limits>
 #include "ops.h"
 #include "kernel.h"
 #include "comm.h"
@@ -173,7 +173,7 @@ int64_t SelectSimdWidth(int64_t iter_size, DType type_id) {
   return simd_block * block_width;
 }
 
-uint32_t EmitClearPad(uint64_t *pc, NDObject *op, uint64_t iter_tail, uint64_t simd_width) {
+uint32_t EmitClearPad(uint64_t *pc, NDObject *op, uint64_t iter_tail, uint64_t simd_width, uint64_t scalar = 0) {
   vClearPad clr_op;
   clr_op.xd = op->xbuf_;
   clr_op.iter_size = op->nd_.lead_dim();
@@ -181,6 +181,7 @@ uint32_t EmitClearPad(uint64_t *pc, NDObject *op, uint64_t iter_tail, uint64_t s
   clr_op.iter_num = op->nd_.stride_back() / clr_op.iter_stride;
   clr_op.simd_width = simd_width;
   clr_op.iter_tail = iter_tail;
+  clr_op.scalar = scalar;
   return vClearPad::Encode(pc, V_CLR_PAD, clr_op);
 }
 
@@ -259,6 +260,28 @@ void BuildDimRounds(const DimArray &round_tile, uint64_t rounds[]) {
       EXCEPTION_IF(true, "multi-broadcast rank exceed max limit(4)");
       break;
   }
+}
+
+scode_t GetRedInitScalarEncode(int red_op) {
+  if (red_op == V_RED_SUM) {
+    return 0;
+  } else if (red_op == V_RED_MAX) {
+    return 0xFF800000;
+  } else if (red_op == V_RED_MIN) {
+    return 0x7F800000;
+  }
+  return 0;
+}
+
+float GetRedInitScalar(int red_op) {
+  if (red_op == V_RED_SUM) {
+    return 0;
+  } else if (red_op == V_RED_MAX) {
+    return -std::numeric_limits<float>::infinity();
+  } else if (red_op == V_RED_MIN) {
+    return std::numeric_limits<float>::infinity();
+  }
+  return 0;
 }
 }  // namespace
 
@@ -360,12 +383,12 @@ const NDObjectAttr NDObject::attrs_[ObjectType::kObjectBulk] = {
 
 class AtomicCleanWrap : public CodeWrap {
  public:
-  AtomicCleanWrap(NDAccess *store) {
+  AtomicCleanWrap(NDAccess *store, int red_op) {
     clear_shape_.data = &clear_shape_data_;
     clear_shape_.size = 1;
     auto type = store->type_id_;
     KernelBuilder b(&kernel_);
-    auto op = b.Broadcast(0, &clear_shape_, type, true);
+    auto op = b.Broadcast(GetRedInitScalar(red_op), &clear_shape_, type, true);
     store_ = static_cast<NDStore *>(b.Store(store->addr_.gm, op));
   }
 
@@ -817,11 +840,12 @@ int NDStore::Emit(VectorKernel &k) {
         }
         op.tile_stride = dst_tile_stride_ * ITEM_SIZE[type_id_];
         op.round_rank = round_tile_.size();
+        op.red_op = red_op->red_op_;
         addr_.Update(insn_ + vStoreAtomic::RELOC_OFFSET);
         code_size = vStoreAtomic::Encode(insn_, V_STORE_ATOMIC, op, rounds);
         auto clean_wrap = red_op->clean_wrap_;
         if (clean_wrap == nullptr) {
-          red_op->clean_wrap_ = clean_wrap = new AtomicCleanWrap(this);
+          red_op->clean_wrap_ = clean_wrap = new AtomicCleanWrap(this, red_op->red_op_);
         }
         clean_wrap->CodeGen(code, this);
         code.InsertWrap(clean_wrap);
@@ -1575,10 +1599,11 @@ int _ReduceOp::Emit(VectorKernel &k) {
   if (ndd_.strides.empty()) {
     ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
   }
-  ASSERT(red_op_ == ReduceOp::SUM);
+  ASSERT(red_op_ < ReduceOpType::kReduceOpEnd);
   if (ndd_.lead_dim() == lhs_->nd_.lead_dim() && ndd_.stride_back() == lhs_->nd_.stride_back()) {
     return EmitCopy(insn_, xbuf_, lhs_->xbuf_, ndd_.stride_back() * ITEM_SIZE[type_id_]);
   } else if (start_dim_ <= lhs_->nd_.lead_idx()) {  // reduce x
+    const static vSimdInsnID op_list[kReduceOpEnd] = {V_RSUM_X, V_RMAX_X, V_RMIN_X};
     ASSERT(start_dim_ >= 0 && end_dim_ >= 0);
     vReduceX op;
     op.xd = xbuf_;
@@ -1610,16 +1635,17 @@ int _ReduceOp::Emit(VectorKernel &k) {
     uint32_t size = 0;
     uint32_t insn_num = 1;
     if (lhs_->nd_.lead_dim() != lhs_->nd_.lead_stride() || clr_tail > 0) {
-      size = EmitClearPad(insn_, lhs_, clr_tail, op.simd_width);
+      size = EmitClearPad(insn_, lhs_, clr_tail, op.simd_width, GetRedInitScalarEncode(red_op_));
       tail_insn_ = insn_ + size;
       insn_num++;
     }
-    size += vReduceX::Encode(tail_insn_, V_RSUM_X, op);
+    size += vReduceX::Encode(tail_insn_, op_list[red_op_], op);
     if (insn_num > 1) {
       *(tail_insn_) |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
     }
     return size;
   } else {
+    const static vSimdInsnID op_list[kReduceOpEnd] = {V_RSUM_Y, V_RMAX_Y, V_RMIN_Y};
     vReduceY op;
     op.xd = xbuf_;
     op.xn = lhs_->xbuf_;
@@ -1633,7 +1659,7 @@ int _ReduceOp::Emit(VectorKernel &k) {
       op.red_tail = op.red_size;
     }
     op.dup_num = ndd_.stride_back() / ndd_.stride(end_dim_);
-    return vReduceY::Encode(insn_, V_RSUM_Y, op);
+    return vReduceY::Encode(insn_, op_list[red_op_], op);
   }
 }
 
@@ -1772,7 +1798,7 @@ void ReduceOp::Normalize(std::vector<NDObject *> &run_ops) {
         for (int j = red_start; j <= red_end; ++j) {
           obj->ndd_.dims[j] = 1;
         }
-        obj->ndd_.strides.resize(0); // force update stride
+        obj->ndd_.strides.resize(0);  // force update stride
         // align tile may revert to 0. let lead reduce to 0
         obj->SetRange(red_start == lead_dim ? 0 : red_start, red_end);
         run_ops.push_back(obj);
@@ -1825,6 +1851,7 @@ int ReduceOp::Emit(VectorKernel &k) {
   xbuf_ = out_xbuf;
   op.count = ndd_.stride_back();
   op.round_rank = round_tile_.size();
+  op.red_op = red_op_;
   tail_insn_ = insn_ + size;
   size += vAtomicCum::Encode(tail_insn_, V_ATOMICCUM, op, rounds);
   *(tail_insn_) |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
@@ -2155,7 +2182,7 @@ float CubeOp::CostFunc(vCubeOp *op, uint32_t m0, uint32_t n0) {
   auto m_loop = CeilDiv(op->m_real, m0);
   auto n_loop = CeilDiv(op->n_real, n0);
   if (m_loop == 0 || n_loop == 0) {
-    return FLT_MAX;
+    return std::numeric_limits<float>::max();
   }
   auto core_need = m_loop * n_loop;
   auto core_num = System::Instance().CoreNum(CoreType::kCube);
@@ -2193,7 +2220,7 @@ void CubeOp::Tile(vCubeOp *op) {
   // cost function: 1.0f / (a_coef * n0) + 1.0f / (b_coef * m0)
   // a_coef and b_coef are not less than 1 / core_num, which is 0.04
   // m0 and n0 are not less than BLOCK_SIZE, which is 16
-  float min_cost = FLT_MAX;
+  float min_cost = std::numeric_limits<float>::max();
   // m0, n0
   for (uint32_t pri_axis0 = pri_axis0_init; pri_axis0 <= pri_axis0_max; pri_axis0 *= 2) {
     for (uint32_t axis0 = axis0_init; axis0 <= axis0_max; axis0 *= 2) {
