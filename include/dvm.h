@@ -152,9 +152,13 @@ typedef void *(*WsAllocFunc)(uint64_t size, void *user_data);
 
 class Comm {
  public:
+  enum { kMemory, kHccl, kDummy };
   Comm() = default;
   ~Comm();
-  bool Init(int rank_id, int rank_size);
+  bool Init(int rank_id, int rank_size, int comm_type);
+  bool Init(int rank_id, int rank_size) {
+    return Init(rank_id, rank_size, kMemory);
+  }
   void Init(void *hccl_comm);
   inline const Communicator *GetImpl() const { return comm_; }
 

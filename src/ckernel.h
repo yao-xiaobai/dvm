@@ -32,6 +32,7 @@ class ShardKernel {
   }
   virtual void ShardAppend(NDObject *op) = 0;
   virtual uint64_t ShardGen(int npart) = 0;
+  virtual uint64_t ShardGen(int rank_size, int npart) = 0;
   virtual void ShardDump(std::ostringstream &oss, const std::string &indent) = 0;
   void ShardDas(std::ostringstream &oss);
 
@@ -40,12 +41,20 @@ class ShardKernel {
     ShardBind(const NDAccess *io) {
       reloc = &io->addr_;
       addr = reloc->reloc_;
-      item_size = ITEM_SIZE[io->type_id_];
+      factor = ITEM_SIZE[io->type_id_];
+      bias = 0;
     }
-    void Reloc(uint64_t offset) { *addr = reloc->data + offset * item_size; }
+    ShardBind(ShardBind *base, uint64_t *addr_, uint64_t factor_, uint64_t bias_) {
+      reloc = base->reloc;
+      addr = addr_;
+      factor = factor_;
+      bias = bias_;
+    }
+    void Reloc(uint64_t offset) { *addr = reloc->data + (offset * factor + bias); }
     const RelocAddr *reloc;
     uint64_t *addr;
-    uint64_t item_size;
+    uint64_t factor;
+    uint64_t bias;
   };
 
   struct ShardCode {
@@ -71,6 +80,7 @@ class ShardVector : public ShardKernel, public VectorKernel {
   ShardVector(KernelType type) : ShardKernel(), VectorKernel(type) {}
   void ShardAppend(NDObject *obj) override;
   uint64_t ShardGen(int npart) override;
+  uint64_t ShardGen(int rank_size, int npart) override;
   void ShardDump(std::ostringstream &oss, const std::string &indent) override;
 
   void Optimize() override;
@@ -88,6 +98,8 @@ class ShardVector : public ShardKernel, public VectorKernel {
       }
     }
   }
+
+  uint64_t GenRankParallel(uint64_t rank_size, uint64_t rank_stride, uint64_t part_stride, std::vector<ShardBind> &binds);
 
   Code tail_code_;
 };
@@ -130,15 +142,35 @@ class CommTaskHandler {
   int append_idx_{0};
 };
 
-class AllReduceCommTask : public CommTask {
+class AllReduceTask : public CommTask {
  public:
-  AllReduceCommTask(NDObject *ops[]) : CommTask(ops) {
+  AllReduceTask(NDObject *ops[]) : CommTask(ops) {
     op_ = HCCL_REDUCE_SUM;
     output_->shape_ref_ = input_->shape_ref_;
   }
   int Launch(uint64_t offset, uint64_t count, void *stream) override;
   void Dump(std::ostringstream &oss, const std::string &indent) override;
 
+ protected:
+  HcclReduceOp op_;
+};
+
+class AllGatherTask : public CommTask {
+ public:
+  AllGatherTask(NDObject *ops[]) : CommTask(ops) {}
+  void Normalize() override;
+  int Launch(uint64_t offset, uint64_t count, void *stream) override;
+  void Dump(std::ostringstream &oss, const std::string &indent) override;
+};
+
+class ReduceScatterTask : public CommTask {
+ public:
+  ReduceScatterTask(NDObject *ops[]) : CommTask(ops) {
+    op_ = HCCL_REDUCE_SUM;
+  }
+  void Normalize() override;
+  int Launch(uint64_t offset, uint64_t count, void *stream) override;
+  void Dump(std::ostringstream &oss, const std::string &indent) override;
  protected:
   HcclReduceOp op_;
 };

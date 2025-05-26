@@ -57,7 +57,7 @@ class Tester(Kernel):
         self.expects = []  # [(op, expect, eps)]
         self.passes = None if use_pass_opt else []
         if comm:
-            self.init_comm(comm.Get_rank(), comm.Get_size())
+            self.init_comm(comm.Get_rank(), comm.Get_size(), "memory")
 
     def load(self, shape_arr, dtype=None):
         if not isinstance(shape_arr, np.ndarray):

@@ -347,13 +347,22 @@ Comm::~Comm() {
   if (comm_) delete comm_;
 }
 
-bool Comm::Init(int rank_id, int rank_size) {
+bool Comm::Init(int rank_id, int rank_size, int comm_type) {
   if (comm_) {
     delete comm_;
   }
-  auto comm = new MemoryComm(rank_id, rank_size);
-  comm_ = comm;
-  return comm->Init();
+  if (comm_type == Comm::kMemory) {
+    auto comm = new MemoryComm(rank_id, rank_size);
+    comm_ = comm;
+    if (!comm->Init()) return false;
+  } else if (comm_type == Comm::kHccl) {
+    // TODO: create hccl_comm
+    comm_ = new HcclComm(nullptr);
+  } else {
+    ASSERT(comm_type == Comm::kDummy);
+    comm_ = new DummyComm(rank_id, rank_size);
+  }
+  return true;
 }
 
 void Comm::Init(void *hccl_comm) {

@@ -114,7 +114,6 @@ class KernelPy {
   void Tile(int start, int end, int64_t num, int64_t factor);
   void CodeGen(const py::object &pass_names);
   void Run();
-  void InitComm(int rank_id, int rank_size);
 
   void DryRun(int core_idx, bool cube_core);
   py::object DisAssemble();
@@ -124,6 +123,7 @@ class KernelPy {
   static void SetDeterm(bool enable) { SetDeterministic(enable); }
   static void SetTuning(bool enable) { SetOnlineTuning(enable); }
 
+  static void InitComm(int rank_id, int rank_size, const std::string &comm_type);
   static void Fork(int size, const std::string &comm_type);
   static void Join();
   static void Barrier();

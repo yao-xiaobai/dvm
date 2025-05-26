@@ -42,6 +42,16 @@ class Communicator {
   uint8_t **peer_mem_;  // virtual memory addr of peer memory
 };
 
+class DummyComm : public Communicator {
+ public:
+  DummyComm(int rank_id, int rank_size) {
+    rank_id_ = rank_id;
+    rank_size_ = rank_size;
+    peer_mem_ = peer_mem_data_;
+  }
+  uint8_t *peer_mem_data_[MAX_RANK_SIZE] = {};
+};
+
 class MemoryComm : public Communicator {
  public:
   MemoryComm(int rank_id, int rank_size);

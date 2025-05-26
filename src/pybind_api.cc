@@ -546,10 +546,18 @@ py::object KernelPy::DumpGraph() {
   return py::cast(data);
 }
 
-void KernelPy::InitComm(int rank_id, int rank_size) {
-  if (g_mpc.comm.GetImpl() == nullptr) {
-    g_mpc.comm.Init(rank_id, rank_size);
+void KernelPy::InitComm(int rank_id, int rank_size, const std::string &comm_type) {
+  int type_id;
+  if (comm_type == "hccl") {
+    type_id = Comm::kHccl;
+  } else if (comm_type == "dummy") {
+    type_id = Comm::kDummy;
+  } else {
+    type_id = Comm::kMemory;
   }
+  g_mpc.rank_id = rank_id;
+  g_mpc.rank_size = rank_size;
+  g_mpc.comm.Init(rank_id, rank_size, type_id);
 }
 
 void KernelPy::Run() {
@@ -782,7 +790,7 @@ void KernelPy::Join() {
 }
 
 void KernelPy::Barrier() {
-  if (g_mpc.rank_size > 1) {
+  if (g_mpc.rank_size > 1 && g_mpc.bars) {
     auto cur_cnt = g_mpc.bars[g_mpc.rank_id] + 1;
     g_mpc.bars[g_mpc.rank_id] = cur_cnt;
     for (int i = 0; i < g_mpc.rank_size; ++i) {
@@ -866,7 +874,7 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("perf", &KernelPy::Perf, "perf test")
     .def("run", &KernelPy::Run, "run kernel")
     .def("dry_run", &KernelPy::DryRun, "dry run vm")
-    .def("init_comm", &KernelPy::InitComm, "init communicatior")
+    .def_static("init_comm", &KernelPy::InitComm, "init communicatior")
     .def_static("set_determ", &KernelPy::SetDeterm, "set deterministic")
     .def_static("set_online_tuning", &KernelPy::SetTuning, "set online tuning")
     .def_static("fork", &KernelPy::Fork, "fork process", py::arg("size"), py::arg("comm_type") = "")
