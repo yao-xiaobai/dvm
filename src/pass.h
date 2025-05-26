@@ -129,7 +129,7 @@ class BasicBlock {
   using iterator = ObjectList::Iterator<false>;
   using reverse_iterator = ObjectList::Iterator<true>;
 
-  BasicBlock(const std::vector<NDObject *> &objects, std::vector<NDObject *> &owner);
+  BasicBlock(const std::vector<NDObject *> &objects, std::vector<NDObject *> &owner, GraphTracker *tracker = nullptr);
 
   iterator begin() { return iterator(list_.Begin()); }
   iterator end() { return iterator(list_.End()); }
@@ -181,6 +181,7 @@ class BasicBlock {
   }
 
   ObjectList &List() { return list_; }
+  GraphTracker *Tracker() { return tracker_; }
 
  protected:
   static int GetHead(NDObject *obj) { return obj->xbuf_; }
@@ -189,6 +190,7 @@ class BasicBlock {
   ObjectList list_;
   std::vector<Edge> edges_;
   std::vector<NDObject *> &objects_owner_;
+  GraphTracker *tracker_;
 };
 
 // ------ Introducing Pass--------

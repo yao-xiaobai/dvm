@@ -240,12 +240,9 @@ class VKernelD : public VectorKernel {
   void Optimize() override;
 
  private:
-  void RecordOpRelation();
-  void RecoverOpRelation();
-
-  std::unordered_map<NDObject *, std::vector<NDObject *>> op_relations_;
   std::vector<NDObject *> pd_nexts_;
   bool elim_reshape_{false};
+  GraphTracker tracker_;
 };
 
 class IsolateWrapVP;
@@ -280,6 +277,12 @@ class DumpRefHelper {
   std::ostringstream &oss_;
   int idx_{0};
   std::unordered_map<NDObject *, int> idx_map_;
+};
+
+class KernelBuilder : public Kernel {
+ public:
+  KernelBuilder(VKernel *k) { kernel_ = k; }
+  ~KernelBuilder() { kernel_ = nullptr; }
 };
 }  // namespace dvm
 #endif  // _DVM_KERNEL_H_

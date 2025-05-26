@@ -379,7 +379,8 @@ void ObjectList::Build(const std::vector<NDObject *> &objects, bool reindex) {
   }
 }
 
-BasicBlock::BasicBlock(const std::vector<NDObject *> &objects, std::vector<NDObject *> &owner) : objects_owner_(owner) {
+BasicBlock::BasicBlock(const std::vector<NDObject *> &objects, std::vector<NDObject *> &owner, GraphTracker *tracker)
+  : objects_owner_(owner), tracker_(tracker) {
   // build linked list from objects
   list_.Build(objects, true);
   for (auto obj : objects) {
@@ -469,6 +470,9 @@ BasicBlock::iterator BasicBlock::Move(BasicBlock::iterator iter, NDObject *obj) 
 
 void BasicBlock::UpdateInput(NDObject *obj, NDObject *old, NDObject *update) {
   if (obj->lhs_ == old) {
+    if (tracker_) {
+      tracker_->RecordLhs(obj);
+    }
     obj->lhs_ = update;
     if (NDObject::attrs_[obj->obj_id_].share_ndd) {
       auto old_ndd = obj->nd_.data;
@@ -489,10 +493,16 @@ void BasicBlock::UpdateInput(NDObject *obj, NDObject *old, NDObject *update) {
       }
     }
   } else if (obj->rhs_ == old) {
+    if (tracker_) {
+      tracker_->RecordRhs(obj);
+    }
     obj->rhs_ = update;
   } else {
     // Now only select have more than 2 inputs
     ASSERT(obj->flags_ & OBJ_FLAG_XHS);
+    if (tracker_) {
+      tracker_->RecordXhs(obj);
+    }
     static_cast<FlexOp *>(obj)->xhs_ = update;
   }
 }
@@ -570,6 +580,9 @@ void InsertRemovePad(BasicBlock &block) {
       if (iter_size % SIMD_BLOCK_SIZE && iter_size < SIMD_REPEAT_SIZE) {
         auto remove_pad = new RemovePadOp(iter->lhs_);
         remove_pad->nd_ = iter->lhs_->nd_;
+        if (auto tracker = block.Tracker()) {
+          tracker->RecordLhs(iter.get());
+        }
         iter->lhs_ = remove_pad;
         block.Insert(iter, remove_pad);
       }

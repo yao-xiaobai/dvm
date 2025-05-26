@@ -1200,5 +1200,37 @@ class AllGatherV2Op : public CommOp {
  private:
   ShapeWithRef shape_;
 };
+
+class GraphTracker {
+ public:
+  GraphTracker() = default;
+  ~GraphTracker() = default;
+
+  void RecordLhs(NDObject *op) {
+    records_.emplace_back(&op->lhs_, op->lhs_);
+  }
+  void RecordRhs(NDObject *op) {
+    records_.emplace_back(&op->rhs_, op->rhs_);
+  }
+  void RecordXhs(NDObject *op) {
+    auto flex = static_cast<FlexOp *>(op);
+    records_.emplace_back(&flex->xhs_, flex->xhs_);
+  }
+  void Recover() {
+    if (!records_.empty()) {
+      for (auto it = records_.rbegin(); it != records_.rend(); ++it) {
+        *(it->addr) = it->origin;
+      }
+      records_.clear();
+    }
+  }
+ protected:
+  struct Record {
+    Record(NDObject **a, NDObject *o) : addr(a), origin(o) {}
+    NDObject **addr;
+    NDObject *origin;
+  };
+  std::vector<Record> records_;
+};
 }  // namespace dvm
 #endif  // _DVM_OPS_H_

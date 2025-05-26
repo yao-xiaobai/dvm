@@ -364,12 +364,9 @@ class AtomicCleanWrap : public CodeWrap {
     clear_shape_.data = &clear_shape_data_;
     clear_shape_.size = 1;
     auto type = store->type_id_;
-    auto dummy_load = new NDLoadDummy(type);
-    kernel_.Append(dummy_load);
-    auto op = new BroadcastScalarOp(0, &clear_shape_, type, dummy_load);
-    kernel_.Append(op);
-    store_ = new NDStore(store->addr_.gm, op);
-    kernel_.Append(store_);
+    KernelBuilder b(&kernel_);
+    auto op = b.Broadcast(0, &clear_shape_, type, true);
+    store_ = static_cast<NDStore *>(b.Store(store->addr_.gm, op));
   }
 
   void CodeGen(Code &code, NDAccess *store) {

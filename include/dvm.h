@@ -158,7 +158,7 @@ class Comm {
   void Init(void *hccl_comm);
   inline const Communicator *GetImpl() const { return comm_; }
 
- private:
+ protected:
   Communicator *comm_{nullptr};
 };
 
@@ -237,7 +237,7 @@ class Kernel {
 
   VKernel *GetImpl() const { return kernel_; }
 
- private:
+ protected:
   VKernel *kernel_;
   MsProfHelper *msprof_helper_;
 };

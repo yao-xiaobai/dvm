@@ -1332,49 +1332,13 @@ void VKernelD::Append(NDObject *obj) {
   }
 }
 
-void VKernelD::RecordOpRelation() {
-  for (auto op : objects_) {
-    if (op_relations_.find(op) != op_relations_.end()) {
-      // already recorded during the first iteration
-      continue;
-    }
-    NDObject *xhs = op->flags_ & OBJ_FLAG_XHS ? static_cast<FlexOp *>(op)->xhs_ : nullptr;
-    auto is_select = op->obj_id_ == ObjectType::kSelect;
-    bool has_reshape = op->obj_id_ == ObjectType::kReshape ||
-                       (op->lhs_ != nullptr && op->lhs_->obj_id_ == ObjectType::kReshape) ||
-                       (op->rhs_ != nullptr && op->rhs_->obj_id_ == ObjectType::kReshape) ||
-                       (xhs != nullptr && xhs->obj_id_ == ObjectType::kReshape);
-    if (has_reshape) {
-      auto input_num = is_select ? 3 : 2;
-      op_relations_[op].resize(input_num);
-      op_relations_[op][0] = op->lhs_;
-      op_relations_[op][1] = op->rhs_;
-      if (xhs) {
-        op_relations_[op][2] = xhs;
-      }
-    }
-  }
-}
-
-void VKernelD::RecoverOpRelation() {
-  for (const auto &item : op_relations_) {
-    auto op = item.first;
-    op->lhs_ = item.second[0];
-    op->rhs_ = item.second[1];
-    if (op->flags_ & OBJ_FLAG_XHS) {
-      static_cast<FlexOp *>(op)->xhs_ = item.second[2];
-    }
-  }
-}
-
 void VKernelD::Optimize() {
   objects_.clear();
   code_.Clear();
   if (elim_reshape_) {
-    RecoverOpRelation();
+    tracker_.Recover();
     Normalize();
-    RecordOpRelation();
-    pass::BasicBlock bb(objects_, build_ops_);  // build_ops_ is not used
+    pass::BasicBlock bb(objects_, build_ops_, &tracker_);  // build_ops_ is not used
     pass::EliminateReshape(bb);
     bb.Export(objects_);
     BuildDomain(objects_);
