@@ -130,6 +130,7 @@ def test_gmm_bias(m, n, k, group_list):
     t.store_expect(res, expect)
     assert t.run_check()
 
+
 @pytest.mark.mix
 @pytest.mark.parametrize("m, n, k, group_list", [[1024, 4096, 512, [512, 1024]]])
 def test_gmm_bias_bf16(m, n, k, group_list):
@@ -150,6 +151,7 @@ def test_gmm_bias_bf16(m, n, k, group_list):
     res = t.gmm(x_d, w_d, False, False, bias_d, group_list_d, 0)
     t.store_expect(res, expect, 3e-3)
     assert t.run_check()
+
 
 @pytest.mark.mix
 def test_dyn_gmm_type0():
@@ -239,23 +241,26 @@ def test_dyn_gmm_type2():
     t = Tester("dyn_mix")
     x = t.load([4096, -1], "float16")
     w = t.load([-1, 2048], "float16")
+    z = t.load([-1, -1], "float32")
     group_list = t.load([-1], "int64")
     c = t.gmm(x, w, False, False, None, group_list, 2)
     c = t.cast(c, "float32")
-    c = t.binary("Add", c, 1)
+    c = t.binary("Add", c, z)
     out = t.store(c)
     iterations = [
-        [[4096, 256], [256, 2048], [10, 100, 200, 256]],
-        [[4096, 2000], [2000, 2048], [1024, 1256, 1999, 2000]],
-        [[4096, 2560], [2560, 2048], [1024, 1256, 2000, 2560]],
+        [[4096, 256], [256, 2048], [10, 100, 200, 256], [4, 1, 2048]],
+        [[4096, 2000], [2000, 2048], [1024, 1256, 1999, 2000], [4, 1, 1]],
+        [[4096, 2560], [2560, 2048], [1024, 1256, 2000, 2560], [4, 4096, 2048]],
     ]
-    for x_shape, w_shape, group_list_d in iterations:
-        x_data = np.random.normal(0, 0.01, x_shape).astype(np.float16)
-        w_data = np.random.normal(0, 0.01, w_shape).astype(np.float16)
+    for x_shape, w_shape, group_list_d, z_shape in iterations:
+        x_data = np.random.normal(0, 0.1, x_shape).astype(np.float16)
+        w_data = np.random.normal(0, 0.1, w_shape).astype(np.float16)
+        z_data = np.random.normal(0, 0.1, z_shape).astype(np.float32)
         group_list_data = np.array(group_list_d).astype(np.int64)
         expect = np_gmm_split_k(x_data, w_data, None, group_list_data)
         t.input(x, x_data)
         t.input(w, w_data)
+        t.input(z, z_data)
         t.input(group_list, group_list_data)
         t.run()
-        t.check(out, expect + 1, 1e-3)
+        t.check(out, expect + z, 1e-3)
