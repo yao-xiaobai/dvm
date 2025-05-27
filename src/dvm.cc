@@ -632,7 +632,7 @@ NDObject *Kernel::Reshape(NDObject *input, ShapeRef *shape) {
 }
 
 NDObject *Kernel::Reduce(int op_type, NDObject *input, ShapeRef *dims, bool keepdims) {
-  if (input->type_id_ != DType::kFloat32) {
+  if (input->type_id_ != DType::kFloat32 && op_type == kSum) {
     return nullptr;
   }
   auto obj = new ReduceOp(input, op_type, dims, keepdims);

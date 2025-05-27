@@ -106,6 +106,29 @@ def test_reduce(dvm_op, np_op, in_shape, dims):
     t.store_expect(y, res, 1e-4)
     assert(t.run_check())
 
+@pytest.mark.parametrize("dvm_op, np_op", [("min", np.min), (("max", np.max))])
+@pytest.mark.parametrize('in_shape, dims', [[[511, 1024],(1,)], [[521, 1024],(1,)],
+    [[35053], (0,)],
+    [[120, 1], (0,)], # lead 1 not include
+    [[1, 4, 120, 136], (0,2,3)], # reduce with 1
+    [[120, 20, 1], (2,)], # reduce one range with 1
+    [[1, 1, 1, 1, 5, 1, 1, 300, 1, 100], (0, 2, 4, 6, 8)], # opensora bugfix
+    [[3, 4, 120, 136], (0, 2, 3)], # from sdxl:  two atomic dim range
+    [[3, 1280, 2, 2], (0,2,3)], # tile_size_ bugfix
+    [[128, 703], (0,)], # reducey with tail=1: 40 blockdim: 703=18*39+1
+    [[1, 1024, 14, 14], (0, 2, 3)], # from video chat: output axis not divided
+    [[11, 6000], (0,)], # reducey red_size = 1
+    [[324, 9, 80],(0,2)]
+    ])
+def test_reduce_fp16(dvm_op, np_op, in_shape, dims):
+    t = Tester()
+    a = np.random.normal(-0.5, 0.5, in_shape).astype(np.float16)
+    x = t.load(a)
+    y = t.reduce(dvm_op, x, dims, True)
+    res = np_op(a, dims, keepdims=True)
+    t.store_expect(y, res, 0)
+    assert(t.run_check())
+
 def test_reduce_x_tail():
     in_shape = [1949]
     dims = (0,)
