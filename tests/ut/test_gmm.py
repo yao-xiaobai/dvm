@@ -263,4 +263,4 @@ def test_dyn_gmm_type2():
         t.input(z, z_data)
         t.input(group_list, group_list_data)
         t.run()
-        t.check(out, expect + z, 1e-3)
+        t.check(out, expect + z_data, 1e-3)
