@@ -89,6 +89,10 @@ enum vSimdInsnID {
   V_CAST_FP32_TO_INT32,
   V_RSUM_X,
   V_RSUM_Y,
+  V_RMAX_X,
+  V_RMAX_Y,
+  V_RMIN_X,
+  V_RMIN_Y,
   V_RSUM_JOIN,
   V_SEL,
   V_POW,
@@ -162,6 +166,13 @@ enum CommType {
   kCommAllReduce = 0,
   kCommReduceScatter,
   kCommAllGather,
+};
+
+enum vReduceOpType {
+  V_RED_SUM = 0,
+  V_RED_MAX,
+  V_RED_MIN,
+  V_END,
 };
 
 // head(simd):
@@ -314,13 +325,15 @@ struct vAtomicCum {
   uint64_t xn;
   uint64_t count;
   uint64_t round_rank;
+  uint64_t red_op;
   // pc[0]: xd
-  // pc[1]: xn(18) << 32 | count(16) | round_rank
+  // pc[1]: red_op(4) << 60 | xn(18) << 32 | count(16) | round_rank
   __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vAtomicCum &op) {
     op.xd = (head >> V_HEAD_EXT_OFFSET) & V_X_MASK;
     uint64_t data = pc[1];
+    op.red_op = (data >> 60) & 0xful;
     op.count = (data >> 16) & 0xfffful;
-    op.xn = data >> 32;
+    op.xn = (data >> 32) & V_X_MASK;
     op.round_rank = data & 0xful;
   }
 
@@ -328,7 +341,7 @@ struct vAtomicCum {
     uint64_t round_size = (op.round_rank + 1) / 2;
     uint64_t size = vAtomicCum::ROUND_OFFSET + round_size;
     pc[0] = vMakeHead(id, op.xd, size, V_PIPE_SIMD);
-    pc[1] = op.xn << 32 | op.count << 16 | op.round_rank;
+    pc[1] = op.red_op << 60 | op.xn << 32 | op.count << 16 | op.round_rank;
     for (uint64_t i = 0; i < round_size; ++i) {
       pc[vAtomicCum::ROUND_OFFSET + i] = rounds[i];
     }
@@ -735,6 +748,7 @@ struct vNop {
 };
 
 // [iter_num, iter_size/iter_stride]
+// [iter_num, iter_size/iter_stride]
 struct vClearPad {
   uint64_t xd;
   uint64_t iter_num;
@@ -742,8 +756,10 @@ struct vClearPad {
   uint64_t iter_stride;
   uint64_t simd_width;
   uint64_t iter_tail;
+  uint64_t scalar;
   // pc[0]: simd_width(8) << 18 | xd(18)
-  // pc[1]: iter_tail(16) << 48 | iter_stride(16) << 32 | iter_size(16) << 16 | iter_num(16)
+  // pc[1]: iter_tail(16) << 48 | iter_stride(16) << 32 | iter_size(16) << 16  | iter_num(16)
+  // pc[2]: scalar
   __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vClearPad &op) {
     op.xd = (head >> V_HEAD_EXT_OFFSET) & V_X_MASK;
     op.simd_width = vGetBitRange(head, V_HEAD_EXT_OFFSET + V_X_BITS, 8);
@@ -752,11 +768,13 @@ struct vClearPad {
     op.iter_stride = (data >> 32) & 0xfffful;
     op.iter_size = (data >> 16) & 0xfffful;
     op.iter_num = data & 0xfffful;
+    op.scalar = pc[2];
   }
   __aicore_inline__ uint32_t Encode(bcodeptr_t pc, uint64_t id, const vClearPad &op) {
-    uint32_t size = 2;
+    uint32_t size = 3;
     pc[0] = vMakeHead(id, op.simd_width << V_X_BITS | op.xd, size, V_PIPE_SIMD);
     pc[1] = op.iter_tail << 48 | op.iter_stride << 32 | op.iter_size << 16 | op.iter_num;
+    pc[2] = op.scalar;
     return size;
   }
 };
@@ -802,7 +820,7 @@ struct vOneHot {
   uint64_t data_size;
   uint64_t iter_num;
   uint64_t depth;
-  uint64_t dup_round; // Y: dup_num. TILE_xx: tile_round
+  uint64_t dup_round;  // Y: dup_num. TILE_xx: tile_round
   uint64_t mode;
   // pc[0]: reserved(26)
   // pc[1]: data_size(18) << 36 | xd(18) << 18 | xn(18)
@@ -1278,9 +1296,11 @@ struct vStoreAtomic {
   uint64_t tile_stride;
   uint64_t round_rank;
   uint64_t cum_flag;
+  uint64_t red_op;
   // pc[0]: tile_stride(18) << 13 | c_xn(13)
   // pc[1]: round_rank(4) << 60 | cum_flag(2) << 58 | pad_size(8) << 50 | iter_size(18) << 32 | iter_tail(16) << 16 |
-  // iter_num(16) pc[2]: to
+  // red_op(4) << 12 | iter_num(12)
+  // pc[2]: to
   __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vStoreAtomic &op) {
     op.tile_stride = vGetBitRange(head, V_M_HEAD_EXT_OFFSET + V_C_X_BITS, 18);
     op.xn = vDeCompactX(vGetBitRange(head, V_M_HEAD_EXT_OFFSET, V_C_X_BITS));
@@ -1290,7 +1310,8 @@ struct vStoreAtomic {
     op.pad_size = (data >> 50) & 0xfful;
     op.iter_size = (data >> 32) & 0x3fffful;
     op.iter_tail = (data >> 16) & 0xfffful;
-    op.iter_num = data & 0xfffful;
+    op.red_op = (data >> 12) & 0xful;
+    op.iter_num = data & 0xffful;
     op.to = pc[2];
   }
   __aicore_inline__ uint32_t Encode(bcodeptr_t pc, uint64_t id, const vStoreAtomic &op, const uint64_t *rounds) {
@@ -1299,7 +1320,7 @@ struct vStoreAtomic {
     uint64_t ext = op.tile_stride << 13 | vCompactX(op.xn);
     pc[0] = vMakeHead(id, ext, size, V_PIPE_STORE);
     pc[1] = op.round_rank << 60 | op.cum_flag << 58 | op.pad_size << 50 | op.iter_size << 32 | op.iter_tail << 16 |
-            op.iter_num;
+            op.red_op << 12 | op.iter_num;
     pc[2] = op.to;
     for (uint64_t i = 0; i < round_size; ++i) {
       pc[vStoreAtomic::ROUND_OFFSET + i] = rounds[i];
@@ -1450,7 +1471,7 @@ struct vCubeOp {
   __aicore_inline__ uint32_t SwizzleEncode(uint32_t visit_type, uint32_t data) { return visit_type << 16 | data; }
 
   __aicore_inline__ void SwizzleDiagonalZ(uint64_t tile_idx, uint64_t swiz_cnt, uint64_t m_loop, uint64_t n_loop,
-                                         uint64_t &midx, uint64_t &nidx) {
+                                          uint64_t &midx, uint64_t &nidx) {
     uint64_t m_block_idx = tile_idx / (swiz_cnt * n_loop);
     tile_idx -= m_block_idx * (swiz_cnt * n_loop);
     uint64_t m_row = min(swiz_cnt, m_loop - m_block_idx * swiz_cnt);

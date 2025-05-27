@@ -98,6 +98,12 @@ std::pair<bool, T> GetScalar(const py::object &obj) {
   return {false, (T)0};
 }
 
+static std::unordered_map<std::string, ReduceOpType> reduce_map = {
+  {"sum", ReduceOpType::kSum},
+  {"max", ReduceOpType::kMax},
+  {"min", ReduceOpType::kMin},
+};
+
 std::unordered_map<std::string, KernelType> kernel_type_map = {
   {"", kStaticShape},   {"static", kStaticShape},      {"dyn", kDynShape},        {"mix", kStaticMix},
   {"dyn_mix", kDynMix}, {"parallel", kStaticParallel}, {"stages", kStaticStages}, {"eager", kEager},
@@ -211,12 +217,12 @@ py::object KernelPy::Select(const py::object &cond, const py::object &lhs, const
 }
 
 py::object KernelPy::Reduce(const std::string &type, const py::object &input, const py::object &dims, bool keepdims) {
-  if (type != "sum") {
+  if (reduce_map.count(type) == 0) {
     throw py::value_error("Unsupported Reduce type: " + type);
   }
   auto in_obj = input.cast<NDOpPyPtr>()->Get();
   auto dims_ref = GetShapeRef(dims);
-  auto op = kernel_.Reduce(ReduceOpType::kSum, in_obj, dims_ref, keepdims);
+  auto op = kernel_.Reduce(reduce_map[type], in_obj, dims_ref, keepdims);
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 

@@ -156,13 +156,6 @@ __aicore_inline__ void vReducev2(__ubuf__ uint32_t *dst, __ubuf__ uint32_t *src0
 }
 
 // cross
-__aicore_inline__ void vCAdd(__ubuf__ float *dst, __ubuf__ float *src, uint8_t repeat, uint16_t dstRepeatStride, uint16_t srcRepeatStride) {
-  vcadd(dst, src, repeat, dstRepeatStride, 1, srcRepeatStride, 0);
-}
-
-__aicore_inline__ void vCAdd(__ubuf__ half *dst, __ubuf__ half *src, uint8_t repeat, uint16_t dstRepeatStride, uint16_t srcRepeatStride) {
-  vcadd(dst, src, repeat, dstRepeatStride, 1, srcRepeatStride, 0);
-}
 
 __aicore_inline__ void vCMax(__ubuf__ float *dst, __ubuf__ float *src, uint8_t repeat, uint16_t dstRepeatStride, uint16_t srcRepeatStride) {
   vcmax(dst, src, repeat, dstRepeatStride, 1, srcRepeatStride, ONLY_VALUE);
@@ -170,6 +163,14 @@ __aicore_inline__ void vCMax(__ubuf__ float *dst, __ubuf__ float *src, uint8_t r
 
 __aicore_inline__ void vCMax(__ubuf__ half *dst, __ubuf__ half *src, uint8_t repeat, uint16_t dstRepeatStride, uint16_t srcRepeatStride) {
   vcmax(dst, src, repeat, dstRepeatStride, 1, srcRepeatStride, ONLY_VALUE);
+}
+
+__aicore_inline__ void vCMin(__ubuf__ float *dst, __ubuf__ float *src, uint8_t repeat, uint16_t dstRepeatStride, uint16_t srcRepeatStride) {
+  vcmin(dst, src, repeat, dstRepeatStride, 1, srcRepeatStride, ONLY_VALUE);
+}
+
+__aicore_inline__ void vCMin(__ubuf__ half *dst, __ubuf__ half *src, uint8_t repeat, uint16_t dstRepeatStride, uint16_t srcRepeatStride) {
+  vcmin(dst, src, repeat, dstRepeatStride, 1, srcRepeatStride, ONLY_VALUE);
 }
 
 // other
@@ -205,11 +206,33 @@ __aicore_inline__ void vSel(__ubuf__ half *dst, __ubuf__ half *src0, __ubuf__ ha
 __aicore_inline__ void repeat_vcadd(__ubuf__ float *dst, __ubuf__ float *src, uint16_t repeat, uint16_t dstRepeatStride,
                                     uint16_t srcRepeatStride) {
   for (; repeat > 255; repeat -= 255) {
-    vCAdd(dst, src, 255, dstRepeatStride, srcRepeatStride);
+    vcadd(dst, src, 255, dstRepeatStride, 1, srcRepeatStride, 0);
     dst += 255 * dstRepeatStride;
     src += 255 * TYPE_SHIFT(float) * srcRepeatStride;
   }
-  vCAdd(dst, src, repeat, dstRepeatStride, srcRepeatStride);
+  vcadd(dst, src, repeat, dstRepeatStride, 1, srcRepeatStride, 0);
+}
+
+template <typename T>
+__aicore_inline__ void repeat_vcmax(__ubuf__ T *dst, __ubuf__ T *src, uint16_t repeat, uint16_t dstRepeatStride,
+                                    uint16_t srcRepeatStride) {
+  for (; repeat > 255; repeat -= 255) {
+    vCMax(dst, src, 255, dstRepeatStride, srcRepeatStride);
+    dst += 255 * dstRepeatStride;
+    src += 255 * TYPE_SHIFT(float) * srcRepeatStride;
+  }
+  vCMax(dst, src, repeat, dstRepeatStride, srcRepeatStride);
+}
+
+template <typename T>
+__aicore_inline__ void repeat_vcmin(__ubuf__ T *dst, __ubuf__ T *src, uint16_t repeat, uint16_t dstRepeatStride,
+                                    uint16_t srcRepeatStride) {
+  for (; repeat > 255; repeat -= 255) {
+    vCMin(dst, src, 255, dstRepeatStride, srcRepeatStride);
+    dst += 255 * dstRepeatStride;
+    src += 255 * TYPE_SHIFT(float) * srcRepeatStride;
+  }
+  vCMin(dst, src, repeat, dstRepeatStride, srcRepeatStride);
 }
 
 template <typename T>
@@ -296,6 +319,8 @@ __aicore_inline__ void SelectMode2(__ubuf__ T *dst, __ubuf__ T *src0, __ubuf__ T
 DELCARE_BINARY(vadd, float)
 DELCARE_BINARY(vmax, float)
 DELCARE_BINARY(vmax, half)
+DELCARE_BINARY(vmin, float)
+DELCARE_BINARY(vmin, half)
 
 DELCARE_UNARYS(vector_dup, float)
 DELCARE_UNARYS(vector_dup, half)
@@ -695,59 +720,85 @@ __aicore_inline__ void BroadcastY(bcodeptr_t pc, uint64_t head) {
   }
 }
 
-__aicore_inline__ void ReduceSumX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+template <vReduceOpType RED_TYPE, typename T>
+__aicore_inline__ void ReduceX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vReduceX op;
   vReduceX::Decode(pc, head, op);
   if (IsLastTile(tile)) {
     op.red_size = op.red_tail;
   }
-  __ubuf__ float *xn = (__ubuf__ float*)(op.xn);
-  __ubuf__ float *xd = (__ubuf__ float*)(op.xd);
+  __ubuf__ T *xn = (__ubuf__ T*)(op.xn);
+  __ubuf__ T *xd = (__ubuf__ T*)(op.xd);
   uint64_t simd_width = op.simd_width;
   uint64_t red_size = op.red_size / simd_width; // TODO: calc by host
-  uint64_t rs = op.simd_width >> BlockDataShift(float);
+  uint64_t rs = op.simd_width >> BlockDataShift(T);
   set_mask_norm();
   SetVectorMask(simd_width);
   while (red_size > 1) {
     uint64_t iter_tail = red_size & 1ul;
     red_size >>= 1;
     for (uint64_t i = 0; i < op.dup_size; i++) {
-      repeat_vadd(xd, xn, xn + red_size * simd_width, red_size, 1, 1, 1, rs, rs, rs);
-      if (iter_tail) {
-        pipe_barrier(PIPE_V);
-        repeat_vadd(xd, xd, xn + red_size * 2 * simd_width, 1, 1, 1, 1, rs, rs, rs);
+      if constexpr (RED_TYPE == V_RED_SUM) {
+        repeat_vadd(xd, xn, xn + red_size * simd_width, red_size, 1, 1, 1, rs, rs, rs);
+        if (iter_tail) {
+          pipe_barrier(PIPE_V);
+          repeat_vadd(xd, xd, xn + red_size * 2 * simd_width, 1, 1, 1, 1, rs, rs, rs);
+        }
+      }
+      if constexpr (RED_TYPE == V_RED_MAX) {
+        repeat_vmax(xd, xn, xn + red_size * simd_width, red_size, 1, 1, 1, rs, rs, rs);
+        if (iter_tail) {
+          pipe_barrier(PIPE_V);
+          repeat_vmax(xd, xd, xn + red_size * 2 * simd_width, 1, 1, 1, 1, rs, rs, rs);
+        }
+      }
+      if constexpr (RED_TYPE == V_RED_MIN) {
+        repeat_vmin(xd, xn, xn + red_size * simd_width, red_size, 1, 1, 1, rs, rs, rs);
+        if (iter_tail) {
+          pipe_barrier(PIPE_V);
+          repeat_vmin(xd, xd, xn + red_size * 2 * simd_width, 1, 1, 1, 1, rs, rs, rs);
+        }
       }
       xd += op.red_size;
       xn += op.red_size;
     }
-    xn = xd = (__ubuf__ float*)(op.xd);
+    xn = xd = (__ubuf__ T*)(op.xd);
     pipe_barrier(PIPE_V);
   }
   vReduceX::DecodeBlock(pc, op);
   uint64_t dst_rs = op.dup_block + op.dup_pad;
   uint64_t src_rs = op.red_size * op.dup_block;
   uint64_t iter_num = op.dup_size / op.dup_block;
-  while(iter_num--) {
-    repeat_vcadd(xd, xn, op.dup_block, 1, op.red_size >> 3);
+  while (iter_num--) {
+    if constexpr (RED_TYPE == V_RED_SUM) {
+      repeat_vcadd(xd, xn, op.dup_block, 1, op.red_size >> BlockDataShift(T));
+    }
+    if constexpr (RED_TYPE == V_RED_MAX) {
+      repeat_vcmax(xd, xn, op.dup_block, 1, op.red_size >> BlockDataShift(T));
+    }
+    if constexpr (RED_TYPE == V_RED_MIN) {
+      repeat_vcmin(xd, xn, op.dup_block, 1, op.red_size >> BlockDataShift(T));
+    }
     xd += dst_rs;
     xn += src_rs;
   }
   set_mask_count();
 }
 
-__aicore_inline__ void ReduceSumY(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+template <vReduceOpType RED_TYPE, typename T>
+__aicore_inline__ void ReduceY(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vReduceY op;
   vReduceY::Decode(pc, head, op);
-  __ubuf__ float *xn = (__ubuf__ float*)(op.xn);
-  __ubuf__ float *xd = (__ubuf__ float*)(op.xd);
+  __ubuf__ T *xn = (__ubuf__ T*)(op.xn);
+  __ubuf__ T *xd = (__ubuf__ T*)(op.xd);
   uint64_t red_size = IsLastTile(tile) ? op.red_tail : op.red_size;
   if (red_size == 1) { // red_tail may 1
-    uint64_t lenburst = op.dup_num * op.iter_size * sizeof(float) / 32;
+    uint64_t lenburst = op.dup_num * op.iter_size * sizeof(T) / 32;
     copy_ubuf_to_ubuf(xd, xn, 0, 1, lenburst, 0, 0);
     return;
   }
   uint64_t simd_width = op.simd_width;
-  uint64_t rs = simd_width >> BlockDataShift(float);
+  uint64_t rs = simd_width >> BlockDataShift(T);
   set_mask_norm();
   SetVectorMask(simd_width);
   uint64_t iter_repeat_num = op.iter_size / simd_width;
@@ -756,17 +807,35 @@ __aicore_inline__ void ReduceSumY(bcodeptr_t pc, uint64_t head, uint64_t tile) {
     red_size >>= 1;  // op.red_size /= 2
     uint64_t dup_stride = op.iter_size * red_size;
     for (uint64_t dup = 0; dup < op.dup_num; ++dup) {
-      repeat_vadd(xd, xn, xn + dup_stride, red_size * iter_repeat_num, 1, 1, 1, rs, rs, rs);
-      if (iter_tail) {
-        pipe_barrier(PIPE_V);
-        repeat_vadd(xd, xd, xn + dup_stride + dup_stride, iter_repeat_num, 1, 1, 1, rs, rs, rs);
-        xn += op.iter_size;
+      if constexpr (RED_TYPE == V_RED_SUM) {
+        repeat_vadd(xd, xn, xn + dup_stride, red_size * iter_repeat_num, 1, 1, 1, rs, rs, rs);
+        if (iter_tail) {
+          pipe_barrier(PIPE_V);
+          repeat_vadd(xd, xd, xn + dup_stride + dup_stride, iter_repeat_num, 1, 1, 1, rs, rs, rs);
+          xn += op.iter_size;
+        }
+      }
+      if constexpr (RED_TYPE == V_RED_MAX) {
+        repeat_vmax(xd, xn, xn + dup_stride, red_size * iter_repeat_num, 1, 1, 1, rs, rs, rs);
+        if (iter_tail) {
+          pipe_barrier(PIPE_V);
+          repeat_vmax(xd, xd, xn + dup_stride + dup_stride, iter_repeat_num, 1, 1, 1, rs, rs, rs);
+          xn += op.iter_size;
+        }
+      }
+      if constexpr (RED_TYPE == V_RED_MIN) {
+        repeat_vmin(xd, xn, xn + dup_stride, red_size * iter_repeat_num, 1, 1, 1, rs, rs, rs);
+        if (iter_tail) {
+          pipe_barrier(PIPE_V);
+          repeat_vmin(xd, xd, xn + dup_stride + dup_stride, iter_repeat_num, 1, 1, 1, rs, rs, rs);
+          xn += op.iter_size;
+        }
       }
       xn += dup_stride * 2;
       xd += dup_stride;
       pipe_barrier(PIPE_V);
     }  // end for dup
-    xn = xd = (__ubuf__ float *)(op.xd);
+    xn = xd = (__ubuf__ T *)(op.xd);
   }  // end while iter_num
   set_mask_count();
 }
@@ -910,8 +979,8 @@ __aicore_inline__ void ClearPad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   uint64_t simd_valid = op.iter_size - (op.iter_stride - op.simd_width);
   set_mask_norm();
   set_vector_mask(0, simd_mask & (0xffffffffffffffffllu << simd_valid));
-  __ubuf__ float *fill = (__ubuf__ float *)(op.xd) + op.iter_size - simd_valid;
-  repeat_vector_dup(fill, 0.0f, op.iter_num, 1, 1, op.iter_stride >> BlockDataShift(float),
+  __ubuf__ uint32_t *fill = (__ubuf__ uint32_t *)(op.xd) + op.iter_size - simd_valid;
+  repeat_vector_dup(fill, op.scalar, op.iter_num, 1, 1, op.iter_stride >> BlockDataShift(float),
                     op.iter_stride >> BlockDataShift(float));
   set_mask_count();
 }
@@ -1036,7 +1105,13 @@ __aicore_inline__ void AtomicCum(bcodeptr_t pc, uint64_t head, uint64_t tile) {
     tile_idx = RoundUpTileIdx<kRoundCacheLoad>(tile, tile_idx, op.round_rank, pc + vAtomicCum::ROUND_OFFSET);
     if (tile_idx == INVALID_INT) {
       set_vector_mask(0, op.count);
-      vadd(xd, xd, xn, 1, 1, 1, 1, 8, 8, 8);
+      if (op.red_op == V_RED_SUM) {
+        vadd(xd, xd, xn, 1, 1, 1, 1, 8, 8, 8);
+      } else if (op.red_op == V_RED_MAX) {
+        vmax(xd, xd, xn, 1, 1, 1, 1, 8, 8, 8);
+      } else if (op.red_op == V_RED_MIN) {
+        vmin(xd, xd, xn, 1, 1, 1, 1, 8, 8, 8);
+      }
       return;
     }
   }
@@ -1479,8 +1554,14 @@ __aicore_inline__ void StoreAtomic(bcodeptr_t pc, uint64_t head, uint64_t tile) 
     op.iter_num = op.iter_tail;
   }
   __gm__ uint8_t* gm = (__gm__ uint8_t*)op.to + op.tile_stride * tile_idx;
-  set_atomic_add();
   set_atomic_f32();
+  if (op.red_op == V_RED_SUM) {
+    set_atomic_add();
+  } else if (op.red_op == V_RED_MAX) {
+    set_atomic_max();
+  } else if (op.red_op == V_RED_MIN) {
+    set_atomic_min();
+  }
   if (op.pad_size == 0) {
     copy_ubuf_to_gm_align_b32(gm, (__ubuf__ void *)(op.xn), 0, 1, op.iter_num * op.iter_size, 0, 0, 0, 0);
   } else {
@@ -2157,8 +2238,12 @@ DEF_DISP_SIMD(V_CMP, BinCompare<float>(pc, head, tile))
 DEF_DISP_SIMD(V_CMPS, BinCompareS<float>(pc, head, tile))
 DEF_DISP_SIMD(V_CAST_FP32_TO_FP16, CAST(pc, vconv_f322f16, head, tile, float, half))
 DEF_DISP_SIMD(V_CAST_FP32_TO_INT32, CAST(pc, vconv_f322s32z, head, tile, float, int32_t))
-DEF_DISP_SIMD(V_RSUM_X, ReduceSumX(pc, head, tile))
-DEF_DISP_SIMD(V_RSUM_Y, ReduceSumY(pc, head, tile))
+DEF_DISP_SIMD(V_RSUM_X, (ReduceX<V_RED_SUM, float>(pc, head, tile)))
+DEF_DISP_SIMD(V_RSUM_Y, (ReduceY<V_RED_SUM, float>(pc, head, tile)))
+DEF_DISP_SIMD(V_RMAX_X, (ReduceX<V_RED_MAX, float>(pc, head, tile)))
+DEF_DISP_SIMD(V_RMAX_Y, (ReduceY<V_RED_MAX, float>(pc, head, tile)))
+DEF_DISP_SIMD(V_RMIN_X, (ReduceX<V_RED_MIN, float>(pc, head, tile)))
+DEF_DISP_SIMD(V_RMIN_Y, (ReduceY<V_RED_MIN, float>(pc, head, tile)))
 DEF_DISP_SIMD(V_RSUM_JOIN, ReduceJoin(pc, head, tile))
 DEF_DISP_SIMD(V_SEL, Select<float>(pc, head, tile))
 DEF_DISP_SIMD(V_POW, Power(pc, head, tile))

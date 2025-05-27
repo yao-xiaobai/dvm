@@ -83,6 +83,7 @@ def test_reduce_atomic(dim):
     t.store_expect(y, 0.01*64)
     assert(t.run_check())
 
+@pytest.mark.parametrize("dvm_op, np_op", [("sum", np.sum), ("min", np.min), (("max", np.max))])
 @pytest.mark.parametrize('in_shape, dims', [[[511, 1024],(1,)], [[521, 1024],(1,)],
     [[35053], (0,)],
     [[120, 1], (0,)], # lead 1 not include
@@ -96,12 +97,12 @@ def test_reduce_atomic(dim):
     [[11, 6000], (0,)], # reducey red_size = 1
     [[324, 9, 80],(0,2)]
     ])
-def test_reduce(in_shape, dims):
+def test_reduce(dvm_op, np_op, in_shape, dims):
     t = Tester()
     a = np.random.normal(-0.5, 0.5, in_shape).astype(np.float32)
     x = t.load(a)
-    y = t.reduce("sum", x, dims, True)
-    res = np.sum(a, dims, keepdims=True)
+    y = t.reduce(dvm_op, x, dims, True)
+    res = np_op(a, dims, keepdims=True)
     t.store_expect(y, res, 1e-4)
     assert(t.run_check())
 
@@ -174,6 +175,22 @@ def test_elemwise_reduce():
     y = t.reduce("sum", x, [1], True)
     t.store_expect(y, 0.02*2048)
     assert(t.run_check())
+
+def test_max_min_atomic_determ():
+    t = Tester()
+    t.set_determ(True)
+    a = np.random.normal(-0.5, 0.5, [65,40, 4096]).astype(np.float32)
+    x = t.load(a)
+    y = t.reduce("max", x, (1,), True)
+    res = np.max(a, (1,), keepdims=True)
+    out = t.store(y)
+    t.run()
+    expect = copy.deepcopy(t.output(out))
+    t.run()
+    output = t.output(out)
+    t.set_determ(False)
+    assert(np.allclose(output, res, rtol=1e-4, atol=1e-4, equal_nan=True))
+    assert(np.allclose(output, expect, rtol=1e-8, atol=1e-8, equal_nan=True))
 
 @pytest.mark.parametrize('in_shape, dims', [[[1024, 1000], (0, 1)],
                                             [[3, 4, 120, 136], (0, 2, 3)],
