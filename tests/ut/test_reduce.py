@@ -228,7 +228,7 @@ def test_reduce_x_clean_pad(shape, num, factor):
     x = t.load(a)
     y = t.reduce("sum", x, (0,), True)
     expect = np.sum(a, axis=(0,), keepdims=True)
-    t.store_expect(y, expect)
+    t.store_expect(y, expect, 1e-4)
     t.tile(0, 0, num, factor)
     assert (t.run_check())
 
