@@ -103,8 +103,24 @@ void MixKernel::EmplacePostFusion(NDObject *replaced_node, NDObject *replacing_n
     }
   }
 }
+void MixKernel::Record() {
+  if (post_fusion_) {
+    for (auto &op : post_fusion_->build_ops_) {
+      if (op->lhs_) {
+        tracker_.RecordLhs(op);
+        if (op->rhs_) {
+          tracker_.RecordRhs(op);
+          if (op->flags_ & OBJ_FLAG_XHS) {
+            tracker_.RecordXhs(op);
+          }
+        }
+      }
+    }
+  }
+}
 
 void MixKernel::Release() {
+  tracker_.Recover();
   if (!stage_kernel_) {
     return;
   }
@@ -406,6 +422,7 @@ uint64_t MixKernel::CodeGen() {
     cube_op_->output_ = output;
   }
   cube_op_->InferCubeConfig();
+  Record();
   uint64_t workspace_size = 0;
   if (cube_op_->tactics_.enable_bias_cast) {
     workspace_size = BiasBF16CodeGen();
@@ -461,6 +478,7 @@ uint64_t DynMixKernel::CodeGen() {
   cube_op_->NormalizeCube();
   cube_op_->output_->Normalize(empty_run_ops);
   cube_op_->InferCubeConfig();
+  Record();
   uint64_t workspace_size = 0;
   if (cube_op_->tactics_.enable_bias_cast) {
     workspace_size = BiasBF16CodeGen();
