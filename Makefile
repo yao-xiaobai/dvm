@@ -23,7 +23,7 @@ ifneq ($(asan),)
 CFLGAS += -fsanitize=address -fsanitize-recover=address -fno-omit-frame-pointer
 endif
 
-VMAIN_OFFSET=0x$$(llvm-objdump -t vm_aic_c220.o | grep " vmain_mix_aic$$" | awk '{print $$5}')
+VMAIN_OFFSET=0x$$(llvm-objdump -t vm_aic_c220.o | grep " dvm_mix_aic$$" | awk '{print $$5}')
 
 HEADERS = $(OBJ:.o=.h) isa.h
 

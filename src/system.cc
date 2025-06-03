@@ -191,21 +191,21 @@ System::System() {
   err = rt_binary_register(&dev_bin, &module);
   EXCEPTION_IF(err != RT_ERROR_NONE, "reg vec binary failed");
   uint8_t *stub_func = reinterpret_cast<uint8_t *>(this) + Code::kTargetVec;
-  err = rt_function_register(module, stub_func, "vmain_mix_aiv", "vmain_mix_aiv", 0);
+  err = rt_function_register(module, stub_func, "dvm_mix_aiv", "dvm_mix_aiv", 0);
   EXCEPTION_IF(err != RT_ERROR_NONE, "reg vec function failed");
 
   dev_bin.magic = RT_DEV_BINARY_MAGIC_ELF_AICUBE;
   err = rt_binary_register(&dev_bin, &module);
   EXCEPTION_IF(err != RT_ERROR_NONE, "reg aicore binary failed");
   stub_func = reinterpret_cast<uint8_t *>(this) + Code::kTargetCube;
-  err = rt_function_register(module, stub_func, "vmain_mix_aic", "vmain_mix_aic", 0);
+  err = rt_function_register(module, stub_func, "dvm_mix_aic", "dvm_mix_aic", 0);
   EXCEPTION_IF(err != RT_ERROR_NONE, "reg aicore function failed");
 
   dev_bin.magic = RT_DEV_BINARY_MAGIC_ELF;
   err = rt_binary_register(&dev_bin, &module);
   EXCEPTION_IF(err != RT_ERROR_NONE, "reg mix binary failed");
   stub_func = reinterpret_cast<uint8_t *>(this) + Code::kTargetMix;
-  err = rt_function_register(module, stub_func, "vmain", "vmain", 0);
+  err = rt_function_register(module, stub_func, "dvm", "dvm", 0);
   EXCEPTION_IF(err != RT_ERROR_NONE, "reg mix function failed");
 #ifdef VK_SIM_MODEL
   rt_get_c2c_addr_ = ::rtGetC2cCtrlAddr;

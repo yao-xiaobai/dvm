@@ -239,10 +239,10 @@ rtError_t DryLaunch(const void *stub, uint32_t block, void *args, uint32_t size,
       head_size += sizeof(vCubeOp);
     }
     std::memcpy(g_bytecode_ub, static_cast<uint8_t *>(g_bytecode) + head_size, size - head_size);
-    vmain_mix_aiv(ffts_addr, entry);
+    dvm_mix_aiv(ffts_addr, entry);
     std::free(g_bytecode_ub);
   } else {
-    vmain_mix_aic(ffts_addr, entry);
+    dvm_mix_aic(ffts_addr, entry);
   }
   std::free(g_bytecode);
   return 0;

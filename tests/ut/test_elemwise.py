@@ -91,7 +91,7 @@ def test_binary_s(type, op, func):
 @pytest.mark.parametrize('op, func', [("Div", np.divide), ("Sub", np.subtract)])
 def test_binary_s_l(type, op, func):
     t = Tester()
-    a = np.random.normal(0, 1, [32, 1024]).astype(type)
+    a = np.random.normal(0.05, 1, [32, 1024]).astype(type)
     x = t.load(a)
     x = t.copy(x)
     y = t.binary(op, 0.1, x)

@@ -756,7 +756,7 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
   wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID4);
 }
 
-extern "C"  __global__ __aicore__ void vmain_mix_aic(uint64_t ffts_addr, uint64_t entry) {
+extern "C"  __global__ __aicore__ void dvm_mix_aic(uint64_t ffts_addr, uint64_t entry) {
   __gm__ uint64_t * body_addr = (__gm__ uint64_t*)(get_para_base()) + 2;
   if (entry & V_ENTRY_FLAG_EXTERN_CODE) {
     __gm__ uint64_t *ext_addr = reinterpret_cast<__gm__ uint64_t*>(ffts_addr);

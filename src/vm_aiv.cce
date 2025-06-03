@@ -2067,7 +2067,7 @@ __aicore_inline__ uint8_t *GetFunc(uint64_t id, uint8_t *base_addr) {
 }
 #endif
 
-extern "C" __global__ __aicore__ void vmain_mix_aiv(uint64_t ffts_addr, uint64_t entry) {
+extern "C" __global__ __aicore__ void dvm_mix_aiv(uint64_t ffts_addr, uint64_t entry) {
   __gm__ uint8_t * body_addr = (__gm__ uint8_t*)(get_para_base()) + sizeof(ffts_addr) + sizeof(entry);
   if (entry & V_ENTRY_FLAG_EXTERN_CODE) {
     __gm__ uint64_t *ext_addr = reinterpret_cast<__gm__ uint64_t*>(ffts_addr);
@@ -2126,7 +2126,7 @@ extern "C" __global__ __aicore__ void vmain_mix_aiv(uint64_t ffts_addr, uint64_t
     }
     pipe_barrier(PIPE_ALL);
   }
-  // Note: vmain_mix_aiv should be the first function in this file(inline function is not included)
+  // Note: dvm_mix_aiv should be the first function in this file(inline function is not included)
   // We need that fact to calculate the right offset of dispatch functions
 TILE_LOOP:
   uint64_t tile_stride = ((IsSkipTile(tile) ? PopSkipStride() : 1ul) << V_TILE_CUR_IDX_OFFSET) - (1ul << V_TILE_COUNT_OFFSET);

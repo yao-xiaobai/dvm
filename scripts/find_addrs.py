@@ -59,7 +59,6 @@ if __name__ == '__main__':
     try:
         function_address_map = {}
         pattern = r'^([0-9a-f]+) .* D_(V_[\w]+)$'
-        vmain_pattern = r"^0000000000000000 .* vmain_mix_aiv$"
         while True:
             line = input()
             match = re.search(pattern, line)
