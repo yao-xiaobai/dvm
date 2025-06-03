@@ -102,6 +102,27 @@ static const vSimdInsnID cast_id_list[][kTypeEnd] = {
   {V_NONE, V_CAST_INT32_TO_FP16, V_NONE, V_CAST_INT32_TO_FP32, V_NONE},              // V_INT32
 };
 
+static const vSimdInsnID reduce_x_list[][ReduceOpType::kReduceOpEnd] = {
+  {V_NONE, V_NONE, V_NONE},                // V_BOOL
+  {V_NONE, V_RMAX_X_FP16, V_RMIN_X_FP16},  // V_FLOAT16
+  {V_NONE, V_NONE, V_NONE},                // V_BFLOAT16
+  {V_RSUM_X, V_RMAX_X, V_RMIN_X},          // V_FLOAT32
+};
+
+static const vSimdInsnID reduce_y_list[][ReduceOpType::kReduceOpEnd] = {
+  {V_NONE, V_NONE, V_NONE},                // V_BOOL
+  {V_NONE, V_RMAX_Y_FP16, V_RMIN_Y_FP16},  // V_FLOAT16
+  {V_NONE, V_NONE, V_NONE},                // V_BFLOAT16
+  {V_RSUM_Y, V_RMAX_Y, V_RMIN_Y},          // V_FLOAT32
+};
+
+static const scode_t reduce_init_value[][ReduceOpType::kReduceOpEnd] = {
+  {0, 0, 0},                    // V_BOOL
+  {0, 0xFC00, 0x7C00},          // V_FLOAT16
+  {0, 0, 0},                    // V_BFLOAT16
+  {0, 0xFF800000, 0x7F800000},  // V_FLOAT32
+};
+
 inline uint64_t DMAConfig(uint64_t sid, uint64_t nBurst, uint64_t lenBurst, uint64_t srcStride, uint64_t dstStride) {
   return dstStride << 48 | srcStride << 32 | lenBurst << 16 | nBurst << 4 | sid;
 }
@@ -174,6 +195,7 @@ int64_t SelectSimdWidth(int64_t iter_size, DType type_id) {
 }
 
 uint32_t EmitClearPad(uint64_t *pc, NDObject *op, uint64_t iter_tail, uint64_t simd_width, uint64_t scalar = 0) {
+  const static vSimdInsnID id_list[kTypeEnd] = {V_NONE, V_CLR_PAD_B16, V_CLR_PAD_B16, V_CLR_PAD, V_CLR_PAD};
   vClearPad clr_op;
   clr_op.xd = op->xbuf_;
   clr_op.iter_size = op->nd_.lead_dim();
@@ -182,7 +204,7 @@ uint32_t EmitClearPad(uint64_t *pc, NDObject *op, uint64_t iter_tail, uint64_t s
   clr_op.simd_width = simd_width;
   clr_op.iter_tail = iter_tail;
   clr_op.scalar = scalar;
-  return vClearPad::Encode(pc, V_CLR_PAD, clr_op);
+  return vClearPad::Encode(pc, id_list[op->type_id_], clr_op);
 }
 
 void UpdateRoundTile(bool pointwise, int64_t num, DimArray &round_tile) {
@@ -262,15 +284,9 @@ void BuildDimRounds(const DimArray &round_tile, uint64_t rounds[]) {
   }
 }
 
-scode_t GetRedInitScalarEncode(int red_op) {
-  if (red_op == V_RED_SUM) {
-    return 0;
-  } else if (red_op == V_RED_MAX) {
-    return 0xFF800000;
-  } else if (red_op == V_RED_MIN) {
-    return 0x7F800000;
-  }
-  return 0;
+scode_t GetRedInitScalarEncode(int red_op, DType op_type) {
+  ASSERT(op_type == kFloat32 || op_type == kFloat16);
+  return reduce_init_value[op_type][red_op];
 }
 
 float GetRedInitScalar(int red_op) {
@@ -841,6 +857,7 @@ int NDStore::Emit(VectorKernel &k) {
         op.tile_stride = dst_tile_stride_ * ITEM_SIZE[type_id_];
         op.round_rank = round_tile_.size();
         op.red_op = red_op->red_op_;
+        op.atmoic_type = (type_id_ == kFloat32 ? V_ATOMIC_FP32 : V_ATOMIC_FP16);
         addr_.Update(insn_ + vStoreAtomic::RELOC_OFFSET);
         code_size = vStoreAtomic::Encode(insn_, V_STORE_ATOMIC, op, rounds);
         auto clean_wrap = red_op->clean_wrap_;
@@ -1603,7 +1620,6 @@ int _ReduceOp::Emit(VectorKernel &k) {
   if (ndd_.lead_dim() == lhs_->nd_.lead_dim() && ndd_.stride_back() == lhs_->nd_.stride_back()) {
     return EmitCopy(insn_, xbuf_, lhs_->xbuf_, ndd_.stride_back() * ITEM_SIZE[type_id_]);
   } else if (start_dim_ <= lhs_->nd_.lead_idx()) {  // reduce x
-    const static vSimdInsnID op_list[kReduceOpEnd] = {V_RSUM_X, V_RMAX_X, V_RMIN_X};
     ASSERT(start_dim_ >= 0 && end_dim_ >= 0);
     vReduceX op;
     op.xd = xbuf_;
@@ -1635,17 +1651,16 @@ int _ReduceOp::Emit(VectorKernel &k) {
     uint32_t size = 0;
     uint32_t insn_num = 1;
     if (lhs_->nd_.lead_dim() != lhs_->nd_.lead_stride() || clr_tail > 0) {
-      size = EmitClearPad(insn_, lhs_, clr_tail, op.simd_width, GetRedInitScalarEncode(red_op_));
+      size = EmitClearPad(insn_, lhs_, clr_tail, op.simd_width, GetRedInitScalarEncode(red_op_, type_id_));
       tail_insn_ = insn_ + size;
       insn_num++;
     }
-    size += vReduceX::Encode(tail_insn_, op_list[red_op_], op);
+    size += vReduceX::Encode(tail_insn_, reduce_x_list[type_id_][red_op_], op);
     if (insn_num > 1) {
       *(tail_insn_) |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
     }
     return size;
   } else {
-    const static vSimdInsnID op_list[kReduceOpEnd] = {V_RSUM_Y, V_RMAX_Y, V_RMIN_Y};
     vReduceY op;
     op.xd = xbuf_;
     op.xn = lhs_->xbuf_;
@@ -1659,7 +1674,7 @@ int _ReduceOp::Emit(VectorKernel &k) {
       op.red_tail = op.red_size;
     }
     op.dup_num = ndd_.stride_back() / ndd_.stride(end_dim_);
-    return vReduceY::Encode(insn_, op_list[red_op_], op);
+    return vReduceY::Encode(insn_, reduce_y_list[type_id_][red_op_], op);
   }
 }
 
@@ -1853,7 +1868,7 @@ int ReduceOp::Emit(VectorKernel &k) {
   op.round_rank = round_tile_.size();
   op.red_op = red_op_;
   tail_insn_ = insn_ + size;
-  size += vAtomicCum::Encode(tail_insn_, V_ATOMICCUM, op, rounds);
+  size += vAtomicCum::Encode(tail_insn_, type_id_ == kFloat32 ? V_ATOMICCUM : V_ATOMICCUM_FP16, op, rounds);
   *(tail_insn_) |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;
   return size;
 }

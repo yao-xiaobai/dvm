@@ -220,7 +220,7 @@ __aicore_inline__ void repeat_vcmax(__ubuf__ T *dst, __ubuf__ T *src, uint16_t r
   for (; repeat > 255; repeat -= 255) {
     vCMax(dst, src, 255, dstRepeatStride, srcRepeatStride);
     dst += 255 * dstRepeatStride;
-    src += 255 * TYPE_SHIFT(float) * srcRepeatStride;
+    src += 255 * TYPE_SHIFT(T) * srcRepeatStride;
   }
   vCMax(dst, src, repeat, dstRepeatStride, srcRepeatStride);
 }
@@ -231,7 +231,7 @@ __aicore_inline__ void repeat_vcmin(__ubuf__ T *dst, __ubuf__ T *src, uint16_t r
   for (; repeat > 255; repeat -= 255) {
     vCMin(dst, src, 255, dstRepeatStride, srcRepeatStride);
     dst += 255 * dstRepeatStride;
-    src += 255 * TYPE_SHIFT(float) * srcRepeatStride;
+    src += 255 * TYPE_SHIFT(T) * srcRepeatStride;
   }
   vCMin(dst, src, repeat, dstRepeatStride, srcRepeatStride);
 }
@@ -966,6 +966,25 @@ __aicore_inline__ void Copy(bcodeptr_t pc, uint64_t head) {
   }
 }
 
+__aicore_inline__ void SetInvalidMask(uint64_t simd_width, uint64_t simd_valid) {
+  uint64_t lmask, rmask;
+  if (simd_width > 64) {
+    lmask = 0xffffffffffffffffllu >> (128 - simd_width);
+    rmask = 0xffffffffffffffffllu;
+  } else {
+    lmask = 0;
+    rmask = 0xffffffffffffffffllu >> (64 - simd_width);
+  }
+  if (simd_valid > 64) {
+    lmask ^= 0xffffffffffffffffllu >> (128 - simd_valid);
+    rmask ^= 0xffffffffffffffffllu;
+  } else {
+    rmask ^= 0xffffffffffffffffllu >> (64 - simd_valid);
+  }
+  set_vector_mask(lmask, rmask);
+}
+
+template <typename T>
 __aicore_inline__ void ClearPad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vClearPad op;
   vClearPad::Decode(pc, head, op);
@@ -976,13 +995,17 @@ __aicore_inline__ void ClearPad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   if (op.iter_size == op.iter_stride) {
     return;
   }
-  uint64_t simd_mask = 0xffffffffffffffffllu >> (64 - op.simd_width);
   uint64_t simd_valid = op.iter_size - (op.iter_stride - op.simd_width);
   set_mask_norm();
-  set_vector_mask(0, simd_mask & (0xffffffffffffffffllu << simd_valid));
-  __ubuf__ uint32_t *fill = (__ubuf__ uint32_t *)(op.xd) + op.iter_size - simd_valid;
-  repeat_vector_dup(fill, op.scalar, op.iter_num, 1, 1, op.iter_stride >> BlockDataShift(float),
-                    op.iter_stride >> BlockDataShift(float));
+  if (sizeof(T) == sizeof(uint32_t)) {
+    uint64_t simd_mask = 0xffffffffffffffffllu >> (64 - op.simd_width);
+    set_vector_mask(0, simd_mask & (0xffffffffffffffffllu << simd_valid));
+  } else {
+    SetInvalidMask(op.simd_width, simd_valid);
+  }
+  __ubuf__ T *fill = (__ubuf__ T *)(op.xd) + op.iter_size - simd_valid;
+  repeat_vector_dup(fill, op.scalar, op.iter_num, 1, 1, op.iter_stride >> BlockDataShift(T),
+                    op.iter_stride >> BlockDataShift(T));
   set_mask_count();
 }
 
@@ -1096,11 +1119,12 @@ __aicore_inline__ uint64_t RoundUpTileIdxAG(uint64_t tile_idx, uint64_t round_ra
   return tile_idx;
 }
 
+template <typename T>
 __aicore_inline__ void AtomicCum(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vAtomicCum op;
   vAtomicCum::Decode(pc, head, op);
-  __ubuf__ float *xd = (__ubuf__ float *)(op.xd);
-  __ubuf__ float *xn = (__ubuf__ float *)(op.xn);
+  __ubuf__ T *xd = (__ubuf__ T *)(op.xd);
+  __ubuf__ T *xn = (__ubuf__ T *)(op.xn);
   uint64_t tile_idx = TileIdx(tile);
   if (op.round_rank) {
     tile_idx = RoundUpTileIdx<kRoundCacheLoad>(tile, tile_idx, op.round_rank, pc + vAtomicCum::ROUND_OFFSET);
@@ -1116,7 +1140,7 @@ __aicore_inline__ void AtomicCum(bcodeptr_t pc, uint64_t head, uint64_t tile) {
       return;
     }
   }
-  copy_ubuf_to_ubuf((__ubuf__ void *)op.xd, (__ubuf__ void *)op.xn, 0, 1, op.count >> BlockDataShift(float), 0, 0);
+  copy_ubuf_to_ubuf((__ubuf__ void *)op.xd, (__ubuf__ void *)op.xn, 0, 1, op.count >> BlockDataShift(T), 0, 0);
 }
 
 template <typename T>
@@ -1555,13 +1579,20 @@ __aicore_inline__ void StoreAtomic(bcodeptr_t pc, uint64_t head, uint64_t tile) 
     op.iter_num = op.iter_tail;
   }
   __gm__ uint8_t* gm = (__gm__ uint8_t*)op.to + op.tile_stride * tile_idx;
-  set_atomic_f32();
-  if (op.red_op == V_RED_SUM) {
+  if (likely(op.red_op == V_RED_SUM)) {
+    set_atomic_f32();
     set_atomic_add();
-  } else if (op.red_op == V_RED_MAX) {
-    set_atomic_max();
-  } else if (op.red_op == V_RED_MIN) {
-    set_atomic_min();
+  } else {
+    if (op.atmoic_type == V_ATOMIC_FP32) {
+      set_atomic_f32();
+    } else {
+      set_atomic_f16();
+    }
+    if (op.red_op == V_RED_MAX) {
+      set_atomic_max();
+    } else {
+      set_atomic_min();
+    }
   }
   if (op.pad_size == 0) {
     copy_ubuf_to_gm_align_b32(gm, (__ubuf__ void *)(op.xn), 0, 1, op.iter_num * op.iter_size, 0, 0, 0, 0);
@@ -2245,10 +2276,15 @@ DEF_DISP_SIMD(V_RMAX_X, (ReduceX<V_RED_MAX, float>(pc, head, tile)))
 DEF_DISP_SIMD(V_RMAX_Y, (ReduceY<V_RED_MAX, float>(pc, head, tile)))
 DEF_DISP_SIMD(V_RMIN_X, (ReduceX<V_RED_MIN, float>(pc, head, tile)))
 DEF_DISP_SIMD(V_RMIN_Y, (ReduceY<V_RED_MIN, float>(pc, head, tile)))
+DEF_DISP_SIMD(V_RMAX_X_FP16, (ReduceX<V_RED_MAX, half>(pc, head, tile)))
+DEF_DISP_SIMD(V_RMAX_Y_FP16, (ReduceY<V_RED_MAX, half>(pc, head, tile)))
+DEF_DISP_SIMD(V_RMIN_X_FP16, (ReduceX<V_RED_MIN, half>(pc, head, tile)))
+DEF_DISP_SIMD(V_RMIN_Y_FP16, (ReduceY<V_RED_MIN, half>(pc, head, tile)))
 DEF_DISP_SIMD(V_RSUM_JOIN, ReduceJoin(pc, head, tile))
 DEF_DISP_SIMD(V_SEL, Select<float>(pc, head, tile))
 DEF_DISP_SIMD(V_POW, Power(pc, head, tile))
-DEF_DISP_SIMD(V_CLR_PAD, ClearPad(pc, head, tile))
+DEF_DISP_SIMD(V_CLR_PAD, ClearPad<uint32_t>(pc, head, tile))
+DEF_DISP_SIMD(V_CLR_PAD_B16, ClearPad<uint16_t>(pc, head, tile))
 DEF_DISP_SIMD(V_ELEMENT_ANY, ElementAny<float>(pc, head, tile))
 DEF_DISP_SIMD(V_ONE_HOT, OneHot<uint32_t>(pc, head, tile))
 
@@ -2304,7 +2340,8 @@ DEF_DISP_SIMD(V_MAXS_INT32, BINARYS(pc, vmaxs, head, int32_t))
 DEF_DISP_SIMD(V_MINS_INT32, BINARYS(pc, vmins, head, int32_t))
 DEF_DISP_SIMD(V_REMOVEPAD_U16, RemovePad<uint16_t>(pc, head, tile))
 DEF_DISP_SIMD(V_REMOVEPAD, RemovePad<uint32_t>(pc, head, tile))
-DEF_DISP_SIMD(V_ATOMICCUM, AtomicCum(pc, head, tile))
+DEF_DISP_SIMD(V_ATOMICCUM, AtomicCum<float>(pc, head, tile))
+DEF_DISP_SIMD(V_ATOMICCUM_FP16, AtomicCum<half>(pc, head, tile))
 
 DEF_DISP_SIMD(V_CAST_BF16_TO_FP32, CAST(pc, vconv_bf162f32, head, tile, bfloat16_t, float))
 DEF_DISP_SIMD(V_CAST_BF16_TO_INT32, CAST(pc, vconv_bf162s32z, head, tile, bfloat16_t, int32_t))

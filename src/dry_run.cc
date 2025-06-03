@@ -99,6 +99,7 @@ void wait_flag(int, int, int) {}
 #define set_cmpmask CCE_CALL(set_cmpmask)
 #define dcci CCE_CALL(dcci)
 #define set_atomic_f32 CCE_CALL(set_atomic_f32)
+#define set_atomic_f16 CCE_CALL(set_atomic_f16)
 #define set_atomic_add CCE_CALL(set_atomic_add)
 #define set_atomic_max CCE_CALL(set_atomic_max)
 #define set_atomic_min CCE_CALL(set_atomic_min)

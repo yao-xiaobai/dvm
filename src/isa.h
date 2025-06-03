@@ -35,6 +35,9 @@
 #define __aicore__
 #endif
 
+#define likely(x) __builtin_expect(!!(x), 1)
+#define unlikely(x) __builtin_expect(!!(x), 0)
+
 enum vPipe {
   V_PIPE_LOAD = 0,
   V_PIPE_STORE,
@@ -121,6 +124,11 @@ enum vSimdInsnID {
   V_CAST_FP16_TO_BOOL,
   V_CAST_FP16_TO_FP32,
   V_CAST_FP16_TO_INT32,
+  V_RMAX_X_FP16,
+  V_RMAX_Y_FP16,
+  V_RMIN_X_FP16,
+  V_RMIN_Y_FP16,
+  V_CLR_PAD_B16,
   V_CMP_FP16,
   V_SEL_FP16,
   V_ISFINITE_FP16,
@@ -150,6 +158,7 @@ enum vSimdInsnID {
   V_REMOVEPAD_U16,
   V_REMOVEPAD,
   V_ATOMICCUM,
+  V_ATOMICCUM_FP16,
   V_CAST_FP32_TO_BF16,
   V_CAST_BF16_TO_FP32,
   V_CAST_BF16_TO_INT32,
@@ -176,6 +185,11 @@ enum vReduceOpType {
   V_RED_MAX,
   V_RED_MIN,
   V_END,
+};
+
+enum vAtomicType {
+  V_ATOMIC_FP32 = 0,
+  V_ATOMIC_FP16,
 };
 
 // head(simd):
@@ -1300,9 +1314,10 @@ struct vStoreAtomic {
   uint64_t round_rank;
   uint64_t cum_flag;
   uint64_t red_op;
+  uint64_t atmoic_type;
   // pc[0]: tile_stride(18) << 13 | c_xn(13)
   // pc[1]: round_rank(4) << 60 | cum_flag(2) << 58 | pad_size(8) << 50 | iter_size(18) << 32 | iter_tail(16) << 16 |
-  // red_op(4) << 12 | iter_num(12)
+  // atmoic_type(2) << 14| red_op(2) << 12| iter_num(12)
   // pc[2]: to
   __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vStoreAtomic &op) {
     op.tile_stride = vGetBitRange(head, V_M_HEAD_EXT_OFFSET + V_C_X_BITS, 18);
@@ -1313,7 +1328,8 @@ struct vStoreAtomic {
     op.pad_size = (data >> 50) & 0xfful;
     op.iter_size = (data >> 32) & 0x3fffful;
     op.iter_tail = (data >> 16) & 0xfffful;
-    op.red_op = (data >> 12) & 0xful;
+    op.atmoic_type = (data >> 14) & 0x3ul;
+    op.red_op = (data >> 12) & 0x3ul;
     op.iter_num = data & 0xffful;
     op.to = pc[2];
   }
@@ -1323,7 +1339,7 @@ struct vStoreAtomic {
     uint64_t ext = op.tile_stride << 13 | vCompactX(op.xn);
     pc[0] = vMakeHead(id, ext, size, V_PIPE_STORE);
     pc[1] = op.round_rank << 60 | op.cum_flag << 58 | op.pad_size << 50 | op.iter_size << 32 | op.iter_tail << 16 |
-            op.red_op << 12 | op.iter_num;
+            op.atmoic_type << 14 | op.red_op << 12 | op.iter_num;
     pc[2] = op.to;
     for (uint64_t i = 0; i < round_size; ++i) {
       pc[vStoreAtomic::ROUND_OFFSET + i] = rounds[i];
