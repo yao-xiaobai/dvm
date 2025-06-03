@@ -592,7 +592,7 @@ void InsertRemovePad(BasicBlock &block) {
 
 void PrintPeakLive(BasicBlock &bb) {
   auto maxlive = MaxLive(bb);
-  printf("peak live: %lu\n", maxlive);
+  std::cout << "peak live: " << maxlive << std::endl;
 }
 
 void CompactPeakLiveness(BasicBlock &bb) {

@@ -32,7 +32,7 @@ def test_eager_split_end():
         x = t.unary("Sqrt", x)
         t.store_expect(x, expect)
         assert(t.run_check())
-        t.reset_eager()
+        t.reset()
 
 def test_eager_split_middle():
     ''' {broad -> reduce} broad '''
@@ -54,7 +54,7 @@ def test_eager_split_middle():
         y = t.binary("Mul", y, 0.1)
         t.store_expect(y, ey)
         assert(t.run_check())
-        t.reset_eager()
+        t.reset()
 
 def test_eager_split_join():
     ''' {Broadcast, Reduce} -> broadcast'''
@@ -78,7 +78,7 @@ def test_eager_split_join():
         s = t.binary("Mul", s, 0.1)
         s = t.store_expect(s, es)
         assert(t.run_check())
-        t.reset_eager()
+        t.reset()
 
 @pytest.mark.parametrize('shape1, shape2', [
     {(1, 1280, 28, 36), (1, 1280, 1, 1)}, # broadcast
@@ -96,7 +96,7 @@ def test_eager_disconnect(shape1, shape2):
     t.store_expect(a, x0 + x1)
     t.store_expect(b, x2 + x3)
     assert(t.run_check())
-    t.reset_eager()
+    t.reset()
 
 def test_eager_dead_node():
     t = Tester("eager")
@@ -112,7 +112,7 @@ def test_eager_dead_node():
     t.store_expect(x5, (0.3 + 0.1) * 2.0)
     assert(t.run_check())
     assert(t.das().count("load.") == 1)
-    t.reset_eager()
+    t.reset()
 
 def test_eager_split_load():
     t = Tester("eager")
@@ -127,7 +127,7 @@ def test_eager_split_load():
     t.store_expect(x3, g0 + g1)
     t.store_expect(x4, g0 + g2)
     assert(t.run_check())
-    t.reset_eager()
+    t.reset()
 
 def test_eager_split_load_reduce():
     t = Tester("eager")
@@ -139,7 +139,7 @@ def test_eager_split_load_reduce():
     t.store_expect(x0, g0 + g1)
     t.store_expect(x1, np.sum(g2, axis=(0,), keepdims=True))
     assert(t.run_check())
-    t.reset_eager()
+    t.reset()
 
 def test_eager_stop_fuse_reduce():
     t = Tester("eager")
@@ -156,7 +156,7 @@ def test_eager_stop_fuse_reduce():
     y7_numpy = np.add(x5_a, np.multiply(np.sum(np.abs(x0_a), axis=(2,), keepdims=False), x3_a))
     y7 = t.store_expect(x6, y7_numpy)
     assert(t.run_check())
-    t.reset_eager()
+    t.reset()
 
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
@@ -214,21 +214,21 @@ def test_eager_cube_vec_reuse():
     x = t.binary("Add", x, 0.2)
     t.store_expect(x, np.sum(a, (0,), keepdims=True) + 0.2)
     assert(t.run_check())
-    t.reset_eager()
+    t.reset()
     # round 2
     a = np.random.normal(0, 0.01, [256, 512]).astype(np.float16)
     b = np.random.normal(0, 0.01, [512, 256]).astype(np.float16)
     x = t.matmul(t.load(a), t.load(b), False, False)
     t.store_expect(x, np.matmul(a.astype(np.float32), b.astype(np.float32)), 2e-3)
     assert(t.run_check())
-    t.reset_eager()
+    t.reset()
     # round 3
     a = np.random.normal(0, 0.1, [256, 512]).astype(np.float32)
     x = t.binary("Add", t.load(a), 0.2)
     x = t.binary("Add", x, 0.2)
     t.store_expect(x, a + 0.4)
     assert(t.run_check())
-    t.reset_eager()
+    t.reset()
 
 def test_eager_pv_reuse():
     t = Tester("eager")
@@ -242,7 +242,7 @@ def test_eager_pv_reuse():
         t.store_expect(y0, 0.02)
         t.store_expect(y1, 0.3)
         assert(t.run_check())
-        t.reset_eager()
+        t.reset()
 
 def test_eager_mix_vec_reuse():
     t = Tester("eager")
@@ -253,14 +253,14 @@ def test_eager_mix_vec_reuse():
     x = t.binary("Add", x, 0.1)
     t.store_expect(x, np.matmul(a.astype(np.float32), b.astype(np.float32)) + 0.1, 2e-3)
     assert(t.run_check())
-    t.reset_eager()
+    t.reset()
     # round 2
     a = np.random.normal(0, 0.1, [256, 512]).astype(np.float32)
     x = t.binary("Add", t.load(a), 0.2)
     x = t.binary("Add", x, 0.2)
     t.store_expect(x, a + 0.4)
     assert(t.run_check())
-    t.reset_eager()
+    t.reset()
 
 def test_eager_extern_code():
     t = Tester("eager")
@@ -314,7 +314,7 @@ def test_eager_lazy_tuner():
         x2 = t.matmul(x0, x1, False, False)
         t.store_expect(x2, expect, 1e-3)
         t.run_check()
-        t.reset_eager()
+        t.reset()
     Tester.set_online_tuning(False)
 
 def test_eager_pv_1():

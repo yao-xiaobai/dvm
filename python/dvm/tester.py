@@ -45,13 +45,13 @@ class PerformanceResult:
 class Tester(Kernel):
     __test__ = False
 
-    def __init__(self, ker_type="", use_pass_opt=False, comm=None):
+    def __init__(self, ker_type="", use_pass_opt=False, run_mode="dev", comm=None):
         if comm:
             os.environ["DEVICE_ID"] = str(comm.Get_rank())
             os.environ["RANK_SIZE"] = str(comm.Get_size())
         self.comm = comm
         dev_id = int(os.getenv("DEVICE_ID"))
-        Kernel.__init__(self, dev_id, ker_type)
+        Kernel.__init__(self, ker_type, run_mode, dev_id)
         self.is_dyn = "dyn" in ker_type
         self.is_codegen = False
         self.expects = []  # [(op, expect, eps)]
@@ -215,8 +215,8 @@ class Tester(Kernel):
         for pass_name in pass_names:
             self.passes.append(pass_name)
 
-    def reset_eager(self):
-        Kernel.reset_eager(self)
+    def reset(self):
+        Kernel.reset(self)
         self.is_codegen = False
         self.expects = []
 

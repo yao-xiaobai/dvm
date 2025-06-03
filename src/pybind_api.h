@@ -17,7 +17,6 @@
 #ifndef _DVM_PYBIND_API_H_
 #define _DVM_PYBIND_API_H_
 #include <vector>
-#include <unordered_map>
 #include "pybind11/pybind11.h"
 #include "code.h"
 #include "dvm.h"
@@ -62,13 +61,14 @@ class ShapeRefPy {
   std::vector<int64_t> shape_;
 };
 
+class KernelRunner;
 class KernelPy {
  public:
   using NDOpPyPtr = std::shared_ptr<NDObjectPy>;
   using ShapeRefPyPtr = std::shared_ptr<ShapeRefPy>;
   friend class ShapeRefPy;
 
-  KernelPy(int dev_id, const std::string &ker_type);
+  KernelPy(const std::string &ker_type, const std::string &run_type, int dev_id);
   ~KernelPy();
 
   py::object Load(const py::object &shape, const std::string &type);
@@ -106,7 +106,7 @@ class KernelPy {
   py::object StageStore(const py::object &input);
   py::object StagePadStore(const py::object &input, const py::object &pad_shape);
 
-  void ResetEager();
+  void Reset();
 
   void Input(const py::object &load, const py::object &array);
   py::object Output(const py::object &store);
@@ -140,33 +140,34 @@ class KernelPy {
     return soc_names[System::Instance().SocName()];
   }
 
- protected:
-  ShapeRef *GetShapeRef(const py::object &shape);
-  void PrepareIO();
-
   struct LoadInfo {
-    std::vector<int64_t> shape;
+    NDObject *op;
     void *dev{nullptr};
+    std::vector<int64_t> shape;
   };
 
   struct StoreInfo {
+    NDObject *op;
     void *host{nullptr};
     void *dev{nullptr};
     size_t size{0};
     bool clear_mem{false};
   };
 
+ protected:
+  ShapeRef *GetShapeRef(const py::object &shape);
+  void PrepareIO();
+
   Kernel kernel_;
   std::vector<std::vector<int64_t>> shape_vec_;
   std::vector<ShapeRef *> shape_;
-  std::unordered_map<NDObject *, LoadInfo> loads_;
-  std::unordered_map<NDObject *, StoreInfo> stores_;
+  std::vector<LoadInfo> loads_;
+  std::vector<StoreInfo> stores_;
   std::vector<std::vector<float>> f32s_;      // store f32 converted from bf16
   std::vector<std::vector<uint16_t>> bf16s_;  // store bf16 converted from f32
-  std::vector<void *> eager_wss_;
 
-  int dev_id_{0};
   void *workspace_{nullptr};
+  KernelRunner *runner_;
 };
 }  // namespace dvm
 #endif  // _DVM_PYBIND_API_H_

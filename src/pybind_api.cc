@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-#include <unistd.h>
 #include <sys/wait.h>
 #include <sys/ipc.h>
 #include <sys/shm.h>
@@ -50,12 +49,6 @@ inline void BF16ToF32(uint16_t *input, float *output, uint32_t size) {
   while (size-- != 0) {
     *output++ = static_cast<float>(BFloat16(*input++));
   }
-}
-
-int64_t GetTimeX() {
-  struct timeval tv;
-  gettimeofday(&tv, nullptr);
-  return tv.tv_sec * 1000000 + tv.tv_usec;
 }
 
 DType StringToTypeID(const std::string &type) {
@@ -109,12 +102,15 @@ std::unordered_map<std::string, KernelType> kernel_type_map = {
   {"dyn_mix", kDynMix}, {"parallel", kStaticParallel}, {"stages", kStaticStages}, {"eager", kEager},
   {"hccl", kHccl},      {"comm_pipe", kCommPipe}};
 
-void *WsAllocCallback(uint64_t size, void *user_data) {
-  void *dev_addr = nullptr;
-  ASCEND_CALL(aclrtMalloc(&dev_addr, size, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
-  ASSERT(user_data);
-  static_cast<std::vector<void *> *>(user_data)->push_back(dev_addr);
-  return dev_addr;
+template <typename T>
+T &FindVectorInfo(std::vector<T> &infos, NDObject *op) {
+  for (auto &info : infos) {
+    if (info.op == op) {
+      return info;
+    }
+  }
+  ASSERT(0);
+  return infos.front();
 }
 
 struct MpCtx {
@@ -129,6 +125,225 @@ struct MpCtx {
 MpCtx g_mpc;
 }  // end namespace
 
+class KernelRunner {
+ public:
+  using LoadInfo = KernelPy::LoadInfo;
+  using StoreInfo = KernelPy::StoreInfo;
+
+  virtual ~KernelRunner() {}
+  virtual void AllocLoad(const py::buffer_info &buf, LoadInfo &load) = 0;
+  virtual void AllocStore(StoreInfo &store) = 0;
+  virtual void *AllocWS(uint64_t size) = 0;
+  virtual void Reset() = 0;
+  virtual int Run(Kernel &kernel, void *workspace, bool sync) = 0;
+};
+
+class DevRunner : public KernelRunner {
+ public:
+  DevRunner(int dev_id) {
+    uint32_t dev_count = 0;
+    ASCEND_CALL(aclrtGetDeviceCount(&dev_count));
+    ASSERT(static_cast<uint32_t>(dev_id) < dev_count);
+    ASCEND_CALL(aclrtSetDevice(dev_id));
+    dev_id_ = dev_id;
+  }
+
+  ~DevRunner() override {
+    Reset();
+#ifdef VK_SIM_MODEL
+    aclrtResetDevice(dev_id_);
+#endif
+  }
+
+  void AllocLoad(const py::buffer_info &buf, LoadInfo &load) override {
+    size_t size = buf.itemsize * buf.size;
+    ASCEND_CALL(aclrtMalloc(&load.dev, size, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+    ASCEND_CALL(aclrtMemcpy(load.dev, size, buf.ptr, size, ACL_MEMCPY_HOST_TO_DEVICE));
+    dev_mem_.push_back(load.dev);
+  }
+
+  void AllocStore(StoreInfo &store) override {
+    store.host = std::malloc(store.size);
+    const uint64_t reserve_mem = 512;
+    ASCEND_CALL(aclrtMalloc(&store.dev, store.size + reserve_mem, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+    if (store.clear_mem) {
+      std::memset(store.host, 0, store.size);
+      ASCEND_CALL(aclrtMemcpy(store.dev, store.size, store.host, store.size, ACL_MEMCPY_HOST_TO_DEVICE));
+    }
+    host_mem_.push_back(store.host);
+    dev_mem_.push_back(store.dev);
+  }
+
+  void *AllocWS(uint64_t size) override {
+    void *ws = nullptr;
+    if (size > 0) {
+      ASCEND_CALL(aclrtMalloc(&ws, size, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+      dev_mem_.push_back(ws);
+    }
+    return ws;
+  }
+
+  int Run(Kernel &kernel, void *workspace, bool sync) override {
+    if (kernel.GetImpl()->KType() == kEager) {
+      kernel.EagerLaunch(nullptr);
+    } else {
+      ASCEND_CALL(kernel.Launch(workspace, nullptr));
+    }
+    return sync ? aclrtSynchronizeStream(nullptr) : 0;
+  }
+
+  void Reset() override {
+    for (auto mem : host_mem_) {
+      std::free(mem);
+    }
+    host_mem_.clear();
+    for (auto mem : dev_mem_) {
+      ASCEND_CALL(aclrtFree(mem));
+    }
+    dev_mem_.clear();
+  }
+
+  std::vector<void *> host_mem_;
+  std::vector<void *> dev_mem_;
+  int dev_id_{0};
+};
+
+void DryRunEntry(uint64_t core_idx, bool is_cube);
+void DryRunExit();
+
+class DryRunner : public KernelRunner {
+ public:
+  DryRunner(int core_id) : core_id_(core_id) {}
+  void AllocLoad(const py::buffer_info &buf, LoadInfo &load) override {
+    load.dev = buf.ptr;
+  }
+  void AllocStore(StoreInfo &store) override {
+    store.host = std::malloc(store.size);
+    if (store.clear_mem) {
+      std::memset(store.host, 0, store.size);
+    }
+    host_mem_.push_back(store.host);
+    store.dev = store.host;
+  }
+  void *AllocWS(uint64_t size) override {
+    void *ws = nullptr;
+    if (size > 0) {
+      ws = std::malloc(size);
+      host_mem_.push_back(ws);
+    }
+    return ws;
+  }
+  void Reset() override {
+    for (auto mem : host_mem_) {
+      std::free(mem);
+    }
+    host_mem_.clear();
+  }
+  int Run(Kernel &kernel, void *workspace, bool sync) override {
+    DryRun(kernel, workspace, core_id_, false);
+    return 0;
+  }
+
+  void DryRun(Kernel &kernel, void *workspace, int core_id, bool is_cube) {
+    DryRunEntry(core_id, is_cube);
+    if (kernel.GetImpl()->KType() == kEager) {
+      kernel.EagerLaunch(nullptr);
+    } else {
+      ASCEND_CALL(kernel.Launch(workspace, nullptr));
+    }
+    DryRunExit();
+  }
+
+ private:
+  int core_id_;
+  std::vector<void *> host_mem_;
+};
+
+class DasRunner : public KernelRunner {
+ public:
+  DasRunner() {
+    addr_ = reinterpret_cast<uint8_t *>(0x10);
+  }
+  void AllocLoad(const py::buffer_info &buf, LoadInfo &load) override {
+    load.dev = addr_;
+    addr_ += buf.itemsize * buf.size;
+  }
+  void AllocStore(StoreInfo &store) override {
+    store.host = std::malloc(store.size);
+    host_mem_.push_back(store.host);
+    store.dev = addr_;
+    addr_ += store.size;
+  }
+  void *AllocWS(uint64_t size) override {
+    void *ws = nullptr;
+    if (size > 0) {
+      ws = addr_;
+      addr_ += size;
+    }
+    return ws;
+  }
+  void Reset() override {
+    addr_ = reinterpret_cast<uint8_t *>(0x10);
+    for (auto mem : host_mem_) {
+      std::free(mem);
+    }
+    host_mem_.clear();
+  }
+  int Run(Kernel &kernel, void *workspace, bool sync) override {
+    auto &code = kernel.GetImpl()->code_;
+    code.RelocBinds(workspace);
+    return 0;
+  }
+
+ private:
+  std::vector<void *> host_mem_;
+  uint8_t *addr_;
+};
+
+class RunnerManager {
+ public:
+  ~RunnerManager() {
+    if (dev_) delete dev_;
+    if (dry_) delete dry_;
+    if (das_) delete das_;
+  }
+
+  static RunnerManager &Instance() {
+    static RunnerManager mng;
+    return mng;
+  }
+
+  KernelRunner *Get(const std::string type, int dev_id) {
+    if (type == "dev") {
+      if (dev_) {
+        if (dev_->dev_id_ == dev_id) {
+          return dev_;
+        }
+        delete dev_;
+      }
+      dev_ = new DevRunner(dev_id);
+      return dev_;
+    } else if (type == "dry") {
+      if (!dry_) {
+        dry_= new DryRunner(dev_id);
+      }
+      return dry_;
+    } else if (type == "das") {
+      if (!das_) {
+        das_ = new DasRunner();
+      }
+      return das_;
+    }
+    ASSERT(0);
+    return nullptr;
+  }
+
+ private:
+  DevRunner *dev_;
+  DryRunner *dry_;
+  DasRunner *das_;
+};
+
 std::string NDObjectPy::GetDType() const { return DTYPE_NAMES[obj_->type_id_]; }
 
 void ShapeRefPy::Update(const py::object &shape) {
@@ -136,16 +351,18 @@ void ShapeRefPy::Update(const py::object &shape) {
   *shape_ref_ = shape_;
 }
 
-KernelPy::KernelPy(int dev_id, const std::string &type_str) {
-  auto it = kernel_type_map.find(type_str);
+void *WsAllocCallback(uint64_t size, void *user_data) {
+  ASSERT(user_data);
+  auto runner = static_cast<KernelRunner *>(user_data);
+  return runner->AllocWS(size);
+}
+
+KernelPy::KernelPy(const std::string &ker_type, const std::string &run_type, int dev_id) {
+  auto it = kernel_type_map.find(ker_type);
   KernelType type = it != kernel_type_map.end() ? it->second : kStaticShape;
-  uint32_t dev_count = 0;
-  ASCEND_CALL(aclrtGetDeviceCount(&dev_count));
-  ASSERT(static_cast<uint32_t>(dev_id) < dev_count);
-  ASCEND_CALL(aclrtSetDevice(dev_id));
-  dev_id_ = dev_id;
+  runner_ = RunnerManager::Instance().Get(run_type, dev_id);
   if (type == kEager) {
-    kernel_.EagerReset(WsAllocCallback, &eager_wss_);
+    kernel_.EagerReset(WsAllocCallback, runner_);
   } else {
     kernel_.Reset(type);
   }
@@ -153,30 +370,7 @@ KernelPy::KernelPy(int dev_id, const std::string &type_str) {
 }
 
 KernelPy::~KernelPy() {
-  for (auto &it : loads_) {
-    if (it.second.dev) {
-      ASCEND_CALL(aclrtFree(it.second.dev));
-    }
-  }
-  for (auto &it : stores_) {
-    if (it.second.dev) {
-      ASCEND_CALL(aclrtFree(it.second.dev));
-    }
-    if (it.second.host) {
-      std::free(it.second.host);
-    }
-  }
-  if (workspace_) {
-    ASCEND_CALL(aclrtFree(workspace_));
-  }
-  if (!eager_wss_.empty()) {
-    for (auto addr : eager_wss_) {
-      ASCEND_CALL(aclrtFree(addr));
-    }
-  }
-#ifdef VK_SIM_MODEL
-  aclrtResetDevice(dev_id_);
-#endif
+  runner_->Reset();
   for (auto ref : shape_) {
     delete ref;
   }
@@ -309,59 +503,61 @@ py::object KernelPy::OneHot(const py::object &indices, int depth, int axis, cons
 }
 
 py::object KernelPy::Load(const py::object &shape, const std::string &type) {
-  LoadInfo info;
+  auto &info = loads_.emplace_back();
   info.shape = GetVector(shape);
   auto shape_ref = shape_.emplace_back(new ShapeRef(info.shape));
   auto op = kernel_.Load(nullptr, shape_ref, StringToTypeID(type));
-  loads_[op] = std::move(info);
+  info.op = op;
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
 py::object KernelPy::SliceLoad(const py::object &shape, const py::object &start, const py::object &size,
                                const std::string &type) {
-  LoadInfo info;
+  auto &info = loads_.emplace_back();
   info.shape = GetVector(shape);
   auto shape_ref = shape_.emplace_back(new ShapeRef(info.shape));
   auto start_ref = GetShapeRef(start);
   auto size_ref = GetShapeRef(size);
   auto op = kernel_.SliceLoad(nullptr, shape_ref, start_ref, size_ref, StringToTypeID(type));
-  loads_[op] = std::move(info);
+  info.op = op;
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
 py::object KernelPy::StridedSliceLoad(const py::object &shape, const py::object &start, const py::object &end,
                                       const py::object &step, const std::string &type) {
-  LoadInfo info;
+  auto &info = loads_.emplace_back();
   info.shape = GetVector(shape);
   auto shape_ref = shape_.emplace_back(new ShapeRef(info.shape));
   auto start_ref = GetShapeRef(start);
   auto end_ref = GetShapeRef(end);
   auto step_ref = GetShapeRef(step);
   auto op = kernel_.StridedSliceLoad(nullptr, shape_ref, start_ref, end_ref, step_ref, StringToTypeID(type));
-  loads_[op] = std::move(info);
+  info.op = op;
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
 py::object KernelPy::MultiLoad(const py::object &shape, const std::string &type) {
-  LoadInfo info;
+  auto &info = loads_.emplace_back();
   info.shape = GetVector(shape);
   auto shape_ref = shape_.emplace_back(new ShapeRef(info.shape));
   auto op = kernel_.MultiLoad(nullptr, shape_ref, StringToTypeID(type), &g_mpc.comm);
-  loads_[op] = std::move(info);
+  info.op = op;
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
 py::object KernelPy::Store(const py::object &obj) {
   auto in_obj = obj.cast<NDOpPyPtr>()->Get();
   auto op = kernel_.Store(nullptr, in_obj);
-  stores_[op] = StoreInfo();
+  auto &store = stores_.emplace_back();
+  store.op = op;
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
 py::object KernelPy::PadStore(const py::object &obj, int64_t pad_size) {
   auto in_obj = obj.cast<NDOpPyPtr>()->Get();
   auto op = kernel_.PadStore(nullptr, in_obj, pad_size);
-  stores_[op] = StoreInfo();
+  auto &store = stores_.emplace_back();
+  store.op = op;
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
@@ -486,33 +682,22 @@ void KernelPy::CodeGen(const py::object &pass_names) {
     {"ReorderLoad", pass::ReorderLoad},           {"CompactPeakLiveness", pass::CompactPeakLiveness},
     {"EliminateReshape", pass::EliminateReshape}, {"InsertRemovePad", pass::InsertRemovePad},
     {"NormalizeNdd", pass::NormalizeNdd}};
-  int64_t begin, end;
   if (kernel_.GetImpl()->KType() == kEager) {
     std::vector<RelocEntry> relocs;
     relocs.reserve(loads_.size() + stores_.size());
-    for (auto &it : loads_) {
-      relocs.emplace_back(it.first, it.second.dev);
+    for (auto &info: loads_) {
+      relocs.emplace_back(info.op, info.dev);
     }
-    for (auto &it : stores_) {
-      auto op = it.first;
-      auto &info = it.second;
+    for (auto &info: stores_) {
+      auto op = info.op;
       info.size = ITEM_SIZE[op->type_id_];
       for (size_t i = 0; i < op->shape_ref_->size; i++) {
         info.size *= op->shape_ref_->data[i];
       }
-      info.host = std::malloc(info.size);
-      const uint64_t reserve_mem = 512;
-      ASCEND_CALL(aclrtMalloc(&info.dev, info.size + reserve_mem, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
-      if (info.clear_mem) {
-        std::memset(info.host, 0, info.size);
-        ASCEND_CALL(aclrtMemcpy(info.dev, info.size, info.host, info.size, ACL_MEMCPY_HOST_TO_DEVICE));
-      }
+      runner_->AllocStore(info);
       relocs.emplace_back(op, info.dev);
     }
-    begin = GetTimeX();
     kernel_.EagerCodeGen(relocs.data(), relocs.size());
-    end = GetTimeX();
-    std::cout << "codegen time(us): " << end - begin << std::endl;
     return;
   }
   uint64_t workspace_size;
@@ -523,23 +708,12 @@ void KernelPy::CodeGen(const py::object &pass_names) {
     for (auto name : names) {
       pass::passes.push_back(pass_map.at(name));
     }
-    begin = GetTimeX();
     workspace_size = kernel_.CodeGen();
-    end = GetTimeX();
     std::swap(old_passes, pass::passes);
   } else {
-    begin = GetTimeX();
     workspace_size = kernel_.CodeGen();
-    end = GetTimeX();
   }
-  std::cout << "codegen time(us): " << end - begin << std::endl;
-  if (workspace_) {
-    ASCEND_CALL(aclrtFree(workspace_));
-    workspace_ = nullptr;
-  }
-  if (workspace_size > 0) {
-    ASCEND_CALL(aclrtMalloc(&workspace_, workspace_size, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
-  }
+  workspace_ = runner_->AllocWS(workspace_size);
 }
 
 py::object KernelPy::DisAssemble() {
@@ -567,13 +741,10 @@ void KernelPy::InitComm(int rank_id, int rank_size, const std::string &comm_type
 }
 
 void KernelPy::Run() {
-  if (kernel_.GetImpl()->KType() == kEager) {
-    kernel_.EagerLaunch(nullptr);
-  } else {
+  if (kernel_.GetImpl()->KType() != kEager) {
     PrepareIO();
-    ASCEND_CALL(kernel_.Launch(workspace_, nullptr));
   }
-  auto ret = aclrtSynchronizeStream(nullptr);
+  auto ret = runner_->Run(kernel_, workspace_, true);
   if (ret != 0) {
     std::cerr << kernel_.GetImpl()->DumpGraph() << std::endl;
     std::cerr << kernel_.GetImpl()->DisAssemble() << std::endl;
@@ -582,24 +753,17 @@ void KernelPy::Run() {
   }
 }
 
-void DryRunEntry(uint64_t core_idx, bool is_cube);
-void DryRunExit();
 void KernelPy::DryRun(int core_idx, bool cube_core) {
-  DryRunEntry(core_idx, cube_core);
-  Run();
-  DryRunExit();
+  static_cast<DryRunner *>(runner_)->DryRun(kernel_, workspace_, core_idx, cube_core);
 }
 
 py::object KernelPy::Perf() {
 #define TEST_NUM 10
   // warm up
-  if (kernel_.GetImpl()->KType() == kEager) {
-    ASCEND_CALL(kernel_.EagerLaunch(nullptr));
-  } else {
+  if (kernel_.GetImpl()->KType() != kEager) {
     PrepareIO();
-    ASCEND_CALL(kernel_.Launch(workspace_, nullptr));
   }
-  ASCEND_CALL(aclrtSynchronizeStream(nullptr));
+  runner_->Run(kernel_, workspace_, true);
   float min_us = 1e6;
   float max_us = 0.0f;
   float total_us = 0.0f;
@@ -607,16 +771,11 @@ py::object KernelPy::Perf() {
   ASCEND_CALL(aclrtCreateEvent(&start));
   ASCEND_CALL(aclrtCreateEvent(&end));
   for (int i = 0; i < TEST_NUM; i++) {
-    for (auto &s : stores_) {
-      auto info = s.second;
+    for (auto &info : stores_) {
       ASCEND_CALL(aclrtMemcpy(info.dev, info.size, info.host, info.size, ACL_MEMCPY_HOST_TO_DEVICE));
     }
     ASCEND_CALL(aclrtRecordEvent(start, nullptr));
-    if (kernel_.GetImpl()->KType() == kEager) {
-      ASCEND_CALL(kernel_.EagerLaunch(nullptr));
-    } else {
-      ASCEND_CALL(kernel_.Launch(workspace_, nullptr));
-    }
+    runner_->Run(kernel_, workspace_, false);
     ASCEND_CALL(aclrtRecordEvent(end, nullptr));
     ASCEND_CALL(aclrtSynchronizeStream(nullptr));
     float time_us = 0.0f;
@@ -637,17 +796,10 @@ py::object KernelPy::Perf() {
 
 void KernelPy::Input(const py::object &load, const py::object &array) {
   auto op = static_cast<NDAccess *>(load.cast<NDOpPyPtr>()->Get());
-  auto it = loads_.find(op);
-  ASSERT(it != loads_.end());
-  auto &info = it->second;
-  if (info.dev) {
-    ASCEND_CALL(aclrtFree(info.dev));
-  }
+  auto &info = FindVectorInfo(loads_, op);
   auto input = py::array(array);
   py::buffer_info buf = input.request();
-  size_t size = buf.itemsize * buf.size;
-  ASCEND_CALL(aclrtMalloc(&info.dev, size, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
-  ASCEND_CALL(aclrtMemcpy(info.dev, size, buf.ptr, size, ACL_MEMCPY_HOST_TO_DEVICE));
+  runner_->AllocLoad(buf, info);
   if (kernel_.GetImpl()->KType() == kDynShape || kernel_.GetImpl()->KType() == kDynMix) {
     info.shape.resize(buf.ndim);
     for (size_t i = 0; i < static_cast<size_t>(buf.ndim); ++i) {
@@ -659,9 +811,7 @@ void KernelPy::Input(const py::object &load, const py::object &array) {
 
 py::object KernelPy::Output(const py::object &store) {
   auto op = store.cast<NDOpPyPtr>()->Get();
-  auto it = stores_.find(op);
-  ASSERT(it != stores_.end());
-  auto &info = it->second;
+  auto &info = FindVectorInfo(stores_, op);
   ASSERT(info.dev);
   std::vector<ssize_t> shape;
   std::vector<ssize_t> strides;
@@ -684,65 +834,37 @@ py::object KernelPy::Output(const py::object &store) {
 
 void KernelPy::ClearStoreMemory(const py::object &store) {
   auto op = store.cast<NDOpPyPtr>()->Get();
-  auto it = stores_.find(op);
-  ASSERT(it != stores_.end());
-  it->second.clear_mem = true;
+  auto &info = FindVectorInfo(stores_, op);
+  info.clear_mem = true;
 }
 
 void KernelPy::PrepareIO() {
-  for (auto &[op, info] : loads_) {
-    static_cast<NDAccess *>(op)->addr_.Reloc(info.dev);
+  for (auto &info : loads_) {
+    static_cast<NDAccess *>(info.op)->addr_.Reloc(info.dev);
   }
-  for (auto &it : stores_) {
-    auto op = it.first;
-    auto &info = it.second;
-    if (info.host) {
-      std::free(info.host);
-    }
-    if (info.dev) {
-      ASCEND_CALL(aclrtFree(info.dev));
-    }
+  for (auto &info : stores_) {
+    auto op = info.op;
     info.size = ITEM_SIZE[op->type_id_];
     for (size_t i = 0; i < op->shape_ref_->size; i++) {
       info.size *= op->shape_ref_->data[i];
     }
-    info.host = std::malloc(info.size);
-    const uint64_t reserve_mem = 512;
-    ASCEND_CALL(aclrtMalloc(&info.dev, info.size + reserve_mem, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
-    if (info.clear_mem) {
-      std::memset(info.host, 0, info.size);
-      ASCEND_CALL(aclrtMemcpy(info.dev, info.size, info.host, info.size, ACL_MEMCPY_HOST_TO_DEVICE));
-    }
+    runner_->AllocStore(info);
     static_cast<NDAccess *>(op)->addr_.Reloc(info.dev);
   }
 }
 
-void KernelPy::ResetEager() {
-  kernel_.EagerClear();
-  for (auto &it : loads_) {
-    if (it.second.dev) {
-      ASCEND_CALL(aclrtFree(it.second.dev));
+void KernelPy::Reset() {
+  runner_->Reset();
+  if (kernel_.GetImpl()->KType() == kEager) {
+    kernel_.EagerClear();
+    loads_.clear();
+    stores_.clear();
+    for (auto ref : shape_) {
+      delete ref;
     }
+    shape_.clear();
+    shape_vec_.clear();
   }
-  loads_.clear();
-  for (auto &it : stores_) {
-    if (it.second.dev) {
-      ASCEND_CALL(aclrtFree(it.second.dev));
-    }
-    if (it.second.host) {
-      std::free(it.second.host);
-    }
-  }
-  stores_.clear();
-  for (auto addr : eager_wss_) {
-    ASCEND_CALL(aclrtFree(addr));
-  }
-  eager_wss_.clear();
-  for (auto ref : shape_) {
-    delete ref;
-  }
-  shape_.clear();
-  shape_vec_.clear();
 }
 
 void KernelPy::Fork(int size, const std::string &comm_type) {
@@ -836,7 +958,7 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("update", &ShapeRefPy::Update, "update shape");
 
   (void)py::class_<KernelPy, std::shared_ptr<KernelPy>>(m, "Kernel")
-    .def(py::init<int, const std::string &>(), py::arg("dev_id"), py::arg("kernel_type"))
+    .def(py::init<const std::string &, const std::string &, int>())
     .def("load", &KernelPy::Load, "load array")
     .def("slice_load", &KernelPy::SliceLoad, "load array")
     .def("stridedslice_load", &KernelPy::StridedSliceLoad, "load array")
@@ -869,7 +991,7 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("stage_load", &KernelPy::StageLoad, "stage load")
     .def("stage_store", &KernelPy::StageStore, "stage store")
     .def("stage_pad_store", &KernelPy::StagePadStore, "stage store")
-    .def("reset_eager", &KernelPy::ResetEager, "reset eager")
+    .def("reset", &KernelPy::Reset, "reset eager")
     .def("input", &KernelPy::Input, "get ouput array")
     .def("output", &KernelPy::Output, "get ouput array")
     .def("clear_store_memory", &KernelPy::ClearStoreMemory, "clear store memory")
