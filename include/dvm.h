@@ -156,7 +156,7 @@ class Comm {
   enum { kMemory, kHccl, kDummy };
   Comm() = default;
   ~Comm();
-  bool Init(int rank_id, int rank_size, int comm_type);
+  bool Init(int rank_id, int rank_size, int comm_type, const uint32_t *group_ranks = nullptr);
   bool Init(int rank_id, int rank_size) {
     return Init(rank_id, rank_size, kMemory);
   }

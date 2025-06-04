@@ -54,7 +54,7 @@ class DummyComm : public Communicator {
 
 class MemoryComm : public Communicator {
  public:
-  MemoryComm(int rank_id, int rank_size);
+  MemoryComm(int rank_id, int rank_size, const uint32_t *group_ranks);
   ~MemoryComm() override;
   bool Init();
 
@@ -109,6 +109,7 @@ class MemoryComm : public Communicator {
   uint64_t peer_mem_handle_[MAX_RANK_SIZE] = {};  // shareable memory handle of peer memory
   SocketChannel *socket_channel_;
   int dev_list_[MAX_RANK_SIZE];
+  std::vector<uint32_t> group_rank_list_;
 };
 
 class HcclComm : public Communicator {
