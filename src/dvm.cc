@@ -30,13 +30,13 @@ namespace dvm {
 std::mutex g_rt_kernel_launch_mutex;
 namespace {
 static const BinarySOpType binary_map[kBinaryOpEnd] = {
-  kEquals, kNotEquals,    kGreaters,     kGreaterEquals, kLesss,    kLessEquals,   kAdds,         kBinarySOpEnd,
-  kMuls,   kBinarySOpEnd, kBinarySOpEnd, kMaximums,      kMinimums, kBinarySOpEnd, kBinarySOpEnd,
+  kEquals, kNotEquals, kGreaters,     kGreaterEquals, kLesss,    kLessEquals,   kAdds,         kBinarySOpEnd,
+  kMuls,   kDivs,      kBinarySOpEnd, kMaximums,      kMinimums, kBinarySOpEnd, kBinarySOpEnd,
 };
 
 static const BinarySOpType lhs_val_binary_map[kBinaryOpEnd] = {
   kEquals, kNotEquals, kLesss,        kLessEquals, kGreaters, kGreaterEquals, kAdds,         kBinarySOpEnd,
-  kMuls,   kDivs,      kBinarySOpEnd, kMaximums,   kMinimums, kBinarySOpEnd,  kBinarySOpEnd,
+  kMuls,   ksDiv,      kBinarySOpEnd, kMaximums,   kMinimums, kBinarySOpEnd,  kBinarySOpEnd,
 };
 
 template <typename T>
@@ -297,8 +297,10 @@ NDObject *GetBinaryS(Kernel *kernel, int op_type, T val, NDObject *input) {
       return nullptr;
     }
     case BinaryOpType::kPow: {
-      if (rhs_val) {
-        if (isInteger(val)) return PowS(kernel, input, val);
+      if constexpr (rhs_val) {
+        if (isInteger(val)) {
+          return PowS(kernel, input, val);
+        }
       } else if (val > T(0)) {
         if (input->type_id_ != kFloat32) {
           auto result = GetBinaryS<float, false>(kernel, BinaryOpType::kPow, static_cast<float>(val),
@@ -311,7 +313,7 @@ NDObject *GetBinaryS(Kernel *kernel, int op_type, T val, NDObject *input) {
       return nullptr;
     }
     case BinaryOpType::kSub: {
-      if (rhs_val) {
+      if constexpr (rhs_val) {
         return GetBinaryS<T, true>(kernel, BinaryOpType::kAdd, -val, input);
       } else {
         auto neg_input = GetBinaryS<T, true>(kernel, BinaryOpType::kMul, static_cast<T>(-1), input);
@@ -319,13 +321,10 @@ NDObject *GetBinaryS(Kernel *kernel, int op_type, T val, NDObject *input) {
       }
     }
     case BinaryOpType::kDiv: {
-      if (rhs_val) {
-        return GetBinaryS<T, true>(kernel, BinaryOpType::kMul, T(1) / val, input);
-      } else {
-        auto obj = new BinaryScalarOp(lhs_val_binary_map[op_type], input, EncodeScalar(val, input->type_id_));
-        vkernel->Append(obj);
-        return obj;
-      }
+      auto obj = new BinaryScalarOp(rhs_val ? binary_map[op_type] : lhs_val_binary_map[op_type], input,
+                                    EncodeScalar(val, input->type_id_));
+      vkernel->Append(obj);
+      return obj;
     }
     default:
       return nullptr;
