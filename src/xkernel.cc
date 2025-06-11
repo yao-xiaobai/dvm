@@ -57,29 +57,28 @@ void MixKernel::Append(NDObject *obj) {
     obj->xbuf_ = LOAD_PENDING;
   } else if (obj->IsCube()) {
     EXCEPTION_IF(cube_op_ != nullptr, "only one cube op in mix-kernel");
-    std::vector<NDObject *> empty_run_ops;
-    obj->lhs_->Normalize(empty_run_ops);
-    obj->rhs_->Normalize(empty_run_ops);
     cube_op_ = static_cast<CubeOp *>(obj);
-    cube_op_->NormalizeCube();
   } else if (obj->IsStore() && obj->lhs_ == cube_op_) {
-    obj->nd_ = cube_op_->nd_;
     cube_op_->output_ = static_cast<NDAccess *>(obj);
   } else {
     if (post_fusion_ == nullptr) {
-      post_fusion_ = new VKernelS();
+      if (ktype_ == kDynMix) {
+        post_fusion_ = new VKernelD();
+      } else {
+        post_fusion_ = new VKernelS();
+      }
     }
     auto WorkLoad = [this](NDObject *&op) {
       if (op == cube_op_) {
         if (sload_ == nullptr) {
           sload_ = new NDLoad(nullptr, cube_op_->shape_ref_, cube_op_->type_id_);
           sload_->flags_ |= OBJ_FLAG_LOAD_FROM_CUBE;
-          post_fusion_->build_ops_.emplace_back(sload_);
+          post_fusion_->Append(sload_);
         }
         op = sload_;
       } else if (op->IsLoad() && op->xbuf_ == LOAD_PENDING) {
         op->xbuf_ = 0;
-        post_fusion_->build_ops_.emplace_back(op);
+        post_fusion_->Append(op);
       }
     };
     if (obj->lhs_) {
@@ -91,7 +90,7 @@ void MixKernel::Append(NDObject *obj) {
         }
       }
     }
-    post_fusion_->build_ops_.emplace_back(obj);
+    post_fusion_->Append(obj);
   }
 }
 
@@ -121,6 +120,7 @@ void MixKernel::Record() {
 
 void MixKernel::Release() {
   tracker_.Recover();
+  cube_op_->Recover();
   if (!stage_kernel_) {
     return;
   }
@@ -364,6 +364,7 @@ uint64_t MixKernel::AlignCodeGen() {
     }
   }
   post_fusion_->Optimize();
+  post_fusion_->BuildDomain();
   uint64_t ws_size = sizeof(vMixGroupMsg) * code_.block_dim_;
   gm_pos_.reloc_ = &cube_code->gm_pos;
   code_.BindWorkspace(gm_pos_, 0);
@@ -421,6 +422,11 @@ uint64_t MixKernel::CodeGen() {
     output->SetFlag(OBJ_FLAG_STAGE_IO);
     cube_op_->output_ = output;
   }
+  std::vector<NDObject *> empty_run_ops;
+  cube_op_->lhs_->Normalize(empty_run_ops);
+  cube_op_->rhs_->Normalize(empty_run_ops);
+  cube_op_->NormalizeCube();
+  cube_op_->output_->Normalize(empty_run_ops);
   cube_op_->InferCubeConfig();
   Record();
   uint64_t workspace_size = 0;
@@ -467,69 +473,10 @@ uint64_t DynMixKernel::CodeGen() {
   code_.~Code();
   code_.data_ = nullptr;
   code_ = std::move(Code());
-  if (cube_op_->output_ == nullptr) {
-    auto output = new NDStore(nullptr, cube_op_);
-    output->SetFlag(OBJ_FLAG_STAGE_IO);
-    cube_op_->output_ = output;
+  if (post_fusion_) {
+   static_cast<VKernelD *>(post_fusion_)->Recover();
   }
-  std::vector<NDObject *> empty_run_ops;
-  cube_op_->lhs_->Normalize(empty_run_ops);
-  cube_op_->rhs_->Normalize(empty_run_ops);
-  cube_op_->NormalizeCube();
-  cube_op_->output_->Normalize(empty_run_ops);
-  cube_op_->InferCubeConfig();
-  Record();
-  uint64_t workspace_size = 0;
-  if (cube_op_->tactics_.enable_bias_cast) {
-    workspace_size = BiasBF16CodeGen();
-  } else if (cube_op_->tactics_.enable_pad) {
-    workspace_size = UnAlignCodeGen();
-  } else if (cube_op_->tactics_.enable_splitk) {
-    workspace_size = SplitKCodeGen();
-  } else {
-    workspace_size = AlignCodeGen();
-  }
-  Release();
-  return workspace_size;
-}
-
-void DynMixKernel::Append(NDObject *obj) {
-  const uint32_t LOAD_PENDING = 1;
-  if (obj->IsLoad()) {
-    obj->xbuf_ = LOAD_PENDING;
-  } else if (obj->IsCube()) {
-    EXCEPTION_IF(cube_op_ != nullptr, "only one cube op in mix-kernel");
-    cube_op_ = static_cast<CubeOp *>(obj);
-  } else if (obj->IsStore() && obj->lhs_ == cube_op_) {
-    cube_op_->output_ = static_cast<NDAccess *>(obj);
-  } else {
-    if (post_fusion_ == nullptr) {
-      post_fusion_ = new VKernelD();
-    }
-    auto WorkLoad = [this](NDObject *&op) {
-      if (op == cube_op_) {
-        if (sload_ == nullptr) {
-          sload_ = new NDLoad(nullptr, cube_op_->shape_ref_, cube_op_->type_id_);
-          sload_->flags_ |= OBJ_FLAG_LOAD_FROM_CUBE;
-          post_fusion_->Append(sload_);
-        }
-        op = sload_;
-      } else if (op->IsLoad() && op->xbuf_ == LOAD_PENDING) {
-        op->xbuf_ = 0;
-        post_fusion_->Append(op);
-      }
-    };
-    if (obj->lhs_) {
-      WorkLoad(obj->lhs_);
-      if (obj->rhs_) {
-        WorkLoad(obj->rhs_);
-        if (obj->flags_ & OBJ_FLAG_XHS) {
-          WorkLoad(static_cast<FlexOp *>(obj)->xhs_);
-        }
-      }
-    }
-    post_fusion_->Append(obj);
-  }
+  return MixKernel::CodeGen();
 }
 
 int StageCodeWrap::LaunchWrap(void *workspace, void *stream) {
@@ -764,8 +711,8 @@ class CubeOptimizer {
     dom_->output_->type_id_ = DType::kFloat32;
     for (size_t i = 0; i < split_num - 1; ++i) {
       auto op = new CubeOp(dom_->lhs_, dom_->rhs_, dom_->trans_a_, dom_->trans_b_, i == 0 ? dom_->bias_ : nullptr);
-      op->NormalizeCube();
       op->SetRealShape(dom_->m_real_, dom_->n_real_, k_stride, offset_a, offset_b);
+      op->NormalizeCube();
       op->SetOutFp32(i > 0);
       ops.push_back(op);
       offset_a += dom_->trans_a_ ? dom_->m_align_ * k_stride : k_stride;
@@ -774,6 +721,7 @@ class CubeOptimizer {
     }
     dom_->SetRealShape(dom_->m_real_, dom_->n_real_, k_tail, offset_a, offset_b);
     dom_->SetOutFp32(true);
+    dom_->NormalizeOutput();
     load->Normalize(ops);
     cast->Normalize(ops);
     ops.push_back(load);
@@ -799,8 +747,8 @@ class CubeOptimizer {
     auto m = dom_->m_real_;
     auto n = dom_->n_real_;
     auto k = dom_->k_real_;
-    dom_->NormalizeCube();
     dom_->SetRealShape(m, n, k, 0, 0);
+    dom_->NormalizeCube();
   }
 
   CubeOp *dom_;
@@ -831,16 +779,6 @@ class EagerVector : public VectorKernel {
     }
   }
 
-  void Optimize() override {
-    ASSERT(0);
-    return;
-  }
-
-  uint64_t CodeGen() override {
-    ASSERT(0);
-    return 0;
-  }
-
   void Reset(NDObject *dom) {
     max_type_ = dom->type_id_;
     min_type_ = dom->type_id_;
@@ -869,7 +807,7 @@ class EagerVector : public VectorKernel {
     mm->CodeGen(cube_code, System::Instance().lazy_tuner_);
     ASSERT(!mm->batch_fold_);
     root_dom_.SetHead(next_);
-    NormalizeDomain();
+    BuildDomain(false);
     ShardParam shard;
     shard.base = 0;
     shard.sink = true;
@@ -900,7 +838,7 @@ class EagerVector : public VectorKernel {
   uint64_t CodeGenV(EagerVector **others, int other_num) {
     uint64_t core_total = System::Instance().CoreNum();
     root_dom_.SetHead(next_);
-    NormalizeDomain();
+    BuildDomain(false);
     if (other_num == 0) {
       return DoCodeGen(core_total);
     }
@@ -914,7 +852,7 @@ class EagerVector : public VectorKernel {
     for (int i = 0; i < other_num; ++i) {
       auto k = others[i];
       k->root_dom_.SetHead(k->next_);
-      k->NormalizeDomain();
+      k->BuildDomain(false);
       k->root_dom_.PrepareTiling(k);
       other_loads[i] = GetWorkLoad(k);
       total_load += other_loads[i];

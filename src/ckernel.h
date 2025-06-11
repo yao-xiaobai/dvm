@@ -83,9 +83,6 @@ class ShardVector : public ShardKernel, public VectorKernel {
   uint64_t ShardGen(int rank_size, int npart) override;
   void ShardDump(std::ostringstream &oss, const std::string &indent) override;
 
-  void Optimize() override;
-  void Append(NDObject *obj) override;
-
  protected:
   template <bool redirect>
   void RecordBinds(std::vector<ShardBind> &binds) {

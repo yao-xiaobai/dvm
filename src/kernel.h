@@ -89,8 +89,8 @@ class VKernel {
   VKernel(KernelType ktype) : ktype_(ktype) {}
   virtual ~VKernel() {}
 
-  virtual void Append(NDObject *obj) = 0;
-  virtual uint64_t CodeGen() = 0;
+  virtual void Append(NDObject *obj);
+  virtual uint64_t CodeGen();
   virtual void Dump(std::ostringstream &oss, const std::string &indent) = 0;
   std::string &DumpGraph() {
     std::ostringstream oss;
@@ -134,10 +134,9 @@ class VectorKernel : public VKernel {
     return (res + 511ul) & ~511ul;  // 512B align
   }
 
-  virtual void Optimize() = 0;
-  uint64_t CodeGen() override;
-  void BuildDomain(const std::vector<NDObject *> &objects);
-  void NormalizeDomain() {
+  virtual void Optimize();
+  void BuildDomain(bool build_dom = true) {
+    if (build_dom) BuildDomain(objects_);
     root_dom_.Normalize();
     int op_index = 0;
     for (auto op : objects_) {  // clear status
@@ -211,6 +210,8 @@ class VectorKernel : public VKernel {
   int backward_event_num_;
 
  protected:
+  void BuildDomain(const std::vector<NDObject *> &objects);
+
   int max_type_;
   int min_type_;
 
@@ -230,6 +231,7 @@ class VKernelS : public VectorKernel {
  public:
   VKernelS() : VectorKernel(KernelType::kStaticShape) {}
   void Append(NDObject *obj) override;
+  uint64_t CodeGen() override;
   void Optimize() override;
 };
 
@@ -237,10 +239,16 @@ class VKernelD : public VectorKernel {
  public:
   VKernelD() : VectorKernel(KernelType::kDynShape) {}
   void Append(NDObject *obj) override;
+  uint64_t CodeGen() override;
   void Optimize() override;
 
+  void Recover() {
+    code_.Clear();
+    objects_.clear();
+    if (elim_reshape_) tracker_.Recover();
+  }
+
  private:
-  std::vector<NDObject *> pd_nexts_;
   bool elim_reshape_{false};
   GraphTracker tracker_;
 };

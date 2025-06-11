@@ -45,8 +45,7 @@ uint64_t ShardVector::ShardGen(int npart) {
     }
     bb.Export(objects_);
   }
-  BuildDomain(objects_);
-  NormalizeDomain();
+  BuildDomain();
   // build kernels
   auto &dims = root_dom_.DomObject()->nd_.data->dims;
   ShardParam shard;
@@ -140,8 +139,7 @@ uint64_t ShardVector::ShardGen(int rank_size, int npart) {
     }
     bb.Export(objects_);
   }
-  BuildDomain(objects_);
-  NormalizeDomain();
+  BuildDomain();
   auto &dims = root_dom_.DomObject()->nd_.data->dims;
   ShardParam shard;
   shard.base = dims.size() - 1;
@@ -171,10 +169,6 @@ uint64_t ShardVector::ShardGen(int rank_size, int npart) {
 }
 
 void ShardVector::ShardDump(std::ostringstream &oss, const std::string &indent) { VectorKernel::Dump(oss, indent); }
-
-void ShardVector::Optimize() {}
-
-void ShardVector::Append(NDObject *obj) {}
 
 CommTask::CommTask(NDObject *ops[]) {
   input_ = static_cast<NDAccess *>(ops[0]);

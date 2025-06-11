@@ -129,6 +129,9 @@ inline uint64_t DMAConfig(uint64_t sid, uint64_t nBurst, uint64_t lenBurst, uint
 }
 
 int EmitCopy(bcodeptr_t insn, uint64_t xd, uint64_t xn, uint64_t bytes) {
+  if (xd == xn) {
+    return vNop::Encode(insn);
+  }
   vCopy op;
   op.xd = xd;
   op.xn = xn;
@@ -2165,9 +2168,11 @@ void CubeOp::NormalizeCube() {
   kb_align_ = trans_b_ ? rhs_->nd_[0] : rhs_->nd_[1];
   k_align_ = std::max(ka_align_, kb_align_);
   n_align_ = trans_b_ ? rhs_->nd_[1] : rhs_->nd_[0];
-  m_real_ = m_align_;
-  k_real_ = k_align_;
-  n_real_ = n_align_;
+  if (!set_real_) {
+    m_real_ = m_align_;
+    k_real_ = k_align_;
+    n_real_ = n_align_;
+  }
   NormalizeOutput();
 }
 
@@ -2495,10 +2500,8 @@ void CubeOp::CodeGen(vCubeOp *op, CubeTuner *tuner) {
     auto batch_fold = batch_a1 * batch_a0;
     batch_a1 = 1;
     batch_a0 = 1;
-    if (m_real_ == ndd_[1]) {
-      op->m_align = m_align_ *= batch_fold;
-      op->m_real = m_real_ *= batch_fold;
-    }
+    op->m_align = m_align_ *= batch_fold;
+    op->m_real = m_real_ *= batch_fold;
   }
   batch_c0_ = std::max(batch_a0, batch_b0);
   batch_c1_ = std::max(batch_a1, batch_b1);

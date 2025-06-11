@@ -56,7 +56,6 @@ class DynMixKernel : public MixKernel {
  public:
   DynMixKernel();
 
-  void Append(NDObject *obj) override;
   uint64_t CodeGen() override;
 };
 

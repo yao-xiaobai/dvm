@@ -1008,12 +1008,12 @@ class CubeOp : public NDObject {
     return core_loop_ < block_dim_ * 2 ? pingpong_size * core_loop_ : pingpong_size * block_dim_ * 2;
   }
   void SetRealShape(int64_t m, int64_t n, int64_t k, size_t offset_a, size_t offset_b) {
+    set_real_ = true;
     m_real_ = m;
     n_real_ = n;
     k_real_ = k;
     offset_a_ = offset_a;
     offset_b_ = offset_b;
-    NormalizeOutput();
   }
   void SetOutFp32(bool atomic_add) {
     atomic_add_ = atomic_add;
@@ -1021,6 +1021,21 @@ class CubeOp : public NDObject {
   }
 
   bool CanBatchFold() { return !trans_a_ && lhs_->nd_.size() > 2 && rhs_->nd_.size() == 2; }
+
+  void Recover() {
+    if (batch_fold_) {
+      ASSERT(lhs_->nd_.size() > 2);
+      uint64_t batch_size = lhs_->nd_[2];
+      if (lhs_->nd_.size() > 3) batch_size *= lhs_->nd_[3];
+      m_real_ /= batch_size;
+      m_align_ /= batch_size;
+      batch_fold_= false;
+    }
+    if (atomic_add_) {
+      atomic_add_ = false;
+      type_id_ = lhs_->type_id_;
+    }
+  }
 
   NDAccess *output_{nullptr};
   uint64_t block_dim_{0};
@@ -1041,6 +1056,7 @@ class CubeOp : public NDObject {
   bool pingpong_store_{false};
   bool atomic_add_{false};
   bool batch_fold_{false};
+  bool set_real_{false};
   NDObject *bias_{nullptr};
   Tactics tactics_;
   uint32_t batch_c0_{0};

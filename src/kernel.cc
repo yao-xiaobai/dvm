@@ -849,6 +849,9 @@ NDObject *DumpRefHelper::GetInput(NDObject *input) {
   return input;
 }
 
+void VKernel::Append(NDObject *obj) {}
+uint64_t VKernel::CodeGen() { return 0; }
+
 std::string &VKernel::DisAssemble() {
   std::ostringstream oss;
   code_.DisAssemble(oss);
@@ -1302,19 +1305,17 @@ NDAccess *VectorKernel::FindInplaceStore(NDAccess *load, const std::function<boo
   return nullptr;
 }
 
-uint64_t VectorKernel::CodeGen() {
+void VectorKernel::Optimize() {}
+
+uint64_t VKernelS::CodeGen() {
+  Normalize();
   Optimize();
+  BuildDomain();
   return DoCodeGen(System::Instance().CoreNum());
 }
 
 void VKernelS::Append(NDObject *obj) {
   build_ops_.push_back(obj);
-  obj->Normalize(objects_);
-  objects_.emplace_back(obj);
-  if (obj->IsComm()) {
-    ASSERT(comm_op_ == nullptr);
-    comm_op_ = static_cast<CommOp *>(obj);
-  }
 }
 
 void VKernelS::Optimize() {
@@ -1323,54 +1324,54 @@ void VKernelS::Optimize() {
     pass(bb);
   }
   bb.Export(objects_);
-  BuildDomain(objects_);
-  NormalizeDomain();
 }
 
 void VKernelD::Append(NDObject *obj) {
-  build_ops_.push_back(obj);
-  if (obj->obj_id_ == ObjectType::kReshape) {
+  auto dtype = obj->type_id_;
+  if (build_ops_.empty()) {
+    max_type_ = min_type_ = dtype;
+  } else if (dtype > max_type_) {
+    max_type_ = dtype;
+  } else if (dtype < min_type_) {
+    min_type_ = dtype;
+  }
+  if (obj->IsLoad()) {
+    static_ops_.push_back(obj);
+  } else if (obj->IsStore()) {
+    static_ops_.push_back(obj->lhs_);
+  } else if (obj->obj_id_ == ObjectType::kReshape) {
     elim_reshape_ = true;
   }
+  build_ops_.push_back(obj);
 }
 
 void VKernelD::Optimize() {
-  objects_.clear();
-  code_.Clear();
   if (elim_reshape_) {
     tracker_.Recover();
-    Normalize();
     pass::BasicBlock bb(objects_, build_ops_, &tracker_);  // build_ops_ is not used
     pass::EliminateReshape(bb);
     bb.Export(objects_);
-    BuildDomain(objects_);
-    NormalizeDomain();
-    return;
   }
-  if (pd_nexts_.empty()) {  // first
-    BuildDomain(build_ops_);
-    for (auto op : build_ops_) {
-      pd_nexts_.push_back(op->pd_next_);
+}
+
+uint64_t VKernelD::CodeGen() {
+  Recover();
+  Normalize();
+  if (elim_reshape_) {
+    Optimize();
+  }
+  NDObject *next = nullptr;
+  for (auto obj: objects_) {
+    obj->pd_next_ = next;
+    next = obj;
+    if (unlikely(obj->obj_id_ == ObjectType::kReshape)) {
+      BuildDomain(true);
+      return DoCodeGen(System::Instance().CoreNum());
     }
   }
-  size_t start = 0;
-  for (size_t i = 0; i < build_ops_.size(); ++i) {
-    auto op = build_ops_[i];
-    op->Normalize(objects_);
-    auto pd_next = pd_nexts_[i];
-    size_t size = objects_.size();
-    if (size > start) {
-      for (size_t j = start; j < size; ++j) {
-        objects_[j]->pd_next_ = pd_next;
-        pd_next = objects_[j];
-      }
-    }
-    objects_.emplace_back(op);
-    op->pd_next_ = pd_next;
-    start = size + 1;
-  }
-  NormalizeDomain();
-  return;
+  root_dom_.SetHead(next);
+  BuildDomain(false);
+  return DoCodeGen(System::Instance().CoreNum());
 }
 
 class IsolateWrapVP : public CodeWrap {
@@ -1426,7 +1427,9 @@ uint64_t VKernelP::CodeGen() {
   auto WorkLoad = [](VKernelS *k) -> uint64_t { return k->root_dom_.TileSize() * k->objects_.size(); };
   uint64_t total_workload = 0;
   for (auto k : children_) {
+    k->Normalize();
     k->Optimize();
+    k->BuildDomain();
     k->root_dom_.PrepareTiling(k);
     total_workload += WorkLoad(k);
     code_reserve += RoundUp(k->ReserveCodeSize(), 32ul);
