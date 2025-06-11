@@ -336,6 +336,21 @@ __aicore_inline__ void ElementAny(bcodeptr_t pc, uint64_t head, uint64_t tile) {
     builtin(xd, xn, val, 1, 1, 1, 8, 8);            \
   } while (0)
 
+#define BINARYS_EXT(pc, builtin, head, VTYPE)                              \
+  do {                                                                 \
+    vBinaryS op;                                                       \
+    vBinaryS::Decode(pc, head, op);                                    \
+    __ubuf__ VTYPE *xd = (__ubuf__ VTYPE *)(op.xd);                    \
+    __ubuf__ VTYPE *xn = (__ubuf__ VTYPE *)(op.xn);                    \
+    VTYPE val = vBinaryS::GetScalar<VTYPE>(pc);                        \
+    pipe_barrier(PIPE_V);                                              \
+    set_vector_mask(0, BlockNum(VTYPE));                               \
+    vector_dup((__ubuf__ VTYPE *)WORKSPACE, val, 1, 1, 1, 8, 8);       \
+    pipe_barrier(PIPE_V);                                              \
+    set_vector_mask(0, op.count);                                      \
+    builtin(xd, xn, (__ubuf__ VTYPE *)WORKSPACE, 1, 1, 1, 1, 8, 8, 0); \
+  } while (0)
+
 template <typename T>
 __aicore_inline__ void BinCompare(bcodeptr_t pc, uint64_t head, uint64_t tile) {
 #define CMP_DISPATCH(op_type, builtin)                                        \
@@ -2238,3 +2253,6 @@ DEF_DISP_SIMD(V_CAST_FP32_TO_BF16, CAST(pc, vconv_f322bf16r, head, tile, float, 
 
 DEF_DISP_SIMD(V_SDIV, Reciprocals<float>(pc, head, tile))
 DEF_DISP_SIMD(V_SDIV_FP16, Reciprocals<half>(pc, head, tile))
+
+DEF_DISP_SIMD(V_DIVS, BINARYS_EXT(pc, vdiv, head, float))
+DEF_DISP_SIMD(V_DIVS_FP16, BINARYS_EXT(pc, vdiv, head, half))

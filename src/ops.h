@@ -720,6 +720,7 @@ enum BinarySOpType {
   kAdds,
   kMuls,
   kDivs,
+  ksDiv,
   kMaximums,
   kMinimums,
   kBinarySOpEnd,
@@ -1155,8 +1156,7 @@ class AllReduceOpBase : public CommOp {
 template <bool is_bf16>
 class AllReduceOp : public AllReduceOpBase {
  public:
-  AllReduceOp(int op_type, NDObject *input, const Communicator *comm)
-      : AllReduceOpBase(op_type, input, comm){};
+  AllReduceOp(int op_type, NDObject *input, const Communicator *comm) : AllReduceOpBase(op_type, input, comm){};
   void Normalize(std::vector<NDObject *> &run_ops) override;
   int Emit(VectorKernel &k) override;
   int MatmulEmit(VectorKernel &k);  // used when lhs_ is Matmul
@@ -1205,12 +1205,8 @@ class GraphTracker {
   GraphTracker() = default;
   ~GraphTracker() = default;
 
-  void RecordLhs(NDObject *op) {
-    records_.emplace_back(&op->lhs_, op->lhs_);
-  }
-  void RecordRhs(NDObject *op) {
-    records_.emplace_back(&op->rhs_, op->rhs_);
-  }
+  void RecordLhs(NDObject *op) { records_.emplace_back(&op->lhs_, op->lhs_); }
+  void RecordRhs(NDObject *op) { records_.emplace_back(&op->rhs_, op->rhs_); }
   void RecordXhs(NDObject *op) {
     auto flex = static_cast<FlexOp *>(op);
     records_.emplace_back(&flex->xhs_, flex->xhs_);
@@ -1223,6 +1219,7 @@ class GraphTracker {
       records_.clear();
     }
   }
+
  protected:
   struct Record {
     Record(NDObject **a, NDObject *o) : addr(a), origin(o) {}
