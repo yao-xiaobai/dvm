@@ -1020,8 +1020,6 @@ class CubeOp : public NDObject {
     type_id_ = kFloat32;
   }
 
-  bool CanBatchFold() { return !trans_a_ && lhs_->nd_.size() > 2 && rhs_->nd_.size() == 2; }
-
   void Recover() {
     if (batch_fold_) {
       ASSERT(lhs_->nd_.size() > 2);
