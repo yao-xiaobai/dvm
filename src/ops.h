@@ -1037,11 +1037,6 @@ class CubeOp : public NDObject {
       if (lhs_->nd_.size() > 3) batch_size *= lhs_->nd_[3];
       m_real_ /= batch_size;
       m_align_ /= batch_size;
-      batch_fold_= false;
-    }
-    if (atomic_add_) {
-      atomic_add_ = false;
-      type_id_ = lhs_->type_id_;
     }
   }
 

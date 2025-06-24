@@ -462,3 +462,21 @@ def test_batch_fold(shape_a, shape_b, shape_bias):
         expect = expect + bias
     t.store_expect(out, expect, 1e-3)
     assert(t.run_check())
+
+def test_batch_fold_broadcast():
+    t = Tester("mix")
+    x0_a = np.random.normal(0, 0.1, [632, 1, 3584]).astype(np.float16)
+    x0 = t.load(x0_a)
+    x1_a = np.random.normal(0, 0.1, [4608, 3584]).astype(np.float16)
+    x1 = t.load(x1_a)
+    x2 = t.matmul(x0, x1, False, True)
+    x3 = t.cast(x2, "float32")
+    x4_a = np.random.normal(0, 0.1, [4608]).astype(np.float16)
+    x4 = t.load(x4_a)
+    x5 = t.cast(x4, "float32")
+    x6 = t.binary('Add', x3, x5)
+    x7 = t.cast(x6, "float16")
+    x2_e = np.matmul(x0_a.astype(np.float32), x1_a.swapaxes(-1,-2).astype(np.float32)).astype(np.float16)
+    y7_e = np.add(x2_e.astype(np.float32), x4_a.astype(np.float32)).astype(np.float16)
+    t.store_expect(x7, y7_e, 1e-3)
+    assert(t.run_check())

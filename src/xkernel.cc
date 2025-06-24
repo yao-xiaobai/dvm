@@ -103,24 +103,8 @@ void MixKernel::EmplacePostFusion(NDObject *replaced_node, NDObject *replacing_n
     }
   }
 }
-void MixKernel::Record() {
-  if (post_fusion_) {
-    for (auto &op : post_fusion_->build_ops_) {
-      if (op->lhs_) {
-        tracker_.RecordLhs(op);
-        if (op->rhs_) {
-          tracker_.RecordRhs(op);
-          if (op->flags_ & OBJ_FLAG_XHS) {
-            tracker_.RecordXhs(op);
-          }
-        }
-      }
-    }
-  }
-}
 
 void MixKernel::Release() {
-  tracker_.Recover();
   cube_op_->Recover();
   if (!stage_kernel_) {
     return;
@@ -162,7 +146,7 @@ uint64_t MixKernel::UnAlignCodeGen() {
       inputs[i] = stage_kernel_->StagePadStore(load, pad_size[i]);
     }
   }
-  stage_kernel_->StageSwitch(KernelType::kStaticMix);
+  stage_kernel_->StageSwitch(ktype_);
   for (size_t i = 0; i < 2; i++) {
     if (pad_size[i]) {
       inputs[i] = stage_kernel_->StageLoad(inputs[i]);
@@ -216,7 +200,7 @@ uint64_t MixKernel::SplitKCodeGen() {
     size_t offset_b = i * k_stride;
     if (cube_op_->trans_a_) offset_a *= cube_op_->m_align_;
     if (!cube_op_->trans_b_) offset_b *= cube_op_->n_align_;
-    stage_kernel_->StageSwitch(KernelType::kStaticMix);
+    stage_kernel_->StageSwitch(ktype_);
     auto x = stage_kernel_->Load(nullptr, cube_op_->lhs_->shape_ref_, cube_op_->lhs_->type_id_);
     auto y = stage_kernel_->Load(nullptr, cube_op_->rhs_->shape_ref_, cube_op_->rhs_->type_id_);
     (void)split_lhs.emplace_back(static_cast<NDAccess *>(x));
@@ -271,7 +255,7 @@ uint64_t MixKernel::BiasBF16CodeGen() {
   auto bias_bf16 = stage_kernel_->Load(nullptr, cube_op_->bias_->shape_ref_, cube_op_->bias_->type_id_);
   auto bias_fp32 = stage_kernel_->StageStore(stage_kernel_->Cast(bias_bf16, kFloat32));
 
-  stage_kernel_->StageSwitch(KernelType::kStaticMix);
+  stage_kernel_->StageSwitch(ktype_);
   auto x = stage_kernel_->Load(nullptr, cube_op_->lhs_->shape_ref_, cube_op_->lhs_->type_id_);
   auto y = stage_kernel_->Load(nullptr, cube_op_->rhs_->shape_ref_, cube_op_->rhs_->type_id_);
   NDObject *matmul_op;
@@ -312,19 +296,14 @@ uint64_t MixKernel::AlignCodeGen() {
     post_fusion_->Normalize();
     post_reserve = post_fusion_->ReserveCodeSize();
     if (cube_op_->batch_fold_) {
-      auto fold_check = [this]() -> bool {
-        NDSpaceData &cube_nd = cube_op_->ndd_;
-        for (auto op : post_fusion_->objects_) {
-          if (auto ndd = op->Ndd(); ndd != nullptr) {
-            if (ndd->dims.size() != cube_nd.size()) return false;
-            for (size_t i = 1; i < cube_nd.size(); ++i) {
-              if (ndd->dims[i] != cube_nd[i]) return false;
-            }
-          }
-        }
-        return true;
-      };
-      if (!fold_check()) {
+      PropRange range;
+      range.base = sload_->nd_.size() - 1;
+      range.depth = range.base;
+      range.affine = PropRange::ELEMWISE;
+      for (auto op : post_fusion_->objects_) {
+        op->FoldProp(range);
+      }
+      if (range.depth < range.base) {
         cube_op_->batch_fold_ = false;
       }
     }
@@ -350,9 +329,12 @@ uint64_t MixKernel::AlignCodeGen() {
   if (cube_op_->batch_fold_) {
     for (auto op : post_fusion_->objects_) {
       if (auto ndd = op->Ndd(); ndd != nullptr) {
-        ASSERT(ndd->dims.prod() == sload_->nd_.dims().prod());
-        ndd->dims[1] = cube_op_->m_real_;
-        ndd->dims.resize(2);
+        auto &dims = ndd->dims;
+        if (dims.size() <= 2) continue;
+        for (size_t i = 2; i < dims.size(); ++i) {
+          dims[1] *= dims[i];
+        }
+        dims.resize(2);
       }
       op->DimChanged();
     }
@@ -428,7 +410,6 @@ uint64_t MixKernel::CodeGen() {
   cube_op_->NormalizeCube();
   cube_op_->output_->Normalize(empty_run_ops);
   cube_op_->InferCubeConfig();
-  Record();
   uint64_t workspace_size = 0;
   if (cube_op_->tactics_.enable_bias_cast) {
     workspace_size = BiasBF16CodeGen();
@@ -467,16 +448,38 @@ DynMixKernel::DynMixKernel() : MixKernel() {
   tuner_ = nullptr;
 }
 
+void DynMixKernel::Record() {
+  if (post_fusion_) {
+    static_cast<VKernelD *>(post_fusion_)->Recover();
+    for (auto &op : post_fusion_->build_ops_) {
+      if (op->lhs_) {
+        tracker_.RecordLhs(op);
+        if (op->rhs_) {
+          tracker_.RecordRhs(op);
+          if (op->flags_ & OBJ_FLAG_XHS) {
+            tracker_.RecordXhs(op);
+          }
+        }
+      }
+    }
+  }
+}
+
+void DynMixKernel::Release() {
+  tracker_.Recover();
+  MixKernel::Release();
+}
+
 uint64_t DynMixKernel::CodeGen() {
   delete stage_kernel_;
   stage_kernel_ = nullptr;
   code_.~Code();
   code_.data_ = nullptr;
   code_ = std::move(Code());
-  if (post_fusion_) {
-    static_cast<VKernelD *>(post_fusion_)->Recover();
-  }
-  return MixKernel::CodeGen();
+  Record();
+  auto ws_size = MixKernel::CodeGen();
+  Release();
+  return ws_size;
 }
 
 int StageCodeWrap::LaunchWrap(void *workspace, void *stream) {

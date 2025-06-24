@@ -35,8 +35,7 @@ class MixKernel : public VKernel {
 
  protected:
   void EmplacePostFusion(NDObject *replaced_node, NDObject *replacing_node);
-  void Release();
-  void Record();
+  virtual void Release();
   uint64_t SplitKCodeGen();
   uint64_t UnAlignCodeGen();
   uint64_t AlignCodeGen();
@@ -49,14 +48,17 @@ class MixKernel : public VKernel {
   Kernel *stage_kernel_{nullptr};
   CubeTuner *tuner_;
   RelocAddr gm_pos_;
-  GraphTracker tracker_;
 };
 
 class DynMixKernel : public MixKernel {
  public:
   DynMixKernel();
-
   uint64_t CodeGen() override;
+
+ protected:
+  void Release() override;
+  void Record();
+  GraphTracker tracker_;
 };
 
 class StagesKernel;
