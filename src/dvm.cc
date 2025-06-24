@@ -798,20 +798,14 @@ int Kernel::MsProfLaunch(const char *op_name, const char *op_fullname, const Rel
     auto &info = msprof_helper_->info_;
     info.op_name = op_name;
     info.op_fullname = op_fullname;
-    info.input_size = reloc_table.inputs_size;
-    info.output_size = reloc_table.outputs_size;
     info.block_dim = kernel_->code_.block_dim_;
     auto loads = reinterpret_cast<NDAccess **>(reloc_table.inputs);
     for (size_t i = 0; i < reloc_table.inputs_size; ++i) {
-      info.shapes.emplace_back(GetShape(*loads));
-      info.data_types.emplace_back(MAP_DTYPE_TO_MSDTYPE[GetDType(*loads)]);
-      loads++;
+      info.AppendInput(*loads++);
     }
     auto stores = reinterpret_cast<NDAccess **>(reloc_table.outputs);
     for (size_t i = 0; i < reloc_table.outputs_size; ++i) {
-      info.shapes.emplace_back(GetShape(*stores));
-      info.data_types.emplace_back(MAP_DTYPE_TO_MSDTYPE[GetDType(*stores)]);
-      stores++;
+      info.AppendInput(*stores++);
     }
     msprof_helper_->InitReportNode();
   } else if (kernel_->KType() == kDynShape) {
@@ -839,28 +833,38 @@ int Kernel::EagerMsProfLaunch(void *stream) {
     auto &info = msprof_helper.info_;
     auto vector_kernel = reinterpret_cast<VectorKernel *>(kernels[i]);
     info.block_dim = vector_kernel->code_.block_dim_;
+    auto target = vector_kernel->code_.target_;
     std::ostringstream oss;
     oss << "Dvm";
-    if (vector_kernel->code_.target_ > Code::kTargetVec) {
+    if (target > Code::kTargetVec) {
       oss << "MatMul";
+      auto cube_op = VKernelE::GetCubeOp(kernels[i]);
+      info.AppendInput(cube_op->lhs_);
+      info.AppendInput(cube_op->rhs_);
+      if (cube_op->bias_) {
+        info.AppendInput(cube_op->bias_);
+      }
     }
     for (auto op : vector_kernel->objects_) {
       if (op->flags_ & OBJ_FLAG_EAGER) {
         if (op->IsLoad()) {
-          info.shapes.emplace_back(GetShape(op));
-          info.data_types.emplace_back(MAP_DTYPE_TO_MSDTYPE[GetDType(op)]);
-          info.input_size++;
-        } else if (!op->IsStore()) {
+          info.AppendInput(op);
+        }
+        if (op->GetObjectType() != kStore && op->GetObjectType() != kLoad) {
           op->Dump(false, oss);
         }
+      }
+    }
+    if (target > Code::kTargetVec) {
+      auto cube_op = VKernelE::GetCubeOp(kernels[i]);
+      if (cube_op->output_->IsStore()) {
+        info.AppendOutput(cube_op->output_);
       }
     }
     for (auto op : vector_kernel->objects_) {
       if (op->flags_ & OBJ_FLAG_EAGER) {
         if (op->IsStore()) {
-          info.shapes.emplace_back(GetShape(op));
-          info.data_types.emplace_back(MAP_DTYPE_TO_MSDTYPE[GetDType(op)]);
-          info.output_size++;
+          info.AppendOutput(op);
         }
       }
     }
@@ -868,7 +872,7 @@ int Kernel::EagerMsProfLaunch(void *stream) {
     info.op_name = prof_name.c_str();
     info.op_fullname = info.op_name;
     msprof_helper.InitReportNode();
-    msprof_helper.Update(kernel->code_.target_);
+    msprof_helper.Update(target);
     kernel->Launch(i, stream);
     msprof_helper.ReportTask();
   }
