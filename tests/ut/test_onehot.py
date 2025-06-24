@@ -104,3 +104,23 @@ def test_update_domain(pass_opt):
     expect_y4 = np.sum(expect_y1 * expect_y2, (1,), keepdims=False)
     t.store_expect(y4, expect_y4)
     assert (t.run_check())
+
+def test_onehot_broker():
+    t = Tester()
+    depth, axis = 20, 1
+    shape1, shape2 = [32, 128], [32, 20, 128]
+    ax = np.random.randint(0, depth, shape1, np.int32)
+    bx = np.full(shape1, 1, np.int32)
+    cx = np.full(shape1, 1, np.int32)
+    x1 = t.load(ax)
+    x2 = t.binary("Add", x1, t.load(bx))
+    x3 = t.binary("Sub", x2, t.load(cx))
+    x4 = t.one_hot(x3, depth, axis, 2.0, 0.0, "float32")
+    t.store_expect(x2, ax + 1)
+    bx = np.random.normal(0.0, 0.02, shape2).astype(np.float32)
+    x5 = t.binary("Mul", x4, t.load(bx))
+    e_x4 = _gen_expect(ax, depth, axis, 2.0, 0.0)
+    t.store_expect(x5, e_x4 * bx)
+    x6 = t.binary("Add", x4, 0.1)
+    t.store_expect(x6, e_x4 + 0.1)
+    assert(t.run_check())

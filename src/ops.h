@@ -341,6 +341,7 @@ class VectorKernel;
 #define OBJ_FLAG_STORE_SHARD_BCAST0 (1u << 13)
 #define OBJ_FLAG_STORE_SHARD_BCAST1 (1u << 14)
 #define OBJ_FLAG_STORE_SHARD_ROUND (1u << 15)
+#define OBJ_FLAG_BROKER_AFFINED (1u << 15)  // reshape, onehot
 
 // static flags
 #define OBJ_FLAG_WORKSPACE (1u << 16)
@@ -378,6 +379,8 @@ class NDObject {
     type_id_ = type_id;
     MESS(index_, 10);
     MESS(reuse_dep_, 200);
+    prop_id_ = -1; // debug
+    //MESS(prop_id_, 1);
   }
   NDObject(const NDObject &) = delete;
   NDObject &operator=(const NDObject &) = delete;
@@ -440,10 +443,9 @@ class NDObject {
   NDObject *rhs_;
   uint64_t xbuf_;
   ShapeRef *shape_ref_;
-  NDObject *pd_next_;  // PropDomain next
   ObjectType obj_id_;
   DType type_id_;
-  int reserved_;
+  int prop_id_;
   int index_;
   int reuse_dep_;
   uint32_t flags_{0};
@@ -636,6 +638,13 @@ class CopyOp : public NDObject {
 
 class ReshapeOp : public CopyOp {
  public:
+  struct ChangeRange {
+    int begin{0};
+    int size{0};
+    int in_begin{0};
+    int in_size{0};
+  };
+
   ReshapeOp(NDObject *input, ShapeRef *shape_ref) : CopyOp(input) {
     dst_shape_ref_ = shape_ref;
     shape_ref_ = &shape_;
@@ -645,6 +654,8 @@ class ReshapeOp : public CopyOp {
   void Normalize(std::vector<NDObject *> &run_ops) override;
   int Emit(VectorKernel &k) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
+
+  bool VisitChangeRange(ChangeRange &range);
 
  private:
   ShapeRef *dst_shape_ref_;
@@ -960,8 +971,7 @@ class OneHotOp : public NDObject {
   int Emit(VectorKernel &k) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
-  bool AlignNdd(NDSpaceData *ndd);
-  void UpdateDomain(NDObject *head);
+  int DepthDim() const { return depth_dim_; }
 
   static void AlignProp(NDObject *op, PropRange &range);
   static void FoldProp(NDObject *op, PropRange &range);

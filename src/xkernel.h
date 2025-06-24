@@ -111,6 +111,21 @@ class StagesKernel : public VKernel {
   }
 
   VKernel *Current() const { return stages_.back()->kernel; }
+
+  void AddStage(VKernel *k) {
+    SetStageIndex(k, stages_.size());
+    stages_.push_back(new Stage(k));
+  }
+  void StageStore(VKernel *k, NDAccess *store) {
+    store->SetFlag(OBJ_FLAG_STAGE_IO);
+    stages_[GetStageIndex(k)]->ios.push_back(store);
+  }
+  void StageLoad(VKernel *k, NDAccess *load, NDAccess *store) {
+    load->SetFlag(OBJ_FLAG_STAGE_IO);
+    SetStageStore(load, store);
+    stages_[GetStageIndex(k)]->ios.push_back(load);
+  }
+
   void Append(NDObject *obj) override;
   uint64_t CodeGen() override;
   void Dump(std::ostringstream &oss, const std::string &indent) override;
@@ -122,6 +137,8 @@ class StagesKernel : public VKernel {
   static NDAccess *GetOutputReuse(NDAccess *op) { return static_cast<NDAccess *>(op->addr_.gm); }
   static void SetStageStore(NDAccess *op, NDAccess *store) { op->addr_.gm = static_cast<void *>(store); }
   static NDAccess *GetStageStore(NDAccess *op) { return static_cast<NDAccess *>(op->addr_.gm); }
+  static void SetStageIndex(VKernel *k, int idx) { k->code_.target_ = idx; }
+  static int GetStageIndex(VKernel *k) { return k->code_.target_; }
 
   uint64_t AllocWorkspace();
 
@@ -185,8 +202,8 @@ class VKernelE : public VKernel {
   static NDAccess *GetStore(NDObject *obj) { return reinterpret_cast<NDAccess *>(obj->insn_); }
 
  protected:
-  static int GetArea(NDObject *obj) { return obj->reserved_; }
-  static void SetArea(NDObject *obj, int area_id) { obj->reserved_ = area_id; }
+  static int GetArea(NDObject *obj) { return obj->prop_id_; }
+  static void SetArea(NDObject *obj, int area_id) { obj->prop_id_ = area_id; }
   static void SetStore(NDObject *obj, NDObject *store) { obj->insn_ = reinterpret_cast<uint64_t *>(store); }
   static void SetStoreInplace(NDObject *store, int flag) { store->reuse_dep_ = flag; }
   static int GetStoreInplace(NDObject *store) { return store->reuse_dep_; }

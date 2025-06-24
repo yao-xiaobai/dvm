@@ -485,18 +485,6 @@ void DumpOneHot(const DumpInfo &dump_info, std::ostringstream &oss) {
   DumpVal("dup_round", op.dup_round, oss);
 }
 
-void DumpReshape(const DumpInfo &dump_info, std::ostringstream &oss) {
-  vReshape op;
-  vReshape::Decode(dump_info.insn, *dump_info.insn, op);
-  oss << op.xd_lead << "x" << op.dup_size << " " << reinterpret_cast<void *>(op.xd) << ", "
-      << reinterpret_cast<void *>(op.xn) << " //";
-  DumpVal("xd_pad", op.xd_pad, oss);
-  oss << ", ";
-  DumpVal("xn_lead", op.xn_lead, oss);
-  oss << ", ";
-  DumpVal("xn_pad", op.xn_pad, oss);
-}
-
 void DumpStoreAG(const DumpInfo &dump_info, std::ostringstream &oss) {
   vStoreAG op;
   vStoreAG::Decode(dump_info.insn, *dump_info.insn, op);
@@ -687,8 +675,6 @@ std::unordered_map<uint64_t, std::tuple<DumpFunc *, std::string, std::string>> o
   {V_REMOVEPAD_U16, {&DumpRemovePad, "RemovePad", "u16"}},
   {V_ATOMICCUM, {&DumpAtomicCum, "AtomicCum", "fp32"}},
   {V_ATOMICCUM_FP16, {&DumpAtomicCum, "AtomicCum", "fp16"}},
-  {V_RESHAPE_B32, {&DumpReshape, "Reshape", "u32"}},
-  {V_RESHAPE_B16, {&DumpReshape, "Reshape", "u16"}},
   {V_ONE_HOT, {&DumpOneHot, "OneHot", "b32"}},
   {V_ONE_HOT_B16, {&DumpOneHot, "OneHot", "b16"}},
 };

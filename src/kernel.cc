@@ -18,6 +18,7 @@
 #include <unordered_map>
 #include <climits>
 #include "kernel.h"
+#include "xkernel.h"
 
 namespace dvm {
 class CodeGenHelper {
@@ -389,7 +390,8 @@ void PropDomain::Normalize() {
     }
     return false;
   };
-  for (auto op = head_; op != nullptr; op = op->pd_next_) {
+  for (auto it = objects_.rbegin(); it != objects_.rend(); ++it) {
+    NDObject *op = *it;
     NDObject *cand = nullptr;
     switch (op->obj_id_) {
       case kPadStore:
@@ -401,13 +403,9 @@ void PropDomain::Normalize() {
         break;
       }
       case kBroadcastS:
-      case kBroadcastTo: {
-        cand = op;
-        break;
-      }
+      case kBroadcastTo:
       case kOneHot: {
         cand = op;
-        static_cast<OneHotOp *>(op)->UpdateDomain(head_);
         break;
       }
       default: {
@@ -423,28 +421,10 @@ void PropDomain::Normalize() {
   }
   ASSERT(dom_ != nullptr);
   auto nd_size = std::max(dom_->nd_.size(), 1ul);
-  for (auto op = head_; op != nullptr; op = op->pd_next_) {
+  for (auto op : objects_) {
     // Make rank of all ops equal by broadcast to (..., 1, 1, .., 1)
     if (auto ndd = op->Ndd(); ndd != nullptr && ndd->dims.size() < nd_size) {
       ndd->dims.resize(nd_size, 1);
-    }
-  }
-  if (!subdoms_.empty()) {
-    for (auto sd : subdoms_) {
-      sd->Normalize();
-    }
-  }
-}
-
-void PropDomain::AlignProp(PropRange &range) {
-  range.affine = PropRange::ELEMWISE;
-  range.simd_dim = -1;
-  for (auto op = head_; op != nullptr; op = op->pd_next_) {
-    op->AlignProp(range);
-  }
-  if (!subdoms_.empty()) {
-    for (auto sd : subdoms_) {
-      sd->AlignProp(range);
     }
   }
 }
@@ -452,7 +432,7 @@ void PropDomain::AlignProp(PropRange &range) {
 void PropDomain::FoldProp(PropRange &range) {
   range.affine = PropRange::ELEMWISE;
   int old_depth = range.depth;
-  for (auto op = head_; op != nullptr; op = op->pd_next_) {
+  for (auto op : objects_) {
     op->FoldProp(range);
   }
   if (range.depth < old_depth || range.space == -1) {
@@ -462,22 +442,6 @@ void PropDomain::FoldProp(PropRange &range) {
     }
     range.space = space;
   }
-  if (!subdoms_.empty()) {
-    for (auto sd : subdoms_) {
-      sd->FoldProp(range);
-    }
-  }
-}
-
-void PropDomain::TileProp(const TileParam &tp) {
-  for (auto op = head_; op != nullptr; op = op->pd_next_) {
-    op->Tile(tp);
-  }
-  if (!subdoms_.empty()) {
-    for (auto sd : subdoms_) {
-      sd->TileProp(tp);
-    }
-  }
 }
 
 void RootDomain::PrepareTiling(VectorKernel *kernel) {
@@ -485,7 +449,11 @@ void RootDomain::PrepareTiling(VectorKernel *kernel) {
   auto &nd = dom_->nd_;
   align_.base = 0;
   align_.depth = shard_ ? shard_->base + 1 : nd.size();
-  PropDomain::AlignProp(align_);
+  align_.affine = PropRange::ELEMWISE;
+  align_.simd_dim = -1;
+  for (auto op : objects_) {
+    op->AlignProp(align_);
+  }
   tile_size_ = 1;
   for (int i = 0; i < align_.depth; ++i) {
     tile_size_ *= nd[i];
@@ -496,117 +464,6 @@ void RootDomain::PrepareTiling(VectorKernel *kernel) {
     tile_size_ *= nd[i];
   }
 }
-
-void RootDomain::Align(int depth, int64_t space) {
-  TileParam tp;
-  tp.start = 0;
-  tp.end = depth - 1;
-  tp.num = 1;
-  tp.tile = space;
-  tp.tail = 0;
-  PropDomain::TileProp(tp);
-}
-
-void RootDomain::Shard(const ShardParam &sp) {
-  for (auto op = head_; op != nullptr; op = op->pd_next_) {
-    op->Shard(sp);
-  }
-  ASSERT(subdoms_.empty());
-  shard_ = &sp;
-}
-
-class ReshapeDomain : public PropDomain {
- public:
-  ReshapeDomain(NDObject *head, const DimArray &src, const DimArray &dst) : PropDomain(head), src_(src), dst_(dst) {}
-  void FoldProp(PropRange &range) override {
-    PropRange dst_range;
-    dst_range.base = 0;
-    for (int i = dst_.size() - 1; i >= 0; --i) {
-      if (dst_[i] > 1) {
-        dst_range.base = i;
-        break;
-      }
-    }
-    int start = dst_range.base;
-    int64_t space = dst_[start];
-    while (space < range.space && start > 0) {
-      space *= dst_[--start];
-    }
-    dst_range.depth = dst_range.base - start + 1;
-    dst_range.space = range.space;
-    PropDomain::FoldProp(dst_range);
-    if (range.space > dst_range.space) {
-      int src_start = range.base - range.depth;
-      while (range.space > dst_range.space) {
-        range.space /= src_[++src_start];
-      }
-      range.depth = range.base - src_start;
-    }
-    if (dst_range.affine > range.affine) {
-      range.affine = dst_range.affine;
-    }
-    prop_base = dst_range.base;
-  }
-  void AlignProp(PropRange &range) override {
-    int64_t space = src_[0];
-    for (int i = 1; i < range.depth; ++i) {
-      space *= src_[i];
-    }
-    int dst_init_depth = 0;
-    while (space > 1) {
-      space /= dst_[dst_init_depth++];
-    }
-    PropRange dst_range;
-    dst_range.depth = dst_init_depth;
-    PropDomain::AlignProp(dst_range);
-    if (dst_range.depth < dst_init_depth) {
-      int64_t delta_space = dst_[dst_range.depth];
-      for (int i = dst_range.depth + 1; i < dst_init_depth; ++i) {
-        delta_space *= dst_[i];
-      }
-      while (delta_space > 1) {
-        delta_space /= src_[--range.depth];
-      }
-    }
-    if (dst_range.affine > range.affine) {
-      range.affine = dst_range.affine;
-    }
-  }
-  void TileProp(const TileParam &tp) override {
-    int64_t dim_space = tp.tile * tp.num;
-    if (tp.tail) {
-      dim_space -= tp.tile - tp.tail;
-    }
-    TileParam t;
-    int64_t dst_space = 1;
-    if (tp.start == 0) {
-      t.start = 0;
-      t.end = 0;
-      while (true) {
-        dst_space *= dst_[t.end];
-        if (dst_space > dim_space || t.end + 1 == static_cast<int>(dst_.size())) break;
-        t.end++;
-      }
-    } else {
-      t.end = prop_base;
-      t.start = t.end;
-      while (true) {
-        dst_space *= dst_[t.start];
-        if (dst_space >= dim_space || t.start == 0) break;
-        t.start--;
-      }
-    }
-    t.num = tp.num;
-    t.tile = CeilDiv(dst_space, t.num);
-    t.tail = dst_space % t.tile;
-    PropDomain::TileProp(t);
-  }
-
- private:
-  const DimArray &src_;
-  const DimArray &dst_;
-  int prop_base = -1;
-};
 
 class ShapeTiling {
  public:
@@ -1000,6 +857,7 @@ static inline bool LhsInplaceCheck(NDObject *obj) {
     case kBinaryS:
     case kCompareS:
     case kBinary:
+    case kReshape:
     case kCopy:
     case kSelect:
     case kReduce:
@@ -1144,106 +1002,265 @@ int VectorKernel::Analyze() {
   return live_peak;
 }
 
-class PropDomainBuilder {
- public:
-  void Build(const std::vector<NDObject *> &objects, RootDomain &root) {
-    for (auto op : objects) {
-      op->pd_next_ = nullptr;
-      SetHead(op, nullptr);
-    }
-    for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
-      NDObject *op = *it;
-      if (GetHead(op) == nullptr) {
-        SetHead(op, op);
+void VectorKernel::StaticInit(const std::vector<NDObject *> &objects) {
+  max_type_ = min_type_ = objects.front()->type_id_;
+  for (auto op : objects) {
+    if (op->IsLoad()) {
+      static_ops_.push_back(op);
+    } else if (op->IsStore()) {
+      static_ops_.push_back(op->lhs_);
+    } else if (op->IsComm()) {
+      ASSERT(comm_op_ == nullptr);
+      comm_op_ = static_cast<CommOp *>(op);
+      if (comm_op_->max_type_ > max_type_) {
+        max_type_ = comm_op_->max_type_;
       }
-      if (op->lhs_) {
-        BuildOp(op, op->lhs_);
-        if (op->rhs_) {
-          BuildOp(op, op->rhs_);
-          if (op->flags_ & OBJ_FLAG_XHS) {
-            BuildOp(op, static_cast<FlexOp *>(op)->xhs_);
+    }
+    int type = op->type_id_;
+    if (type > max_type_) {
+      max_type_ = type;
+    } else if (type < min_type_) {
+      min_type_ = type;
+    }
+  }
+}
+
+static inline void SetPdHead(NDObject *op, NDObject *head)  { op->insn_ = reinterpret_cast<uint64_t *>(head); }
+static inline NDObject *GetPdHead(NDObject *op)  { return reinterpret_cast<NDObject *>(op->insn_); }
+static inline bool IsBroker(NDObject *op) { return op->obj_id_ == kReshape || op->obj_id_ == kOneHot; }
+
+void VectorKernel::BrokerInit(const std::vector<NDObject *> &objects) {
+  broker_num_ = 0;
+  for (auto op : objects) {
+    SetPdHead(op, nullptr);
+    op->prop_id_ = 0;
+    if (IsBroker(op)) {
+      broker_num_++;
+    }
+  }
+  if (broker_num_ == 0) {
+    return;
+  }
+  auto link_input = [](NDObject *head, NDObject *op, NDObject *input) {
+    auto input_head = GetPdHead(input);
+    if (input_head == nullptr) {
+      SetPdHead(input, head);
+    } else {
+      auto root = GetPdHead(head);
+      auto input_root = GetPdHead(input_head);
+      if (root->index_ > input_root->index_) {
+        SetPdHead(input_root, root);
+      } else {
+        SetPdHead(root, input_root);
+      }
+    }
+  };
+  last_broker_ = 0;
+  int idx = objects.size() - 1;
+  for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
+    auto op = *it;
+    op->index_ = idx--;
+    auto head = GetPdHead(op);
+    if (head == nullptr) {
+      head = op;
+      SetPdHead(op, head);
+    }
+    if (IsBroker(op)) {
+      if (GetPdHead(op->lhs_) == nullptr) {
+        SetPdHead(op->lhs_, op->lhs_);
+      }
+      if (!last_broker_) last_broker_ = op->index_;
+    } else if (op->lhs_) {
+      link_input(head, op, op->lhs_);
+      if (op->rhs_) {
+        link_input(head, op, op->rhs_);
+        if (op->flags_ & OBJ_FLAG_XHS) {
+          link_input(head, op, static_cast<FlexOp *>(op)->xhs_);
+        }
+      }
+    }
+  }
+  int prop_id = 0;
+  for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
+    auto op = *it;
+    if (GetPdHead(op) == op) {
+      op->prop_id_ = prop_id++;
+    } else {
+      op->prop_id_ = GetPdHead(op)->prop_id_;
+    }
+  }
+}
+
+class DomainUnifier {
+ public:
+  DomainUnifier(std::vector<NDObject *> &objects) : objects_(objects) {
+    // TODO: move to stuff ops..
+    for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
+      auto op = *it;
+      if (auto lhs = op->lhs_) {
+        if (lhs->prop_id_ == -1) lhs->prop_id_ = op->prop_id_;
+        if (auto rhs = op->rhs_) {
+          if (rhs->prop_id_ == -1) rhs->prop_id_ = op->prop_id_;
+        }
+      }
+    }
+  }
+
+  bool Process(ReshapeOp *op) {
+    ReshapeOp::ChangeRange range;
+    DimArray update;
+    auto gen_update = [&update](const DimArray &src, int begin, int size) {
+      update.resize(size);
+      for (int i = 0; i < size; ++i) {
+        update[i] = src[begin + i];
+      }
+    };
+    while (op->VisitChangeRange(range)) {
+      if (auto prop = op->lhs_->prop_id_; AffineCheck(prop, range.in_begin, range.in_size)) {
+        gen_update(op->nd_.data->dims, range.begin, range.size);
+        ReshapeRange(prop, range.in_begin, range.in_size, update);
+      } else if (auto prop = op->prop_id_; AffineCheck(prop, range.begin, range.size)) {
+        gen_update(op->lhs_->nd_.data->dims, range.in_begin, range.in_size);
+        ReshapeRange(prop, range.begin, range.size, update);
+      } else {
+        return false;
+      }
+    }
+    op->SetFlag(OBJ_FLAG_BROKER_AFFINED);
+    return true;
+  }
+
+  void Process(OneHotOp *op) {
+    ExpandDim(op->lhs_->prop_id_, op->DepthDim());
+    op->SetFlag(OBJ_FLAG_BROKER_AFFINED);
+  }
+
+ private:
+  int BrokerRemap(NDObject *op, int dim) {
+    if (op->obj_id_ == kOneHot) {
+      return dim < static_cast<OneHotOp *>(op)->DepthDim() || op->CheckFlag(OBJ_FLAG_BROKER_AFFINED) ? dim : dim + 1;
+    } else if (op->obj_id_ == kReshape && op->CheckFlag(OBJ_FLAG_BROKER_AFFINED)) {
+      return dim;
+    }
+    return -1;
+  }
+
+  bool AffineCheck(int prop, int range_begin, int range_size) {
+    PropRange range;
+    range.base = range_begin + range_size - 1;
+    range.depth = range_size;
+    range.affine = PropRange::ELEMWISE;
+    for (auto op : objects_) {
+      if (op->prop_id_ != prop) continue;
+      if (op->obj_id_ == kLoad && op->CheckFlag(OBJ_FLAG_LOAD_FROM_CUBE)) {
+        return false;
+      }
+      op->FoldProp(range);
+      if (range.depth != range_size) {
+        return false;
+      }
+      if (auto rmap = BrokerRemap(op, range_begin); rmap >= 0 && !AffineCheck(op->lhs_->prop_id_, rmap, range_size)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void ReshapeRange(int prop, int range_begin, int range_size, const DimArray &update) {
+    for (auto op : objects_) {
+      if (op->prop_id_ != prop) continue;;
+      if (auto ndd = op->Ndd(); ndd != nullptr) {
+        auto &dims = ndd->dims;
+        int dim_size = static_cast<int>(dims.size());
+        int dim_end = range_begin + range_size;
+        if (dim_end <= dim_size) {
+          int update_size = static_cast<int>(update.size());
+          bool strict_elemwise = false;
+          for (int i = range_begin; i < dim_end; ++i) {
+            if (dims[i] > 1) {
+              strict_elemwise = true;
+              break;
+            }
+          }
+          if (int delta = update_size - range_size; delta != 0) {
+            dims.resize(dim_size + delta);
+            if (delta > 0) {
+              for (int i = dim_size - 1; i >= dim_end; --i) {
+                dims[i + delta] = dims[i];
+              }
+            } else {
+              for (int i = dim_end; i < dim_size; ++i) {
+                dims[i + delta] = dims[i];
+              }
+            }
+          }
+          for (int i = 0; i < update_size; ++i) {
+            dims[range_begin + i] = strict_elemwise ? update[i] : 1;
           }
         }
       }
-    }  // end for
-    auto dom_op = GetHead(objects.back());
-    root.SetHead(dom_op);
-    link_num_ = link_ops_.size();
-    if (link_num_) {
-      BuildSumDomain(&root, dom_op);
+      if (auto rmap = BrokerRemap(op, range_begin); rmap >= 0) {
+        ReshapeRange(op->lhs_->prop_id_, rmap, range_size, update);
+      }
+      op->DimChanged();
+    }
+  }
+
+  void ExpandDim(int prop, int idx) {
+    for (auto op : objects_) {
+      if (op->prop_id_ != prop) continue;
+      if (auto ndd = op->Ndd(); ndd != nullptr) {
+        auto &dims = ndd->dims;
+        if (int dim_size = dims.size(); idx < dim_size) {
+          for (int i = dim_size - 1; i >= idx; --i) {
+            dims[i + 1] = dims[i];
+          }
+          dims[idx] = 1;
+          dims.resize(dim_size + 1);
+        }
+      }
+      if (auto rmap = BrokerRemap(op, idx); rmap >= 0) {
+        ExpandDim(op->lhs_->prop_id_, rmap);
+      }
+      op->DimChanged();
     }
   }
 
  private:
-  NDObject *GetHead(NDObject *op) { return reinterpret_cast<NDObject *>(op->insn_); }
-  void SetHead(NDObject *op, NDObject *head) { op->insn_ = reinterpret_cast<uint64_t *>(head); }
-  void BuildOp(NDObject *op, NDObject *next) {
-    auto op_head = GetHead(op);
-    auto next_head = GetHead(next);
-    if (op_head == next_head) return;
-    if (op->GetObjectType() == kReshape) {
-      SetHead(next, next);
-      link_ops_.push_back(op);
-      return;
-    }
-    if (next_head == nullptr) {
-      next->pd_next_ = op->pd_next_;
-      op->pd_next_ = next;
-      SetHead(next, op_head);
-    } else {
-      auto old_next = op->pd_next_;
-      op->pd_next_ = next_head;
-      while (true) {
-        SetHead(next_head, op_head);
-        if (next_head->pd_next_ == nullptr) {
-          next_head->pd_next_ = old_next;
-          break;
-        }
-        next_head = next_head->pd_next_;
-      }
-    }
-  }
-  void BuildSumDomain(PropDomain *dom, NDObject *head) {
-    for (size_t i = 0; i < link_ops_.size(); ++i) {
-      auto op = link_ops_[i];
-      if (op == nullptr) continue;
-      auto head1 = GetHead(op);
-      auto head2 = GetHead(op->lhs_);
-      if (head1 == head2) {
-        link_ops_[i] = nullptr;
-        link_num_--;
-        continue;
-      }
-      if (head1 == head) {
-        auto sdom = new ReshapeDomain(head2, op->nd_.dims(), op->lhs_->nd_.dims());
-        dom->subdoms_.push_back(sdom);
-        link_ops_[i] = nullptr;
-        if (--link_num_) {
-          BuildSumDomain(sdom, head2);
-        }
-      } else if (head2 == head) {
-        auto sdom = new ReshapeDomain(head1, op->lhs_->nd_.dims(), op->nd_.dims());
-        dom->subdoms_.push_back(sdom);
-        link_ops_[i] = nullptr;
-        if (--link_num_) {
-          BuildSumDomain(sdom, head1);
-        }
-      }
-    }
-  }
-  std::vector<NDObject *> link_ops_;
-  int link_num_;
+  std::vector<NDObject *> &objects_;
 };
 
-void VectorKernel::BuildDomain(const std::vector<NDObject *> &objects) {
-  static_ops_.clear();
-  max_type_ = comm_op_ ? comm_op_->max_type_ : objects.front()->type_id_;
-  min_type_ = objects.front()->type_id_;
-  bool slow_build_path = false;
-  for (auto op : objects) {
-    if (op->GetObjectType() == kReshape) {
-      slow_build_path = true;
-    } else {
+bool VectorKernel::BrokerAffine() {
+  if (auto broker_num = broker_num_; broker_num > 0) {
+    DomainUnifier unifier(objects_);
+    for (int idx = last_broker_; broker_num > 0; --idx) {
+      auto op = build_ops_[idx];
+      ASSERT(!IsBroker(op) || op->prop_id_ != op->lhs_->prop_id_);
+      if (op->obj_id_ == kReshape) {
+        if (!unifier.Process(static_cast<ReshapeOp *>(op))) return false;
+      } else if (op->obj_id_ == kOneHot) {
+        unifier.Process(static_cast<OneHotOp *>(op));
+      } else {
+        continue;
+      }
+      broker_num--;
+    }
+  }
+  return true;
+}
+
+class SplitVector : public VectorKernel {
+ public:
+  SplitVector() : VectorKernel(kStaticShape) {}
+  uint64_t CodeGen() override {
+    max_type_ = comm_op_ ? comm_op_->max_type_ : objects_.front()->type_id_;
+    min_type_ = objects_.front()->type_id_;
+    for (auto op : objects_) {
+      if (op->IsLoad()) {
+        static_ops_.push_back(op);
+      } else if (op->IsStore()) {
+        static_ops_.push_back(op->lhs_);
+      }
       int type = op->type_id_;
       if (type > max_type_) {
         max_type_ = type;
@@ -1251,23 +1268,60 @@ void VectorKernel::BuildDomain(const std::vector<NDObject *> &objects) {
         min_type_ = type;
       }
     }
-    if (op->IsLoad()) {
-      static_ops_.push_back(op);
-    } else if (op->IsStore()) {
-      static_ops_.push_back(op->lhs_);
-    }
+    BuildDomain();
+    return DoCodeGen(System::Instance().CoreNum());
   }
-  if (slow_build_path) {
-    PropDomainBuilder builder;
-    builder.Build(objects, root_dom_);
-  } else {
-    NDObject *next = nullptr;
-    for (auto obj : objects) {
-      obj->pd_next_ = next;
-      next = obj;
+};
+
+uint64_t VectorKernel::BrokerCodeGen(VKernel **hold_kernel) {
+  auto set_sstore = [](NDObject *op, NDStore *st) { op->tail_insn_ = reinterpret_cast<uint64_t *>(st); };
+  auto get_sstore = [](NDObject *op) { return reinterpret_cast<NDStore *>(op->tail_insn_); };
+  StagesKernel *stage = new StagesKernel();
+  GraphTracker tracker;
+  std::vector<SplitVector *> children;
+  std::vector<NDObject *> stage_io;
+  children.resize(broker_num_ * 2, nullptr);
+  for (auto op : objects_) {
+    set_sstore(op, nullptr);
+    auto k = children[op->prop_id_];
+    if (k == nullptr) {
+      k = new SplitVector();
+      stage->AddStage(k);
+      children[op->prop_id_] = k;
     }
-    root_dom_.SetHead(next);
+    if (IsBroker(op)) {
+      auto input_k = children[op->lhs_->prop_id_];
+      auto store = get_sstore(op->lhs_);
+      if (store == nullptr) {
+        store = new NDStore(op->lhs_);
+        set_sstore(op->lhs_, store);
+        store->Normalize(stage_io);
+        input_k->objects_.push_back(store);
+        stage->StageStore(input_k, store);
+        stage_io.push_back(store);
+      }
+      auto load = new NDLoad(nullptr, op->shape_ref_, op->type_id_);
+      load->Normalize(stage_io);
+      if (op->obj_id_ == kOneHot) {
+        auto ndd = load->Ndd();
+        ndd->dims[static_cast<OneHotOp *>(op)->DepthDim()] = 1;
+      }
+      k->objects_.push_back(load);
+      stage_io.push_back(load);
+      stage->StageLoad(k, load, store);
+      tracker.RecordLhs(op);
+      op->lhs_ = load;
+    }
+    k->objects_.push_back(op);
   }
+  auto ws_size = stage->CodeGen();
+  tracker.Recover();
+  for (auto io : stage_io) {
+    delete io;
+  }
+  code_ = std::move(stage->code_);
+  *hold_kernel = stage;
+  return ws_size;
 }
 
 NDAccess *VectorKernel::FindInplaceStore(NDAccess *load, const std::function<bool(NDAccess *)> &check) const {
@@ -1307,8 +1361,14 @@ NDAccess *VectorKernel::FindInplaceStore(NDAccess *load, const std::function<boo
 
 void VectorKernel::Optimize() {}
 
+VKernelS::~VKernelS() { delete stage_kernel_; }
+
 uint64_t VKernelS::CodeGen() {
-  Normalize();
+  auto broker_succ = Normalize(false, true);
+  if (!broker_succ ) {
+    delete stage_kernel_;
+    return BrokerCodeGen(&stage_kernel_);
+  }
   Optimize();
   BuildDomain();
   return DoCodeGen(System::Instance().CoreNum());
@@ -1324,53 +1384,24 @@ void VKernelS::Optimize() {
     pass(bb);
   }
   bb.Export(objects_);
+  static_ops_.clear();
+  StaticInit(objects_);
 }
+
+VKernelD::~VKernelD() { delete stage_kernel_; }
 
 void VKernelD::Append(NDObject *obj) {
-  auto dtype = obj->type_id_;
-  if (build_ops_.empty()) {
-    max_type_ = min_type_ = dtype;
-  } else if (dtype > max_type_) {
-    max_type_ = dtype;
-  } else if (dtype < min_type_) {
-    min_type_ = dtype;
-  }
-  if (obj->IsLoad()) {
-    static_ops_.push_back(obj);
-  } else if (obj->IsStore()) {
-    static_ops_.push_back(obj->lhs_);
-  } else if (obj->obj_id_ == ObjectType::kReshape) {
-    elim_reshape_ = true;
-  }
   build_ops_.push_back(obj);
-}
-
-void VKernelD::Optimize() {
-  if (elim_reshape_) {
-    tracker_.Recover();
-    pass::BasicBlock bb(objects_, build_ops_, &tracker_);  // build_ops_ is not used
-    pass::EliminateReshape(bb);
-    bb.Export(objects_);
-  }
 }
 
 uint64_t VKernelD::CodeGen() {
   Recover();
-  Normalize();
-  if (elim_reshape_) {
-    Optimize();
+  auto broker_succ = Normalize(true, true);
+  if (!broker_succ) {
+    delete stage_kernel_;
+    return BrokerCodeGen(&stage_kernel_);
   }
-  NDObject *next = nullptr;
-  for (auto obj: objects_) {
-    obj->pd_next_ = next;
-    next = obj;
-    if (unlikely(obj->obj_id_ == ObjectType::kReshape)) {
-      BuildDomain(true);
-      return DoCodeGen(System::Instance().CoreNum());
-    }
-  }
-  root_dom_.SetHead(next);
-  BuildDomain(false);
+  BuildDomain();
   return DoCodeGen(System::Instance().CoreNum());
 }
 

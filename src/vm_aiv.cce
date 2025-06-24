@@ -913,29 +913,6 @@ __aicore_inline__ void ClearPad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   set_mask_count();
 }
 
-template <typename T>
-__aicore_inline__ void Reshape(bcodeptr_t pc, uint64_t head) {
-  vReshape op;
-  vReshape::Decode(pc, head, op);
-  __ubuf__ T *xd = (__ubuf__ T*)(op.xd);
-  __ubuf__ T *xn = (__ubuf__ T*)(op.xn);
-  uint64_t xn_cnt = op.xn_lead;
-  set_flag(PIPE_V, PIPE_S, EVENT_ID0);
-  wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
-  for (uint64_t dup = 0; dup < op.dup_size; ++dup) {
-    for (uint64_t i = 0; i < op.xd_lead; ++i) {
-      *xd++ = *xn++;
-      if (--xn_cnt == 0) {
-        xn += op.xn_pad;
-        xn_cnt = op.xn_lead;
-      }
-    }
-    xd += op.xd_pad;
-  }
-  set_flag(PIPE_S, PIPE_V, EVENT_ID0);
-  wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
-}
-
 enum RoundCacheMode { kRoundCacheLoad, kRoundCacheStore, kRoundCacheStoreAtomic, kRoundCacheNone };
 template <RoundCacheMode mode>
 __aicore_inline__ uint64_t RoundUpTileIdx(uint64_t tile, uint64_t tile_idx, uint64_t round_rank, bcodeptr_t rounds) {
@@ -2218,10 +2195,6 @@ DEF_DISP_SIMD(V_ISFINITE_FP16, IsFinite<uint16_t>(pc, head, tile))
 DEF_DISP_SIMD(V_ONE_HOT_B16, OneHot<uint16_t>(pc, head, tile))
 
 DEF_DISP_SIMD(V_CAST_BOOL_TO_FP16, CAST(pc, vconv_s82f16, head, tile, int8_t, half))
-
-
-DEF_DISP_SIMD(V_RESHAPE_B32, Reshape<uint32_t>(pc, head))
-DEF_DISP_SIMD(V_RESHAPE_B16, Reshape<uint16_t>(pc, head))
 
 DEF_DISP_SIMD(V_ADD_INT32, BINARY(pc, vadd, head, tile, int32_t))
 DEF_DISP_SIMD(V_SUB_INT32, BINARY(pc, vsub, head, tile, int32_t))

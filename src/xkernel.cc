@@ -765,8 +765,6 @@ class EagerVector : public VectorKernel {
   void Append(NDObject *obj) override {
     obj->index_ = objects_.size();
     objects_.push_back(obj);
-    obj->pd_next_ = next_;
-    next_ = obj;
     int type = obj->type_id_;
     if (type > max_type_) {
       max_type_ = type;
@@ -783,7 +781,7 @@ class EagerVector : public VectorKernel {
   void Reset(NDObject *dom) {
     max_type_ = dom->type_id_;
     min_type_ = dom->type_id_;
-    next_ = nullptr;
+    mm_ = nullptr;
     objects_.clear();
     code_.Clear();
     static_ops_.clear();
@@ -797,7 +795,7 @@ class EagerVector : public VectorKernel {
     code_.block_dim_ = mm->block_dim_;
     code_.data_size_ = size;
     code_.UpdateC();
-    next_ = mm;
+    mm_ = mm;
   }
 
   vCubeOp *CodeGenMix(CubeOp *mm) {
@@ -807,8 +805,7 @@ class EagerVector : public VectorKernel {
     vCubeOp *cube_code = reinterpret_cast<vCubeOp *>(code_.data_ + code_.HeadSize());
     mm->CodeGen(cube_code, System::Instance().lazy_tuner_);
     ASSERT(!mm->batch_fold_);
-    root_dom_.SetHead(next_);
-    BuildDomain(false);
+    BuildDomain();
     ShardParam shard;
     shard.base = 0;
     shard.sink = true;
@@ -831,15 +828,14 @@ class EagerVector : public VectorKernel {
     code_.data_size_ = code_end - code_.data_;
     code_.block_dim_ = mm->block_dim_;
     code_.UpdateMix(&visit, shard.tile, shard.tail, shard.stride, subtile_0, subtile_1);
-    next_ = mm;
+    mm_ = mm;
     return cube_code;
   }
 
   enum { kMaxPvNum = 8 };
   uint64_t CodeGenV(EagerVector **others, int other_num) {
     uint64_t core_total = System::Instance().CoreNum();
-    root_dom_.SetHead(next_);
-    BuildDomain(false);
+    BuildDomain();
     if (other_num == 0) {
       return DoCodeGen(core_total);
     }
@@ -852,8 +848,7 @@ class EagerVector : public VectorKernel {
     uint64_t other_loads[EagerVector::kMaxPvNum];
     for (int i = 0; i < other_num; ++i) {
       auto k = others[i];
-      k->root_dom_.SetHead(k->next_);
-      k->BuildDomain(false);
+      k->BuildDomain();
       k->root_dom_.PrepareTiling(k);
       other_loads[i] = GetWorkLoad(k);
       total_load += other_loads[i];
@@ -886,16 +881,15 @@ class EagerVector : public VectorKernel {
   }
 
   void Dump(std::ostringstream &oss, const std::string &indent) {
-    if (next_ && next_->obj_id_ == ObjectType::kCubeOp) {
-      auto mm = static_cast<CubeOp *>(next_);
+    if (mm_) {
       oss << indent << "vgraph_cube() {" << std::endl;
       auto body_indent = indent + "  ";
-      oss << body_indent << "%0" << mm->nd_ << " = ";
-      mm->Dump(true, oss);
-      oss << "(%1" << mm->lhs_->nd_;
-      oss << ", %2" << mm->rhs_->nd_;
-      if (mm->bias_) {
-        oss << ", %3" << mm->bias_->nd_;
+      oss << body_indent << "%0" << mm_->nd_ << " = ";
+      mm_->Dump(true, oss);
+      oss << "(%1" << mm_->lhs_->nd_;
+      oss << ", %2" << mm_->rhs_->nd_;
+      if (mm_->bias_) {
+        oss << ", %3" << mm_->bias_->nd_;
       }
       oss << ")" << std::endl << indent << "}";
       if (objects_.empty()) return;
@@ -904,7 +898,7 @@ class EagerVector : public VectorKernel {
     VectorKernel::Dump(oss, indent);
   }
 
-  NDObject *next_;
+  CubeOp *mm_;
 };
 
 class EagerArea {
@@ -1418,6 +1412,6 @@ std::string &VKernelE::DisAssemble() {
 
 void VKernelE::TunerLaunch(EagerVector *kernel, void *stream) {
   auto tuner = static_cast<LazyCubeTuner *>(System::Instance().lazy_tuner_);
-  tuner->Launch(static_cast<CubeOp *>(kernel->next_), kernel->code_, stream);
+  tuner->Launch(kernel->mm_, kernel->code_, stream);
 }
 }  // namespace dvm

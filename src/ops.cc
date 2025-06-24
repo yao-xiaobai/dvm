@@ -634,7 +634,7 @@ void NDPadStore::Normalize(std::vector<NDObject *> &run_ops) {
 
 void NDPadStore::AlignProp(NDObject *op, PropRange &range) { range.depth = 1; }
 
-void NDPadStore::FoldProp(NDObject *op, PropRange &range) { range.depth = op->nd_.size() - 1; }
+void NDPadStore::FoldProp(NDObject *op, PropRange &range) { if (range.depth == range.base + 1) range.depth--; }
 
 int NDPadStore::Emit(VectorKernel &k) {
   uint64_t lead_align = nd_.lead_stride();
@@ -987,21 +987,50 @@ void ReshapeOp::Normalize(std::vector<NDObject *> &run_ops) {
 
 int ReshapeOp::Emit(VectorKernel &k) {
   ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
-  if (lhs_->nd_.lead_dim() == ndd_.lead_dim()) {
-    return EmitCopy(insn_, xbuf_, lhs_->xbuf_, ndd_.stride_back() * ITEM_SIZE[type_id_]);
-  }
-  vReshape op;
-  op.xd = xbuf_;
-  op.xn = lhs_->xbuf_;
-  op.xd_lead = ndd_.lead_dim();
-  op.xn_lead = lhs_->nd_.lead_dim();
-  op.xd_pad = ndd_.lead_stride() - op.xd_lead;
-  op.xn_pad = lhs_->nd_.lead_stride() - op.xn_lead;
-  op.dup_size = ndd_.stride_back() / ndd_.lead_stride();
-  return vReshape::Encode(insn_, (type_id_ == kFloat32 || type_id_ == kInt32) ? V_RESHAPE_B32 : V_RESHAPE_B32, op);
+  ASSERT(lhs_->nd_.lead_dim() == ndd_.lead_dim());
+  return EmitCopy(insn_, xbuf_, lhs_->xbuf_, ndd_.stride_back() * ITEM_SIZE[type_id_]);
 }
 
 void ReshapeOp::Dump(bool verbose, std::ostringstream &oss) { oss << "Reshape"; }
+
+bool ReshapeOp::VisitChangeRange(ChangeRange &range) {
+  int in_idx = range.in_begin + range.size;
+  int out_idx = range.begin + range.size;
+  int out_size = ndd_.size();
+  int in_size = lhs_->nd_.size();
+  while (out_idx < out_size && ndd_[out_idx] == lhs_->nd_[in_idx]) {
+    in_idx++;
+    out_idx++;
+  }
+  if (out_idx == out_size || in_idx == in_size) {
+    return false;
+  }
+  range.begin = out_idx;
+  range.in_begin = in_idx;
+  size_t in_prod = lhs_->nd_[in_idx++];
+  size_t out_prod = ndd_[out_idx++];
+  while (in_prod != out_prod) {
+    if (in_prod < out_prod) {
+      in_prod *= lhs_->nd_[in_idx++];
+    } else {
+      out_prod *= ndd_[out_idx++];
+    }
+  }
+  int in_one = 0;
+  int out_one = 0;
+  while ((in_idx + in_one) < in_size && lhs_->nd_[in_idx + in_one] == 1) in_one++;
+  while ((out_idx + out_one) < out_size && ndd_[out_idx + out_one] == 1) out_one++;
+  if (in_one != out_one) {
+    if (in_one > out_one) {
+      in_idx += in_one - out_one;
+    } else {
+      out_idx += out_one - in_one;
+    }
+  }
+  range.size = out_idx - range.begin;
+  range.in_size = in_idx - range.begin;
+  return true;
+}
 
 UnaryOp::UnaryOp(int op_type, NDObject *input)
     : NDObject(input, nullptr, input->type_id_, ObjectType::kUnary), op_type_(op_type) {
@@ -1399,7 +1428,20 @@ void _BroadcastOp::FoldProp(NDObject *op, PropRange &range) {
   auto &ndd = static_cast<_BroadcastOp *>(op)->ndd_;
   int state = 0;  // -1 - broadcast; 1 - elemwise, 0 - undetermined
   int new_depth = 0;
-  for (int i = range.base; i != range.base - range.depth; --i) {
+  int base = range.base;
+  if (int lhs_size = lhs_nd.size(); unlikely(base >= lhs_size)) {
+    int nd_size = ndd.size();
+    for (int i = base >= nd_size ? nd_size - 1 : base; i >= lhs_size; --i) {
+      if (ndd[i] > 1) {
+        state = -1;
+        break;
+      }
+    }
+    new_depth = base - lhs_size + 1;
+    if (range.depth <= new_depth) return;
+    base = lhs_size - 1;
+  }
+  for (int i = base; i > base - range.depth; --i) {
     if ((state == -1 && lhs_nd[i] > 1) || (state == 1 && lhs_nd[i] != ndd[i])) {
       break;
     }
@@ -1566,7 +1608,13 @@ void _ReduceOp::FoldProp(NDObject *op, PropRange &range) {
   auto &ndd = static_cast<_ReduceOp *>(op)->ndd_;
   int state = 0;  // -1 - reduce ; 1 - elemwise, 0 - undetemite
   int new_depth = 0;
-  for (int i = range.base; i != range.base - range.depth; --i) {
+  int base = range.base;
+  if (int nd_size = ndd.size(); unlikely(base >= nd_size)) {
+    new_depth = base - nd_size + 1;
+    if (range.depth <= new_depth) return;
+    base = nd_size - 1;
+  }
+  for (int i = base; i > base - range.depth; --i) {
     if ((state == -1 && ndd[i] > 1) || (state == 1 && lhs_nd[i] != ndd[i])) {
       break;
     }
@@ -1985,41 +2033,9 @@ void OneHotOp::Dump(bool verbose, std::ostringstream &oss) {
   }
 }
 
-bool OneHotOp::AlignNdd(NDSpaceData *ndd) {
-  auto &dims = ndd->dims;
-  auto size = dims.size();
-  size_t depth_dim = depth_dim_;
-  if (size < ndd_.size() && size > depth_dim) {
-    for (size_t i = depth_dim; i < size; ++i) {
-      if (auto dim = dims[i]; dim > 1 && dim != ndd_[i]) {
-        dims.resize(size + 1);
-        for (auto j = size; j > depth_dim; --j) {
-          dims[j] = dims[j - 1];
-        }
-        dims[depth_dim] = 1;
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-void OneHotOp::UpdateDomain(NDObject *head) {
-  for (auto op = head; op != nullptr; op = op->pd_next_) {
-    if (auto ndd = op->Ndd(); ndd != nullptr) {
-      ndd->lidx = AlignNdd(ndd) ? 1 : 0;
-    }
-  }
-  for (auto op = head; op != nullptr; op = op->pd_next_) {
-    if (op->nd_.data->lidx) {
-      op->DimChanged();
-    }
-  }
-}
-
 void OneHotOp::DimChanged(NDObject *op) {
   for (size_t i = 0; i < op->nd_.size(); ++i) {
-    if (op->lhs_->nd_[i] == 1 && op->nd_[i] > 1) {
+    if (i >= op->lhs_->nd_.size() || op->lhs_->nd_[i] != op->nd_[i]) {
       static_cast<OneHotOp *>(op)->depth_dim_ = i;
       break;
     }
