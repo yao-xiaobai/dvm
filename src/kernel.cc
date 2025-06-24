@@ -1279,7 +1279,6 @@ uint64_t VectorKernel::BrokerCodeGen(VKernel **hold_kernel) {
   StagesKernel *stage = new StagesKernel();
   GraphTracker tracker;
   std::vector<SplitVector *> children;
-  std::vector<NDObject *> stage_io;
   children.resize(broker_num_ * 2, nullptr);
   for (auto op : objects_) {
     set_sstore(op, nullptr);
@@ -1295,19 +1294,19 @@ uint64_t VectorKernel::BrokerCodeGen(VKernel **hold_kernel) {
       if (store == nullptr) {
         store = new NDStore(op->lhs_);
         set_sstore(op->lhs_, store);
-        store->Normalize(stage_io);
+        store->Normalize(input_k->objects_);
         input_k->objects_.push_back(store);
         stage->StageStore(input_k, store);
-        stage_io.push_back(store);
+        input_k->build_ops_.push_back(store);
       }
       auto load = new NDLoad(nullptr, op->shape_ref_, op->type_id_);
-      load->Normalize(stage_io);
+      load->Normalize(k->objects_);
       if (op->obj_id_ == kOneHot) {
         auto ndd = load->Ndd();
         ndd->dims[static_cast<OneHotOp *>(op)->DepthDim()] = 1;
       }
       k->objects_.push_back(load);
-      stage_io.push_back(load);
+      k->build_ops_.push_back(load);
       stage->StageLoad(k, load, store);
       tracker.RecordLhs(op);
       op->lhs_ = load;
@@ -1316,9 +1315,6 @@ uint64_t VectorKernel::BrokerCodeGen(VKernel **hold_kernel) {
   }
   auto ws_size = stage->CodeGen();
   tracker.Recover();
-  for (auto io : stage_io) {
-    delete io;
-  }
   code_ = std::move(stage->code_);
   *hold_kernel = stage;
   return ws_size;
