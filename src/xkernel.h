@@ -200,6 +200,7 @@ class VKernelE : public VKernel {
   }
 
   static NDAccess *GetStore(NDObject *obj) { return reinterpret_cast<NDAccess *>(obj->insn_); }
+  static CubeOp *GetCubeOp(EagerVector *kernel);
 
  protected:
   static int GetArea(NDObject *obj) { return obj->prop_id_; }

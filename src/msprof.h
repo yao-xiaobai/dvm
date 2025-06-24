@@ -126,6 +126,18 @@ struct NodeInfo {
   uint32_t block_dim;
   std::vector<ShapeRef *> shapes;
   std::vector<TensorDtypeMs> data_types;
+
+  void AppendInput(NDObject *op) {
+    shapes.emplace_back(op->shape_ref_);
+    data_types.emplace_back(MAP_DTYPE_TO_MSDTYPE[op->type_id_]);
+    input_size++;
+  }
+
+  void AppendOutput(NDObject *op) {
+    shapes.emplace_back(op->shape_ref_);
+    data_types.emplace_back(MAP_DTYPE_TO_MSDTYPE[op->type_id_]);
+    output_size++;
+  }
 };
 
 template <typename T>
