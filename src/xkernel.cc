@@ -685,11 +685,8 @@ class CubeOptimizer {
     }
     auto bias = dom_->bias_;
     auto cast = new CastOp(bias, kFloat32);
-    cast->flags_ |= OBJ_FLAG_EAGER;
     auto store = new NDStore(cast);
-    store->flags_ |= OBJ_FLAG_EAGER;
     auto load = new NDLoad(nullptr, store->shape_ref_, store->type_id_);
-    load->flags_ |= OBJ_FLAG_EAGER;
     cast->Normalize(ops);
     store->Normalize(ops);
     load->Normalize(ops);
@@ -705,9 +702,7 @@ class CubeOptimizer {
       return false;
     }
     auto load = new NDLoad(nullptr, dom_->shape_ref_, kFloat32);
-    load->flags_ |= OBJ_FLAG_EAGER;
     auto cast = new CastOp(load, dom_->type_id_);
-    cast->flags_ |= OBJ_FLAG_EAGER;
     size_t k_stride = dom_->tactics_.k_stride;
     auto split_num = CeilDiv(static_cast<size_t>(dom_->k_real_), k_stride);
     size_t k_tail = dom_->k_real_ % k_stride ? dom_->k_real_ % k_stride : k_stride;
@@ -740,16 +735,13 @@ class CubeOptimizer {
     NDObject *op = input;
     if (op->IsLoad()) {
       op = new CopyOp(op);
-      op->flags_ |= OBJ_FLAG_EAGER;
       op->Normalize(ops);
       ops.push_back(op);
     }
     auto pad = new NDPadStore(nullptr, op, align_shape);
-    pad->flags_ |= OBJ_FLAG_EAGER;
     pad->Normalize(ops);
     ops.push_back(pad);
     auto load = new NDLoad(nullptr, pad->shape_ref_, pad->type_id_);
-    load->flags_ |= OBJ_FLAG_EAGER;
     load->Normalize(ops);
     ops.push_back(load);
     input = load;

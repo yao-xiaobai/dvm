@@ -379,8 +379,8 @@ class NDObject {
     type_id_ = type_id;
     MESS(index_, 10);
     MESS(reuse_dep_, 200);
-    prop_id_ = -1; // debug
-    //MESS(prop_id_, 1);
+    prop_id_ = -1;  // debug
+    // MESS(prop_id_, 1);
   }
   NDObject(const NDObject &) = delete;
   NDObject &operator=(const NDObject &) = delete;
@@ -1069,9 +1069,8 @@ class CubeOp : public NDObject {
  protected:
   float CostFunc(vCubeOp *op, uint32_t m0, uint32_t n0);
   void Tile(vCubeOp *code);
-  void GetSwizzleConfig(vCubeOp *code);
-
-  void TileV2(vCubeOp *op);
+  void TileV1(vCubeOp *op);
+  void TileV2(vCubeOp *op, uint32_t swizzle_type);
 
   size_t offset_a_{0};
   size_t offset_b_{0};
