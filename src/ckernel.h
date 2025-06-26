@@ -75,9 +75,9 @@ class ShardKernel {
   std::vector<NDAccess *> ios_;
 };
 
-class ShardVector : public ShardKernel, public VectorKernel {
+class ShardVector : public ShardKernel, public VKernelS {
  public:
-  ShardVector(KernelType type) : ShardKernel(), VectorKernel(type) {}
+  ShardVector(KernelType type) : ShardKernel(), VKernelS(type) {}
   void ShardAppend(NDObject *obj) override;
   uint64_t ShardGen(int npart) override;
   uint64_t ShardGen(int rank_size, int npart) override;

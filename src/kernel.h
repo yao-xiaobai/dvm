@@ -25,76 +25,6 @@
 #include "pass.h"
 
 namespace dvm {
-class VectorKernel;
-class PropDomain {
- public:
-  PropDomain(std::vector<NDObject *> &objects) : objects_(objects) {}
-
-  void Normalize();
-  void FoldProp(PropRange &range);
-
-  NDObject *DomObject() const { return dom_; }
-
- protected:
-  std::vector<NDObject *> &objects_;
-  NDObject *dom_;
-};
-
-class RootDomain : public PropDomain {
- public:
-  RootDomain(std::vector<NDObject *> &objects) : PropDomain(objects) {}
-
-  void PrepareTiling(VectorKernel *kernel);
-
-  int64_t Tile(const TileParam tp, int64_t space) {
-    for (auto op : objects_) {
-      op->Tile(tp);
-    }
-    tile_size_ = tile_size_ / space * tp.tile;
-    tile_num_ *= tp.num;
-    return tile_size_;
-  }
-  int64_t TileLead(const TileParam tp, int64_t lead_align) {
-    for (auto op : objects_) {
-      op->Tile(tp);
-    }
-    tile_size_ = RoundUp<int64_t>(tp.tile, lead_align);
-    align_.space = tile_size_;
-    tile_num_ *= tp.num;
-    return tile_size_;
-  }
-  void Align(int depth, int64_t space) {
-    TileParam tp;
-    tp.start = 0;
-    tp.end = depth - 1;
-    tp.num = 1;
-    tp.tile = space;
-    tp.tail = 0;
-    for (auto op : objects_) {
-      op->Tile(tp);
-    }
-  }
-
-  void Shard(const ShardParam &sp) {
-    for (auto op : objects_) {
-      op->Shard(sp);
-    }
-    shard_ = &sp;
-  }
-  void ClearShard() { shard_ = nullptr; }
-
-  const DimArray &DimSpace() const { return dom_->nd_.dims(); }
-  int64_t TileNum() const { return tile_num_; }
-  int64_t TileSize() const { return tile_size_; }
-
-  PropRange align_;
-  const ShardParam *shard_{nullptr};
-
- private:
-  int64_t tile_size_;  // shape size of object tile size
-  int64_t tile_num_;   // current tile num. multiply by tile
-};
-
 class VKernel {
  public:
   VKernel(KernelType ktype) : ktype_(ktype) {}
@@ -119,73 +49,24 @@ class VKernel {
   std::string dump_str_;
 };
 
-class CodeGenHelper;
 class VectorKernel : public VKernel {
  public:
-  VectorKernel(KernelType ktype) : VKernel(ktype), root_dom_(objects_) {
+  VectorKernel(KernelType ktype) : VKernel(ktype) {
     MESS(max_type_, 100);
     MESS(min_type_, 200);
     MESS(visit_, reinterpret_cast<VisitCoder *>(100));
   }
-  virtual ~VectorKernel();
 
   void Dump(std::ostringstream &oss, const std::string &indent) override;
 
-  void SetTile(int start, int end, int64_t num, int64_t factor) {
-    tiles_.emplace_back(DimTile{start, end, num, factor});
-  }
-  int MaxType() const { return max_type_; }
-  int MinType() const { return min_type_; }
-  uint64_t LeadAlign() const { return lead_align_; }
-  inline uint64_t ReserveCodeSize() const {
-    auto res = objects_.size() * V_INSN_SIZE_MAX;
-    if (comm_op_) {
-      res += comm_op_->CodeReserve();
-    }
-    return (res + 511ul) & ~511ul;  // 512B align
-  }
-
-  virtual void Optimize();
-  void BuildDomain() {
-    root_dom_.Normalize();
-    int op_index = 0;
-    for (auto op : objects_) {  // clear status
-      op->Clear(op_index++);
-    }
-    block_align_ = SIMD_BLOCK_SIZE / ITEM_SIZE[min_type_];
-    visit_ = nullptr;
-  }
-  bool Normalize(bool static_init = true, bool broker_norm = true) {
-    if (static_init && static_ops_.empty()) {
-      StaticInit(build_ops_);
-    }
-    if (broker_norm && broker_num_ == -1) {
-      BrokerInit(build_ops_);
-    }
-    for (auto op : build_ops_) {
-      op->Normalize(objects_);
-      objects_.emplace_back(op);
-    }
-    return !broker_norm || BrokerAffine();
-  }
-
-  int Analyze();
-
-  void StaticInit(const std::vector<NDObject *> &objects);
-  void BrokerInit(const std::vector<NDObject *> &objects);
-  bool BrokerAffine();
-  uint64_t BrokerCodeGen(VKernel **hold_kernel);
-
-  uint32_t CompactBlockDim(uint64_t core_limit) {
-    auto tile_per_block = (tile_num_ + core_limit - 1) / core_limit;
-    return (tile_num_ + tile_per_block - 1) / tile_per_block;
-  }
+  void BuildDomain();
+  void PrepareTiling();
 
   uint8_t *DoCodeGen(uint64_t core_limit, uint8_t *code_ptr, uint64_t code_reserve);
   uint64_t DoCodeGen(uint64_t core_limit) {
     auto code_reserve = ReserveCodeSize();
     code_.Alloc(code_reserve + code_.HeadSize());
-    root_dom_.PrepareTiling(this);
+    PrepareTiling();
     auto code_end = DoCodeGen(core_limit, code_.data_ + code_.HeadSize(), code_reserve);
     code_.data_size_ = code_end - code_.data_;
     if (auto visit = GetVisitor<RedVisitCoder>(); visit != nullptr) {
@@ -196,6 +77,36 @@ class VectorKernel : public VKernel {
     code_.block_dim_ = CompactBlockDim(core_limit);
     code_.UpdateV(tile_num_);
     return 0;
+  }
+
+  void Shard(const ShardParam &sp) {
+    for (auto op : objects_) {
+      op->Shard(sp);
+    }
+    shard_ = &sp;
+  }
+  void ClearShard() { shard_ = nullptr; }
+
+  void SetTile(int start, int end, int64_t num, int64_t factor) {
+    tiles_.emplace_back(DimTile{start, end, num, factor});
+  }
+
+  int MaxType() const { return max_type_; }
+  int MinType() const { return min_type_; }
+  uint64_t LeadAlign() const { return lead_align_; }
+  const DimArray &DimSpace() const { return dom_->nd_.dims(); }
+
+  uint64_t ReserveCodeSize() const {
+    auto res = objects_.size() * V_INSN_SIZE_MAX;
+    if (comm_op_) {
+      res += comm_op_->CodeReserve();
+    }
+    return (res + 511ul) & ~511ul;  // 512B align
+  }
+
+  uint32_t CompactBlockDim(uint64_t core_limit) {
+    auto tile_per_block = (tile_num_ + core_limit - 1) / core_limit;
+    return (tile_num_ + tile_per_block - 1) / tile_per_block;
   }
 
   NDAccess *FindInplaceStore(NDAccess *load, const std::function<bool(NDAccess *)> &check) const;
@@ -213,11 +124,14 @@ class VectorKernel : public VKernel {
   }
 
   std::vector<NDObject *> objects_;
-  std::vector<NDObject *> build_ops_;
   CommOp *comm_op_{nullptr};
-  RootDomain root_dom_;
 
-  uint64_t tile_num_{0};
+  int64_t tile_num_{0};
+  int64_t tile_size_;  // shape size of object tile size
+  PropRange align_;
+  NDObject *dom_;
+  const ShardParam *shard_{nullptr};
+
   VisitCoder *visit_;
 
   union {
@@ -228,11 +142,33 @@ class VectorKernel : public VKernel {
   int backward_event_num_;
 
  protected:
+  int Analyze();
+  void ShapeTiling(int64_t size_limit, int64_t core_limit);
+  int64_t BodyTiling(int64_t tile_size, int64_t size_limit, int64_t core_limit, const PropRange &range, TileParam &tp);
+  void LeadTiling(int64_t tile_size, int64_t size_limit, int64_t core_limit, TileParam &tp);
+
+  void TileProp(const TileParam tp) {
+    for (auto op : objects_) {
+      op->Tile(tp);
+    }
+  }
+
+  int64_t Tile(const TileParam tp, int64_t space) {
+    TileProp(tp);
+    tile_size_ = tile_size_ / space * tp.tile;
+    tile_num_ *= tp.num;
+    return tile_size_;
+  }
+  int64_t TileLead(const TileParam tp, int64_t lead_align) {
+    TileProp(tp);
+    tile_size_ = RoundUp<int64_t>(tp.tile, lead_align);
+    align_.space = tile_size_;
+    tile_num_ *= tp.num;
+    return tile_size_;
+  }
+
   int max_type_;
   int min_type_;
-
-  int broker_num_{-1};
-  int last_broker_;
 
   std::vector<NDObject *> static_ops_;
 
@@ -243,36 +179,55 @@ class VectorKernel : public VKernel {
     int64_t factor;
   };
   std::vector<DimTile> tiles_;
-  friend CodeGenHelper;
+  friend class CodeGenHelper;
 };
 
 class VKernelS : public VectorKernel {
  public:
-  VKernelS() : VectorKernel(KernelType::kStaticShape) {}
+  VKernelS(KernelType ktype = KernelType::kStaticShape) : VectorKernel(ktype) {}
   ~VKernelS() override;
   void Append(NDObject *obj) override;
   uint64_t CodeGen() override;
-  void Optimize() override;
+  void Dump(std::ostringstream &oss, const std::string &indent) override;
+
+  virtual bool NormBuild();
+
+  bool Normalize(bool static_init, bool broker_norm) {
+    if (static_init && static_ops_.empty()) {
+      StaticInit(build_ops_);
+    }
+    if (broker_norm && broker_num_ == -1) {
+      BrokerInit();
+    }
+    for (auto op : build_ops_) {
+      op->Normalize(objects_);
+      objects_.emplace_back(op);
+    }
+    return !broker_norm || BrokerAffine();
+  }
+
+  void StaticInit(const std::vector<NDObject *> &objects);
+  void BrokerInit();
+  bool BrokerAffine();
+  uint64_t BrokerCodeGen(VKernel **hold_kernel);
+
+  std::vector<NDObject *> build_ops_;
 
  private:
+  int broker_num_{-1};
+  int last_broker_;
   VKernel *stage_kernel_{nullptr};
 };
 
-class VKernelD : public VectorKernel {
+class VKernelD : public VKernelS {
  public:
-  VKernelD() : VectorKernel(KernelType::kDynShape) {}
-  ~VKernelD() override;
-  void Append(NDObject *obj) override;
-  uint64_t CodeGen() override;
+  VKernelD() : VKernelS(KernelType::kDynShape) {}
+  bool NormBuild() override;
 
   void Recover() {
     code_.Clear();
     objects_.clear();
   }
-
- private:
-  GraphTracker tracker_;
-  VKernel *stage_kernel_{nullptr};
 };
 
 class IsolateWrapVP;

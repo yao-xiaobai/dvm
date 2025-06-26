@@ -110,7 +110,7 @@ void MixKernel::Release() {
     return;
   }
   auto current_kernel = static_cast<MixKernel *>(static_cast<StagesKernel *>(stage_kernel_->GetImpl())->Current());
-  VectorKernel *target_post_fusion = current_kernel->post_fusion_;
+  auto target_post_fusion = current_kernel->post_fusion_;
   if (post_fusion_) {
     std::unordered_set<NDObject *> post_ops_set(post_fusion_->build_ops_.begin(), post_fusion_->build_ops_.end());
     for (auto &obj : target_post_fusion->build_ops_) {
@@ -293,8 +293,13 @@ uint64_t MixKernel::AlignCodeGen() {
   size_t head_reserve = code_.HeadSize() + sizeof(vCubeOp);
   size_t post_reserve = 0;
   if (post_fusion_) {
-    post_fusion_->Normalize();
-    post_reserve = post_fusion_->ReserveCodeSize();
+    if (auto comm = post_fusion_->comm_op_) {
+      comm->mix_ = true;
+      if (comm->lhs_ == sload_) {
+        comm->SetCubeOp(cube_op_);
+      }
+    }
+    if (!post_fusion_->NormBuild()) DvmException("MixKernel broker affine failed");
     if (cube_op_->batch_fold_) {
       PropRange range;
       range.base = sload_->nd_.size() - 1;
@@ -305,8 +310,21 @@ uint64_t MixKernel::AlignCodeGen() {
       }
       if (range.depth < range.base) {
         cube_op_->batch_fold_ = false;
+      } else {
+        for (auto op : post_fusion_->objects_) {
+          if (auto ndd = op->Ndd(); ndd != nullptr) {
+            auto &dims = ndd->dims;
+            if (dims.size() <= 2) continue;
+            for (size_t i = 2; i < dims.size(); ++i) {
+              dims[1] *= dims[i];
+            }
+            dims.resize(2);
+          }
+          op->DimChanged();
+        }
       }
     }
+    post_reserve = post_fusion_->ReserveCodeSize();
   }
   code_.Alloc(head_reserve + post_reserve);
   vCubeOp *cube_code = reinterpret_cast<vCubeOp *>(code_.data_ + code_.HeadSize());
@@ -326,27 +344,6 @@ uint64_t MixKernel::AlignCodeGen() {
     code_.UpdateC();
     return 0;
   }
-  if (cube_op_->batch_fold_) {
-    for (auto op : post_fusion_->objects_) {
-      if (auto ndd = op->Ndd(); ndd != nullptr) {
-        auto &dims = ndd->dims;
-        if (dims.size() <= 2) continue;
-        for (size_t i = 2; i < dims.size(); ++i) {
-          dims[1] *= dims[i];
-        }
-        dims.resize(2);
-      }
-      op->DimChanged();
-    }
-  }
-  if (auto comm = post_fusion_->comm_op_) {
-    comm->mix_ = true;
-    if (comm->lhs_ == sload_) {
-      comm->SetCubeOp(cube_op_);
-    }
-  }
-  post_fusion_->Optimize();
-  post_fusion_->BuildDomain();
   uint64_t ws_size = sizeof(vMixGroupMsg) * code_.block_dim_;
   gm_pos_.reloc_ = &cube_code->gm_pos;
   code_.BindWorkspace(gm_pos_, 0);
@@ -384,8 +381,8 @@ uint64_t MixKernel::AlignCodeGen() {
   shard.tail[1] = cube_op_->m_real_ % cube_op_->m0_;
   shard.stride[0] = cube_op_->n_real_;
   shard.stride[1] = cube_op_->n_real_ * cube_op_->m_real_;
-  post_fusion_->root_dom_.Shard(shard);
-  post_fusion_->root_dom_.PrepareTiling(post_fusion_);
+  post_fusion_->Shard(shard);
+  post_fusion_->PrepareTiling();
   MixVisitCoder visit;
   post_fusion_->AddVisitor(&visit);
   auto code_end = post_fusion_->DoCodeGen(2, code_.data_ + head_reserve, post_reserve);
@@ -827,12 +824,12 @@ class EagerVector : public VectorKernel {
     shard.tail[1] = mm->m_real_ % mm->m0_;
     shard.stride[0] = mm->n_real_;
     shard.stride[1] = mm->n_real_ * mm->m_real_;
-    root_dom_.Shard(shard);
-    root_dom_.PrepareTiling(this);
+    Shard(shard);
+    PrepareTiling();
     MixVisitCoder visit;
     AddVisitor(&visit);
     auto code_end = DoCodeGen(2, code_.data_ + head_reserve, post_reserve);
-    root_dom_.ClearShard();
+    ClearShard();
     uint64_t subtile_0 = (tile_num_ + 1) / 2;
     uint64_t subtile_1 = tile_num_ - subtile_0;
     cube_code->flags |= V_CUBE_FLAG_GROUP_SET;
@@ -850,8 +847,8 @@ class EagerVector : public VectorKernel {
     if (other_num == 0) {
       return DoCodeGen(core_total);
     }
-    root_dom_.PrepareTiling(this);
-    auto GetWorkLoad = [](EagerVector *k) -> uint64_t { return k->root_dom_.TileSize() * k->objects_.size(); };
+    PrepareTiling();
+    auto GetWorkLoad = [](EagerVector *k) -> uint64_t { return k->tile_size_ * k->objects_.size(); };
     uint64_t child_offset = Code::HeadSize() + RoundUp(core_total * sizeof(uint64_t), 32ul);
     uint64_t code_reserve = child_offset + RoundUp(ReserveCodeSize(), 32ul);
     uint64_t prim_load = GetWorkLoad(this);
@@ -860,7 +857,7 @@ class EagerVector : public VectorKernel {
     for (int i = 0; i < other_num; ++i) {
       auto k = others[i];
       k->BuildDomain();
-      k->root_dom_.PrepareTiling(k);
+      k->PrepareTiling();
       other_loads[i] = GetWorkLoad(k);
       total_load += other_loads[i];
       code_reserve += RoundUp(k->ReserveCodeSize(), 32ul);

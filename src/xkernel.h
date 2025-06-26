@@ -41,7 +41,7 @@ class MixKernel : public VKernel {
   uint64_t AlignCodeGen();
   uint64_t BiasBF16CodeGen();
 
-  VectorKernel *post_fusion_{nullptr};
+  VKernelS *post_fusion_{nullptr};
   CubeOp *cube_op_{nullptr};
   NDAccess *sload_{nullptr};
 

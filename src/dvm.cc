@@ -782,7 +782,7 @@ void Kernel::Infer() {
     return;
   }
   auto dyn_kernel = static_cast<VKernelD *>(kernel_);
-  dyn_kernel->Normalize();
+  dyn_kernel->Normalize(false, false);
 }
 
 int Kernel::Launch(void *workspace, void *stream) {

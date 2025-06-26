@@ -515,7 +515,7 @@ int NDLoad::Emit(VectorKernel &k) {
   int64_t lead_align = ndd_.lead_stride();
   int64_t lead_dim = ndd_.lead_dim();
   uint64_t src_tile_stride_ = ndd_.stride_back() / lead_align * lead_dim;
-  if (auto shard = k.root_dom_.shard_) {
+  if (auto shard = k.shard_) {
     constexpr int SHARD_M = 1;
     constexpr int SHARD_N = 0;
     if (flags_ & OBJ_FLAG_LOAD_PINGPONG) {
@@ -897,7 +897,7 @@ int NDStore::Emit(VectorKernel &k) {
     addr_.Update(insn_ + vStoreAG::RELOC_OFFSET);
     return vStoreAG::Encode(insn_, V_STORE_AG, op);
   }
-  if (k.root_dom_.shard_) {
+  if (k.shard_) {
     vSStore op;
     op.gm = addr_.gm;
     op.xn = lhs_->xbuf_;
@@ -2047,7 +2047,7 @@ static bool GenTileVisit(VectorKernel &k, const DimArray &round_tile, RedVisitCo
   if (round_depth == 0) {
     return false;
   }
-  uint64_t core_limit = k.code_.block_dim_;
+  uint32_t core_limit = k.code_.block_dim_;
   if (round_depth == 1) {
     auto v = reinterpret_cast<vVisitRed1 *>(coder.code_);
     uint64_t r1 = round_tile[0];
@@ -2056,7 +2056,7 @@ static bool GenTileVisit(VectorKernel &k, const DimArray &round_tile, RedVisitCo
     v->e = (k.tile_num_ / r1) << 32;
     coder.code_size_ = sizeof(vVisitRed1);
     coder.visit_id_ = V_VISIT_RED_1;
-    coder.block_num_ = std::min(core_limit, k.tile_num_);
+    coder.block_num_ = std::min<uint32_t>(core_limit, k.tile_num_);
   } else if (round_depth == 2) {
     auto v = reinterpret_cast<vVisitRed2 *>(coder.code_);
     uint64_t r1 = round_tile[0];
@@ -2066,7 +2066,7 @@ static bool GenTileVisit(VectorKernel &k, const DimArray &round_tile, RedVisitCo
     v->e1_r1 = e1 << 32 | r1;
     coder.code_size_ = sizeof(vVisitRed2);
     coder.visit_id_ = V_VISIT_RED_2;
-    coder.block_num_ = std::min(core_limit, k.tile_num_);
+    coder.block_num_ = std::min<uint32_t>(core_limit, k.tile_num_);
   } else if (round_depth == 3) {
     auto v = reinterpret_cast<vVisitRed3 *>(coder.code_);
     uint64_t r1 = round_tile[0];
@@ -2078,7 +2078,7 @@ static bool GenTileVisit(VectorKernel &k, const DimArray &round_tile, RedVisitCo
     v->r1 = r1;
     coder.code_size_ = sizeof(vVisitRed3);
     coder.visit_id_ = V_VISIT_RED_3;
-    coder.block_num_ = std::min(core_limit, k.tile_num_ / r2);
+    coder.block_num_ = std::min<uint32_t>(core_limit, k.tile_num_ / r2);
   } else {
     ASSERT(round_depth == 4);
     auto v = reinterpret_cast<vVisitRed4 *>(coder.code_);
@@ -2092,7 +2092,7 @@ static bool GenTileVisit(VectorKernel &k, const DimArray &round_tile, RedVisitCo
     v->e2_r2 = e2 << 32 | r2;
     coder.code_size_ = sizeof(vVisitRed4);
     coder.visit_id_ = V_VISIT_RED_4;
-    coder.block_num_ = std::min(core_limit, k.tile_num_ / r2);
+    coder.block_num_ = std::min<uint32_t>(core_limit, k.tile_num_ / r2);
   }
   return true;
 }

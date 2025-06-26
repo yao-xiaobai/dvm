@@ -30,7 +30,7 @@ class CodeGenHelper {
     int sync_idx{-1};
   };
 
-  CodeGenHelper(VectorKernel &kernel) : kernel_(kernel) {}
+  CodeGenHelper(VectorKernel &kernel, uint32_t xbuf_size) : xbuf_size_(xbuf_size), kernel_(kernel) {}
   uint8_t *Generate(uint8_t *code_begin, uint64_t code_reserve) {
     uint64_t *code_ptr = reinterpret_cast<uint64_t *>(code_begin);
     static_xbuf_ = code_reserve;
@@ -42,8 +42,7 @@ class CodeGenHelper {
         static_cast<NDMultiLoad *>(op)->xbuf_size_ = xbuf_size_;
       }
     }
-    if (kernel_.comm_op_) {
-      auto comm = kernel_.comm_op_;
+    if (auto comm = kernel_.comm_op_) {
       for (size_t i = 0; i < comm->XbufReserve(); ++i) {
         comm->xbufs_.push_back(static_xbuf_);
         static_xbuf_ += xbuf_size_;
@@ -205,7 +204,7 @@ class CodeGenHelper {
           if (alloc_event(sv_event, event)) {
             *(op->tail_insn_) |= 1ul << V_M_HEAD_SET_FLAG_OFFSET | event << V_M_HEAD_SET_EVENT_OFFSET;
           } else {
-            auto to_sync = kernel_.objects_[sv_event.sync_idx]->insn_;
+            auto to_sync = objects[sv_event.sync_idx]->insn_;
             *to_sync &= ~(0x1ul << V_HEAD_BACK_WAIT_OFFSET);
           }
           *(simd->insn_) |= 1ul << V_HEAD_BACK_WAIT_OFFSET | event << V_HEAD_B_WAIT_EVENT_OFFSET;
@@ -228,7 +227,7 @@ class CodeGenHelper {
           if (alloc_event(vl_event, event)) {
             *(op->tail_insn_) |= 1ul << V_HEAD_BACK_SET_OFFSET | event << V_HEAD_B_SET_EVENT_OFFSET;
           } else {
-            auto to_sync = kernel_.objects_[vl_event.sync_idx]->insn_;
+            auto to_sync = objects[vl_event.sync_idx]->insn_;
             *to_sync &= ~(0x1ul << V_M_HEAD_WAIT_FLAG_OFFSET);
           }
           *(load->insn_) |= 1ul << V_M_HEAD_WAIT_FLAG_OFFSET | event << V_M_HEAD_WAIT_EVENT_OFFSET;
@@ -365,19 +364,19 @@ class CodeGenHelper {
     return false;
   }
 
-  uint32_t xbuf_size_{0};
-  uint64_t static_xbuf_{0};
+  uint64_t static_xbuf_;
   std::queue<std::pair<uint64_t, NDObject *>> free_xbuf_;
+
+  uint32_t xbuf_size_;
 
   int vector_vector_sync = 0;
   EventManager lv_event_;
   EventManager vs_event_;
 
   VectorKernel &kernel_;
-  friend VectorKernel;
 };
 
-void PropDomain::Normalize() {
+void VectorKernel::BuildDomain() {
   dom_ = nullptr;
   auto select_dom = [this](NDObject *cand) -> bool {
     auto &dom_nd = dom_->nd_;
@@ -421,30 +420,19 @@ void PropDomain::Normalize() {
   }
   ASSERT(dom_ != nullptr);
   auto nd_size = std::max(dom_->nd_.size(), 1ul);
+  int op_index = 0;
   for (auto op : objects_) {
     // Make rank of all ops equal by broadcast to (..., 1, 1, .., 1)
     if (auto ndd = op->Ndd(); ndd != nullptr && ndd->dims.size() < nd_size) {
       ndd->dims.resize(nd_size, 1);
     }
+    op->Clear(op_index++);
   }
+  block_align_ = SIMD_BLOCK_SIZE / ITEM_SIZE[min_type_];
+  visit_ = nullptr;
 }
 
-void PropDomain::FoldProp(PropRange &range) {
-  range.affine = PropRange::ELEMWISE;
-  int old_depth = range.depth;
-  for (auto op : objects_) {
-    op->FoldProp(range);
-  }
-  if (range.depth < old_depth || range.space == -1) {
-    int64_t space = dom_->nd_[range.base];
-    for (int i = 1; i < range.depth; ++i) {
-      space *= dom_->nd_[range.base - i];
-    }
-    range.space = space;
-  }
-}
-
-void RootDomain::PrepareTiling(VectorKernel *kernel) {
+void VectorKernel::PrepareTiling() {
   tile_num_ = 1;
   auto &nd = dom_->nd_;
   align_.base = 0;
@@ -459,207 +447,208 @@ void RootDomain::PrepareTiling(VectorKernel *kernel) {
     tile_size_ *= nd[i];
   }
   align_.space = tile_size_;
-  tile_size_ = RoundUp<int64_t>(tile_size_, kernel->block_align_);
+  tile_size_ = RoundUp<int64_t>(tile_size_, block_align_);
   for (size_t i = align_.depth; i < nd.size(); ++i) {
     tile_size_ *= nd[i];
   }
 }
 
-class ShapeTiling {
- public:
-  ShapeTiling(VectorKernel *kernel, RootDomain &prim_dom, int64_t core_limit)
-      : kernel_(kernel), prim_dom_(prim_dom), core_limit_(core_limit) {}
-  ~ShapeTiling() = default;
-  void Run(int64_t tile_size_limit) {
-    tile_size_limit_ = tile_size_limit;
-    int align_depth = prim_dom_.align_.depth;
-    PropRange fold;
-    fold.base = prim_dom_.DimSpace().size() - 1;
-    int64_t tile_size = prim_dom_.TileSize();
-    TileParam tp;
-    do {
-      if (fold.base + 1 > align_depth) {
-        if (prim_dom_.shard_ && fold.base > prim_dom_.shard_->base) {
-          int partial_end = prim_dom_.shard_->base + ShardParam::PARTIAL_SIZE;
-          fold.depth = fold.base >= partial_end ? fold.base - partial_end + 2 : 1;
-          fold.space = prim_dom_.DimSpace()[fold.base + 1 - fold.depth];
-        } else {
-          fold.space = -1;
-          fold.depth = fold.base + 1;
-          prim_dom_.FoldProp(fold);
-        }
-        tp.start = fold.base + 1 - fold.depth;
-        ASSERT(tp.start > 0);
-        if (tp.start < align_depth) {  // axis of 1
-          tp.start = align_depth;
-        }
-        if (fold.space > 1) {
-          tp.end = fold.base;
-          tile_size = BodyTile(tile_size, fold, tp);
-        }
-        fold.base = tp.start - 1;
+void VectorKernel::ShapeTiling(int64_t size_limit, int64_t core_limit) {
+  int align_depth = align_.depth;
+  PropRange fold;
+  fold.base = DimSpace().size() - 1;
+  int64_t tile_size = tile_size_;
+  TileParam tp;
+  do {
+    if (fold.base + 1 > align_depth) {
+      if (shard_ && fold.base > shard_->base) {
+        int partial_end = shard_->base + ShardParam::PARTIAL_SIZE;
+        fold.depth = fold.base >= partial_end ? fold.base - partial_end + 2 : 1;
+        fold.space = DimSpace()[fold.base + 1 - fold.depth];
       } else {
-        tp.start = 0;
-        tp.end = fold.base;
-        LeadTile(tile_size, prim_dom_.align_, tp);
-        return;
-      }
-    } while (tile_size > tile_size_limit_ || (tp.num > 1 && tp.num == fold.space));
-    if (align_depth > 1) {
-      prim_dom_.Align(align_depth, prim_dom_.align_.space);
-    }
-  }
-
- protected:
-  int64_t GetDivision(int64_t val, int64_t min) {
-    int64_t div = min;
-    int64_t factor = val / div;
-    while (div <= factor) {
-      if (div * factor == val) {
-        return div;
-      }
-      div++;
-      factor = val / div;
-    }
-    while (div <= val) {
-      div = val / (val / div);
-      if (val % div == 0) {
-        return div;
-      }
-      div++;
-    }
-    ASSERT(0);
-    return -1;
-  }
-  int64_t CostMeasure(int64_t factor, int64_t tile_num) { return CeilDiv(tile_num, core_limit_) * (factor + 2); }
-  int64_t BodyTile(int64_t tile_size, const PropRange &range, TileParam &tp) {
-    // ceil(a/b) <= c --> b >= ceil(a/(c+1))+1
-    // floor(a/b) = ceil((a-1)/b)  <= c-1 --> b >= ceil((a-1)/(c-1 + 1))+1
-    // floor(a/b) <= c --> b >= floor(a/c)
-    // floor(tile_size_/tile_num) <= tile_size_limit_ --> tile_num >= floor(tile_size_/tile_size_limit_)
-    // (tile_size / space) * floor(space /tile_num) <= tile_size_limit_) --> tile_num >= floor(space/max_factor)
-    // EQUAL TO:
-    //  int64_t tile_num = (space + max_factor - 1) / max_factor;
-    //  while (tile_num < space && ((space + tile_num - 1) / tile_num) > max_factor) {
-    //    tile_num++;
-    //  }
-    int64_t space = range.space;
-    int64_t init_tile_num;
-    if (tile_size > tile_size_limit_) {
-      int64_t max_factor = tile_size_limit_ / (tile_size / space);
-      if (max_factor <= 1) {
-        tp.num = space;
-        tp.tile = 1;
-        tp.tail = 0;
-        return prim_dom_.Tile(tp, space);
-      }
-      init_tile_num = std::max(CeilDiv(space, max_factor), CeilDiv(tile_size_limit_, tile_size));
-    } else {
-      init_tile_num = 1;
-    }
-    if (prim_dom_.TileNum() > 1) {  // avoid tile range pad
-      tp.num = GetDivision(space, init_tile_num);
-      tp.tile = space / tp.num;
-      if (tp.num < space && range.affine < PropRange::REDUCE) {
-        int64_t tile_num_base = prim_dom_.TileNum();
-        int64_t cost = CostMeasure(tp.tile, tp.num * tile_num_base);
-        int64_t div_tile = tp.num;
-        while (div_tile < space) {
-          div_tile = GetDivision(space, div_tile + 1);
-          int64_t factor = space / div_tile;
-          int64_t div_cost = CostMeasure(factor, div_tile * tile_num_base);
-          if (div_cost >= cost) break;
-          cost = div_cost;
-          tp.num = div_tile;
-          tp.tile = factor;
+        fold.depth = fold.base + 1;
+        fold.affine = PropRange::ELEMWISE;
+        for (auto op : objects_) {
+          op->FoldProp(fold);
+        }
+        fold.space = dom_->nd_[fold.base];
+        for (int i = 1; i < fold.depth; ++i) {
+          fold.space *= dom_->nd_[fold.base - i];
         }
       }
-      tp.tail = 0;
+      tp.start = fold.base + 1 - fold.depth;
+      ASSERT(tp.start > 0);
+      if (tp.start < align_depth) {  // axis of 1
+        tp.start = align_depth;
+      }
+      if (fold.space > 1) {
+        tp.end = fold.base;
+        tile_size = BodyTiling(tile_size, size_limit, core_limit, fold, tp);
+      }
+      fold.base = tp.start - 1;
     } else {
-      int64_t factor = CeilDiv(space, init_tile_num);
-      tp.num = init_tile_num;
-      tp.tile = factor;
-      int64_t best_cost = CostMeasure(factor, init_tile_num);
-      int64_t start_num = init_tile_num + 1;
-      while (factor > 1) {
-        int64_t align_tile = RoundUp(start_num, core_limit_);
-        start_num = align_tile + core_limit_;
-        int64_t align_factor = CeilDiv(space, align_tile);
-        if (align_factor >= factor) continue;
+      tp.start = 0;
+      tp.end = fold.base;
+      LeadTiling(tile_size, size_limit, core_limit, tp);
+      return;
+    }
+  } while (tile_size > size_limit || (tp.num > 1 && tp.num == fold.space));
+  if (align_depth > 1) {
+    TileParam tp;
+    tp.start = 0;
+    tp.end = align_depth - 1;
+    tp.num = 1;
+    tp.tile = align_.space;
+    tp.tail = 0;
+    TileProp(tp);
+  }
+}
+
+static int64_t GetDivision(int64_t val, int64_t min) {
+  int64_t div = min;
+  int64_t factor = val / div;
+  while (div <= factor) {
+    if (div * factor == val) {
+      return div;
+    }
+    div++;
+    factor = val / div;
+  }
+  while (div <= val) {
+    div = val / (val / div);
+    if (val % div == 0) {
+      return div;
+    }
+    div++;
+  }
+  ASSERT(0);
+  return -1;
+}
+
+int64_t VectorKernel::BodyTiling(int64_t tile_size, int64_t size_limit, int64_t core_limit, const PropRange &range, TileParam &tp) {
+  auto cost_measure = [core_limit](int64_t factor, int64_t tile_num) -> int64_t {
+    return CeilDiv(tile_num, core_limit) * (factor + 2);
+  };
+  // ceil(a/b) <= c --> b >= ceil(a/(c+1))+1
+  // floor(a/b) = ceil((a-1)/b)  <= c-1 --> b >= ceil((a-1)/(c-1 + 1))+1
+  // floor(a/b) <= c --> b >= floor(a/c)
+  // floor(tile_size_/tile_num) <= tile_size_limit_ --> tile_num >= floor(tile_size_/tile_size_limit_)
+  // (tile_size / space) * floor(space /tile_num) <= tile_size_limit_) --> tile_num >= floor(space/max_factor)
+  // EQUAL TO:
+  //  int64_t tile_num = (space + max_factor - 1) / max_factor;
+  //  while (tile_num < space && ((space + tile_num - 1) / tile_num) > max_factor) {
+  //    tile_num++;
+  //  }
+  int64_t space = range.space;
+  int64_t init_tile_num;
+  if (tile_size > size_limit) {
+    int64_t max_factor = size_limit / (tile_size / space);
+    if (max_factor <= 1) {
+      tp.num = space;
+      tp.tile = 1;
+      tp.tail = 0;
+      return Tile(tp, space);
+    }
+    init_tile_num = std::max(CeilDiv(space, max_factor), CeilDiv(size_limit, tile_size));
+  } else {
+    init_tile_num = 1;
+  }
+  if (tile_num_ > 1) {  // avoid tile range pad
+    tp.num = GetDivision(space, init_tile_num);
+    tp.tile = space / tp.num;
+    if (tp.num < space && range.affine < PropRange::REDUCE) {
+      int64_t tile_num_base = tile_num_;
+      int64_t cost = cost_measure(tp.tile, tp.num * tile_num_base);
+      int64_t div_tile = tp.num;
+      while (div_tile < space) {
+        div_tile = GetDivision(space, div_tile + 1);
+        int64_t factor = space / div_tile;
+        int64_t div_cost = cost_measure(factor, div_tile * tile_num_base);
+        if (div_cost >= cost) break;
+        cost = div_cost;
+        tp.num = div_tile;
+        tp.tile = factor;
+      }
+    }
+    tp.tail = 0;
+  } else {
+    int64_t factor = CeilDiv(space, init_tile_num);
+    tp.num = init_tile_num;
+    tp.tile = factor;
+    int64_t best_cost = cost_measure(factor, init_tile_num);
+    int64_t start_num = init_tile_num + 1;
+    while (factor > 1) {
+      int64_t align_tile = RoundUp(start_num, core_limit);
+      start_num = align_tile + core_limit;
+      int64_t align_factor = CeilDiv(space, align_tile);
+      if (align_factor >= factor) continue;
+      factor = align_factor;
+      int64_t t_num = CeilDiv(space, factor);
+      int64_t cost = cost_measure(factor, t_num);
+      if (cost < best_cost) {
+        best_cost = cost;
+        tp.num = t_num;
+        tp.tile = factor;
+      }
+      if (align_tile > core_limit * 4) break;
+    }
+    tp.tail = space % tp.tile;
+  }
+  return tp.num > 1 ? Tile(tp, space) : tile_size;
+}
+
+void VectorKernel::LeadTiling(int64_t tile_size, int64_t size_limit, int64_t core_limit, TileParam &tp) {
+  auto cost_measure = [this, core_limit](int64_t block_num, int64_t tile_num) -> int64_t {
+    int64_t core_tile = CeilDiv(tile_num * tile_num_, core_limit);
+    return core_tile * (CeilDiv(block_num, 8L) + 2);
+  };
+  int64_t block_size = block_align_;
+  int64_t space = align_.space;
+  if (tile_num_ > 1) {  // avoid tile range pad
+    tp.num = GetDivision(space, CeilDiv(tile_size, size_limit));
+    tp.tile = space / tp.num;
+    if (tp.num < space && align_.affine < PropRange::REDUCE) {
+      int64_t best_cost = cost_measure(CeilDiv(tp.tile, block_size), tp.num);
+      int64_t div_tile = tp.num;
+      while (div_tile < space) {
+        div_tile = GetDivision(space, div_tile + 1);
+        int64_t factor = space / div_tile;
+        int64_t cost = cost_measure(CeilDiv(factor, block_size), div_tile);
+        if (cost >= best_cost) break;
+        best_cost = cost;
+        tp.num = div_tile;
+        tp.tile = factor;
+      }
+    }
+    tp.tail = 0;
+  } else {
+    constexpr int64_t min_factor = 512L;
+    int64_t align_width = space > min_factor ? block_size : space;
+    auto factor = RoundDown(std::min(space, size_limit), align_width);
+    auto tile_num = CeilDiv(space, factor);
+    auto best_cost = cost_measure(factor / block_size, tile_num);
+    tp.num = tile_num;
+    tp.tile = factor;
+    auto align_num = RoundUp(tile_num + 1, core_limit);
+    while (align_num < core_limit * 5) {
+      auto factor_min = CeilDiv(space, align_num);
+      if (auto align_factor = RoundUp(factor_min, align_width); align_factor < factor) {
+        if (align_factor < min_factor) break;
         factor = align_factor;
-        int64_t t_num = CeilDiv(space, factor);
-        int64_t cost = CostMeasure(factor, t_num);
+        tile_num = CeilDiv(space, factor);
+        auto cost = cost_measure(factor / block_size, tile_num);
         if (cost < best_cost) {
           best_cost = cost;
-          tp.num = t_num;
-          tp.tile = factor;
-        }
-        if (align_tile > core_limit_ * 4) break;
-      }
-      tp.tail = space % tp.tile;
-    }
-    return tp.num > 1 ? prim_dom_.Tile(tp, space) : tile_size;
-  }
-
-  int64_t CostMeasure2(int64_t block_num, int64_t tile_num) {
-    int64_t core_tile = CeilDiv(tile_num * prim_dom_.TileNum(), core_limit_);
-    return core_tile * (CeilDiv(block_num, 8L) + 2);
-  }
-
-  void LeadTile(int64_t tile_size, const PropRange &range, TileParam &tp) {
-    int64_t block_size = kernel_->block_align_;
-    int64_t space = range.space;
-    if (prim_dom_.TileNum() > 1) {  // avoid tile range pad
-      tp.num = GetDivision(space, CeilDiv(tile_size, tile_size_limit_));
-      tp.tile = space / tp.num;
-      if (tp.num < space && range.affine < PropRange::REDUCE) {
-        int64_t best_cost = CostMeasure2(CeilDiv(tp.tile, block_size), tp.num);
-        int64_t div_tile = tp.num;
-        while (div_tile < space) {
-          div_tile = GetDivision(space, div_tile + 1);
-          int64_t factor = space / div_tile;
-          int64_t cost = CostMeasure2(CeilDiv(factor, block_size), div_tile);
-          if (cost >= best_cost) break;
-          best_cost = cost;
-          tp.num = div_tile;
+          tp.num = tile_num;
           tp.tile = factor;
         }
       }
-      tp.tail = 0;
-    } else {
-      constexpr int64_t min_factor = 512L;
-      int64_t align_width = space > min_factor ? block_size : space;
-      auto factor = RoundDown(std::min(space, tile_size_limit_), align_width);
-      auto tile_num = CeilDiv(space, factor);
-      auto best_cost = CostMeasure2(factor / block_size, tile_num);
-      tp.num = tile_num;
-      tp.tile = factor;
-      auto align_num = RoundUp(tile_num + 1, core_limit_);
-      while (align_num < core_limit_ * 5) {
-        auto factor_min = CeilDiv(space, align_num);
-        if (auto align_factor = RoundUp(factor_min, align_width); align_factor < factor) {
-          if (align_factor < min_factor) break;
-          factor = align_factor;
-          tile_num = CeilDiv(space, factor);
-          auto cost = CostMeasure2(factor / block_size, tile_num);
-          if (cost < best_cost) {
-            best_cost = cost;
-            tp.num = tile_num;
-            tp.tile = factor;
-          }
-        }
-        align_num = RoundUp(align_num + core_limit_, core_limit_);
-      }
-      tp.tail = space % tp.tile;
+      align_num = RoundUp(align_num + core_limit, core_limit);
     }
-    prim_dom_.TileLead(tp, block_size);
+    tp.tail = space % tp.tile;
   }
-
-  VectorKernel *kernel_;
-  RootDomain &prim_dom_;
-  int64_t tile_size_limit_;
-  int64_t core_limit_;
-};
+  TileLead(tp, block_size);
+}
 
 void DumpRefHelper::Dump(NDObject *op) {
   int idx = idx_++;
@@ -716,22 +705,15 @@ std::string &VKernel::DisAssemble() {
   return dump_str_;
 }
 
-VectorKernel::~VectorKernel() {
-  for (auto &op : build_ops_) {
-    delete op;
-  }
-}
-
 uint8_t *VectorKernel::DoCodeGen(uint64_t core_limit, uint8_t *code_ptr, uint64_t code_reserve) {
   int peak_live = Analyze();
   int64_t free_mem = System::Instance().LocalMemSize() - ReserveCodeSize();
   int64_t tile_size_limit = free_mem / (ITEM_SIZE[max_type_] * peak_live);  // max tile_size for each op
   // tiling
-  ShapeTiling tiling(this, root_dom_, core_limit);
   if (tiles_.empty()) {
-    tiling.Run(tile_size_limit);
+    ShapeTiling(tile_size_limit, core_limit);
   } else {
-    auto &dims = root_dom_.DimSpace();
+    auto &dims = DimSpace();
     TileParam tp;
     for (auto &t : tiles_) {
       int64_t space = dims[t.start];
@@ -744,20 +726,19 @@ uint8_t *VectorKernel::DoCodeGen(uint64_t core_limit, uint8_t *code_ptr, uint64_
       tp.tile = t.factor ? t.factor : CeilDiv(space, t.num);
       tp.tail = space % tp.tile;
       if (t.start > 0) {
-        root_dom_.Tile(tp, space);
+        Tile(tp, space);
       } else {
-        root_dom_.TileLead(tp, LeadAlign());
+        TileLead(tp, LeadAlign());
       }
     }
   }
-  tile_num_ = root_dom_.TileNum();
   // simd_width
-  uint64_t tile_size = root_dom_.TileSize();
-  if (root_dom_.align_.simd_dim >= 0) {
-    int64_t lead_dim = root_dom_.DimSpace()[0];
+  uint64_t tile_size = tile_size_;
+  if (align_.simd_dim >= 0) {
+    int64_t lead_dim = DimSpace()[0];
     int64_t block_sw = block_align_;
     int64_t block_lead = RoundUp(lead_dim, block_sw);
-    int64_t tile_outer = root_dom_.TileSize() / block_lead;
+    int64_t tile_outer = tile_size / block_lead;
     int64_t lead_limit = tile_size_limit / tile_outer;
     int64_t simd_width = std::min(static_cast<int64_t>(ITEM_SIMD_WIDTH_MAX[max_type_]), block_lead);
     while (simd_width > block_sw && RoundUp(lead_dim, simd_width) > lead_limit) {
@@ -769,26 +750,13 @@ uint8_t *VectorKernel::DoCodeGen(uint64_t core_limit, uint8_t *code_ptr, uint64_
   // codegen
   code_.block_dim_ = core_limit;
   forward_event_num_ = backward_event_num_ = System::Instance().EventNum();
-  CodeGenHelper helper(*this);
-  helper.xbuf_size_ = tile_size * ITEM_SIZE[max_type_];
+  CodeGenHelper helper(*this, tile_size * ITEM_SIZE[max_type_]);
   auto code_end = helper.Generate(code_ptr, code_reserve);
   ASSERT(static_cast<uint64_t>(code_end - code_ptr) <= code_reserve);
   return code_end;
 }
 
 void VectorKernel::Dump(std::ostringstream &oss, const std::string &indent) {
-  if (tile_num_ == 0) {
-    DumpRefHelper helper(oss);
-    oss << indent << "rgraph.vec() {" << std::endl;
-    std::string body_indent = indent + "  ";
-    for (auto op : build_ops_) {
-      oss << body_indent;
-      helper.Dump(op);
-      oss << std::endl;
-    }
-    oss << indent << "}";
-    return;
-  }
   auto dump_op = [&oss](NDObject *op) {
     oss << "%" << op->index_ << op->nd_ << "<" << DTYPE_NAMES[op->type_id_] << ">";
   };
@@ -1002,7 +970,7 @@ int VectorKernel::Analyze() {
   return live_peak;
 }
 
-void VectorKernel::StaticInit(const std::vector<NDObject *> &objects) {
+void VKernelS::StaticInit(const std::vector<NDObject *> &objects) {
   max_type_ = min_type_ = objects.front()->type_id_;
   for (auto op : objects) {
     if (op->IsLoad()) {
@@ -1029,9 +997,9 @@ static inline void SetPdHead(NDObject *op, NDObject *head)  { op->insn_ = reinte
 static inline NDObject *GetPdHead(NDObject *op)  { return reinterpret_cast<NDObject *>(op->insn_); }
 static inline bool IsBroker(NDObject *op) { return op->obj_id_ == kReshape || op->obj_id_ == kOneHot; }
 
-void VectorKernel::BrokerInit(const std::vector<NDObject *> &objects) {
+void VKernelS::BrokerInit() {
   broker_num_ = 0;
-  for (auto op : objects) {
+  for (auto op : build_ops_) {
     SetPdHead(op, nullptr);
     op->prop_id_ = 0;
     if (IsBroker(op)) {
@@ -1056,8 +1024,8 @@ void VectorKernel::BrokerInit(const std::vector<NDObject *> &objects) {
     }
   };
   last_broker_ = 0;
-  int idx = objects.size() - 1;
-  for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
+  int idx = build_ops_.size() - 1;
+  for (auto it = build_ops_.rbegin(); it != build_ops_.rend(); ++it) {
     auto op = *it;
     op->index_ = idx--;
     auto head = GetPdHead(op);
@@ -1081,7 +1049,7 @@ void VectorKernel::BrokerInit(const std::vector<NDObject *> &objects) {
     }
   }
   int prop_id = 0;
-  for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
+  for (auto it = build_ops_.rbegin(); it != build_ops_.rend(); ++it) {
     auto op = *it;
     if (GetPdHead(op) == op) {
       op->prop_id_ = prop_id++;
@@ -1230,7 +1198,7 @@ class DomainUnifier {
   std::vector<NDObject *> &objects_;
 };
 
-bool VectorKernel::BrokerAffine() {
+bool VKernelS::BrokerAffine() {
   if (auto broker_num = broker_num_; broker_num > 0) {
     DomainUnifier unifier(objects_);
     for (int idx = last_broker_; broker_num > 0; --idx) {
@@ -1252,6 +1220,11 @@ bool VectorKernel::BrokerAffine() {
 class SplitVector : public VectorKernel {
  public:
   SplitVector() : VectorKernel(kStaticShape) {}
+  ~SplitVector() override {
+    for (auto op : build_ops_) {
+      delete op;
+    }
+  }
   uint64_t CodeGen() override {
     max_type_ = comm_op_ ? comm_op_->max_type_ : objects_.front()->type_id_;
     min_type_ = objects_.front()->type_id_;
@@ -1271,9 +1244,10 @@ class SplitVector : public VectorKernel {
     BuildDomain();
     return DoCodeGen(System::Instance().CoreNum());
   }
+  std::vector<NDObject *> build_ops_;
 };
 
-uint64_t VectorKernel::BrokerCodeGen(VKernel **hold_kernel) {
+uint64_t VKernelS::BrokerCodeGen(VKernel **hold_kernel) {
   auto set_sstore = [](NDObject *op, NDStore *st) { op->tail_insn_ = reinterpret_cast<uint64_t *>(st); };
   auto get_sstore = [](NDObject *op) { return reinterpret_cast<NDStore *>(op->tail_insn_); };
   StagesKernel *stage = new StagesKernel();
@@ -1355,18 +1329,19 @@ NDAccess *VectorKernel::FindInplaceStore(NDAccess *load, const std::function<boo
   return nullptr;
 }
 
-void VectorKernel::Optimize() {}
-
-VKernelS::~VKernelS() { delete stage_kernel_; }
+VKernelS::~VKernelS() {
+  delete stage_kernel_;
+  for (auto &op : build_ops_) {
+    delete op;
+  }
+}
 
 uint64_t VKernelS::CodeGen() {
-  auto broker_succ = Normalize(false, true);
-  if (!broker_succ ) {
+  auto broker_succ = NormBuild();
+  if (!broker_succ) {
     delete stage_kernel_;
     return BrokerCodeGen(&stage_kernel_);
   }
-  Optimize();
-  BuildDomain();
   return DoCodeGen(System::Instance().CoreNum());
 }
 
@@ -1374,7 +1349,10 @@ void VKernelS::Append(NDObject *obj) {
   build_ops_.push_back(obj);
 }
 
-void VKernelS::Optimize() {
+bool VKernelS::NormBuild() {
+  if (!Normalize(false, true)) {
+    return false;
+  }
   auto bb = pass::BasicBlock(objects_, build_ops_);
   for (auto pass : pass::passes) {
     pass(bb);
@@ -1382,23 +1360,32 @@ void VKernelS::Optimize() {
   bb.Export(objects_);
   static_ops_.clear();
   StaticInit(objects_);
+  BuildDomain();
+  return true;
 }
 
-VKernelD::~VKernelD() { delete stage_kernel_; }
-
-void VKernelD::Append(NDObject *obj) {
-  build_ops_.push_back(obj);
+void VKernelS::Dump(std::ostringstream &oss, const std::string &indent) {
+  if (tile_num_ > 0) {
+    return VectorKernel::Dump(oss, indent);
+  }
+  DumpRefHelper helper(oss);
+  oss << indent << "rgraph.vec() {" << std::endl;
+  std::string body_indent = indent + "  ";
+  for (auto op : build_ops_) {
+    oss << body_indent;
+    helper.Dump(op);
+    oss << std::endl;
+  }
+  oss << indent << "}";
 }
 
-uint64_t VKernelD::CodeGen() {
+bool VKernelD::NormBuild() {
   Recover();
-  auto broker_succ = Normalize(true, true);
-  if (!broker_succ) {
-    delete stage_kernel_;
-    return BrokerCodeGen(&stage_kernel_);
+  if (!Normalize(true, true)) {
+    return false;
   }
   BuildDomain();
-  return DoCodeGen(System::Instance().CoreNum());
+  return true;
 }
 
 class IsolateWrapVP : public CodeWrap {
@@ -1451,13 +1438,11 @@ uint64_t VKernelP::CodeGen() {
   uint64_t summaries_offset = code_.HeadSize();
   uint64_t child_offset = summaries_offset + RoundUp(core_num * sizeof(uint64_t), 32ul);
   uint64_t code_reserve = child_offset;
-  auto WorkLoad = [](VKernelS *k) -> uint64_t { return k->root_dom_.TileSize() * k->objects_.size(); };
+  auto WorkLoad = [](VKernelS *k) -> uint64_t { return k->tile_size_ * k->objects_.size(); };
   uint64_t total_workload = 0;
   for (auto k : children_) {
-    k->Normalize();
-    k->Optimize();
-    k->BuildDomain();
-    k->root_dom_.PrepareTiling(k);
+    if (!k->NormBuild()) DvmException("VKernelP broker affine failed");
+    k->PrepareTiling();
     total_workload += WorkLoad(k);
     code_reserve += RoundUp(k->ReserveCodeSize(), 32ul);
   }

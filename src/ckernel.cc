@@ -37,17 +37,9 @@ void ShardKernel::ShardDas(std::ostringstream &oss) {
 void ShardVector::ShardAppend(NDObject *obj) { build_ops_.push_back(obj); }
 
 uint64_t ShardVector::ShardGen(int npart) {
-  Normalize();
-  if (ktype_ == kStaticShape) {
-    auto bb = pass::BasicBlock(objects_, build_ops_);
-    for (auto pass : pass::passes) {
-      pass(bb);
-    }
-    bb.Export(objects_);
-  }
-  BuildDomain();
+  NormBuild();
   // build kernels
-  auto &dims = root_dom_.DomObject()->nd_.data->dims;
+  auto &dims = dom_->nd_.data->dims;
   ShardParam shard;
   shard.base = dims.size() - 1;
   shard.sink = false;
@@ -64,8 +56,8 @@ uint64_t ShardVector::ShardGen(int npart) {
   uint64_t core_total = System::Instance().CoreNum();
   if (tail_tile > 0) {
     shard.tile[0] = tail_tile;
-    root_dom_.Shard(shard);
-    root_dom_.ClearShard();
+    Shard(shard);
+    ClearShard();
     tail_.ws = DoCodeGen(core_total);
     tail_.code = &tail_code_;
     tail_.repeat = 1;
@@ -75,8 +67,8 @@ uint64_t ShardVector::ShardGen(int npart) {
     // TODO: recover objects dims
   }
   shard.tile[0] = body_tile;
-  root_dom_.Shard(shard);
-  root_dom_.ClearShard();
+  Shard(shard);
+  ClearShard();
   body_.ws = DoCodeGen(core_total);
   body_.code = &code_;
   body_.repeat = tail_tile > 0 ? npart - 1 : npart;
@@ -90,7 +82,7 @@ uint64_t ShardVector::GenRankParallel(uint64_t rank_size, uint64_t rank_stride, 
   uint64_t code_offset = code_.HeadSize() + RoundUp(core_num * sizeof(uint64_t), 32ul);
   auto rank_reserve = RoundUp(ReserveCodeSize(), 32ul);
   code_.Alloc(code_offset + rank_reserve * rank_size);
-  root_dom_.PrepareTiling(this);
+  PrepareTiling();
   auto core_limit = core_num / rank_size;
   auto code_begin = code_.data_ + code_offset;
   auto child_size = RoundUp<uint64_t>(DoCodeGen(core_limit, code_begin, rank_reserve) - code_begin, 32ul);
@@ -131,16 +123,8 @@ uint64_t ShardVector::GenRankParallel(uint64_t rank_size, uint64_t rank_stride, 
 }
 
 uint64_t ShardVector::ShardGen(int rank_size, int npart) {
-  Normalize();
-  if (ktype_ == kStaticShape) {
-    auto bb = pass::BasicBlock(objects_, build_ops_);
-    for (auto pass : pass::passes) {
-      pass(bb);
-    }
-    bb.Export(objects_);
-  }
-  BuildDomain();
-  auto &dims = root_dom_.DomObject()->nd_.data->dims;
+  NormBuild();
+  auto &dims = dom_->nd_.data->dims;
   ShardParam shard;
   shard.base = dims.size() - 1;
   shard.sink = false;
@@ -156,8 +140,8 @@ uint64_t ShardVector::ShardGen(int rank_size, int npart) {
   // body
   auto body_tile = CeilDiv<uint64_t>(tile_space, npart);
   shard.tile[0] = body_tile;
-  root_dom_.Shard(shard);
-  root_dom_.ClearShard();
+  Shard(shard);
+  ClearShard();
   body_.code = &code_;
   body_.repeat = npart;
   body_.stride = stride * body_tile;
