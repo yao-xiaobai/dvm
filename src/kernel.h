@@ -146,6 +146,7 @@ class VectorKernel : public VKernel {
   void ShapeTiling(int64_t size_limit, int64_t core_limit);
   int64_t BodyTiling(int64_t tile_size, int64_t size_limit, int64_t core_limit, const PropRange &range, TileParam &tp);
   void LeadTiling(int64_t tile_size, int64_t size_limit, int64_t core_limit, TileParam &tp);
+  void ManualTiling();
 
   void TileProp(const TileParam tp) {
     for (auto op : objects_) {

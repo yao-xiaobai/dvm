@@ -372,34 +372,61 @@ void DumpScalarCode(std::ostringstream &oss, scode_t code, DType type) {
 
 MemPool<512, 8192> NDObject::mem_pool_;
 
-const NDObjectAttr NDObject::attrs_[ObjectType::kObjectBulk] = {
-  {kGenLoad, true, false, nullptr, nullptr, nullptr},                                          // LoadDummy
-  {kGenLoad, true, false, nullptr, nullptr, nullptr},                                          // MultiLoad
-  {kGenLoad, true, false, nullptr, NDSliceLoad::FoldProp, NDSliceLoad::AlignProp},             // SliceLoad
-  {kGenLoad, true, false, nullptr, nullptr, nullptr},                                          // Load
-  {kGenStore, false, true, nullptr, NDPadStore::FoldProp, NDPadStore::AlignProp},              // PadStore
-  {kGenStore, true, true, NDStore::DimChanged, nullptr, nullptr},                              // Store
-  {kGenComm, true, false, nullptr, ReduceScatterOp::FoldProp, ReduceScatterOp::AlignProp},     // ReduceScatter
-  {kGenComm, true, false, nullptr, AllGatherOp::FoldProp, AllGatherOp::AlignProp},             // AllGather
-  {kGenComm, true, false, nullptr, nullptr, nullptr},                                          // AllGatherV2
-  {kGenComm, true, false, nullptr, nullptr, nullptr},                                          // AllReduce
-  {kGenSimd1, true, false, nullptr, nullptr, nullptr},                                         // Reshape
-  {kGenSimd1, true, true, nullptr, nullptr, nullptr},                                          // Copy
-  {kGenSimd1, true, true, nullptr, nullptr, nullptr},                                          // Unary
-  {kGenSimd2, true, true, nullptr, nullptr, nullptr},                                          // Binary
-  {kGenSimd1, true, true, nullptr, nullptr, nullptr},                                          // Cast
-  {kGenSimd1, true, true, nullptr, nullptr, nullptr},                                          // BinaryS
-  {kGenSimd1, false, false, nullptr, _BroadcastOp::FoldProp, _BroadcastOp::AlignProp},         // BroadcastTo
-  {kGenSimd0, true, false, nullptr, nullptr, nullptr},                                         // BroadcastS
-  {kGenFlex, false, false, _ReduceOp::DimChanged, _ReduceOp::FoldProp, _ReduceOp::AlignProp},  // Reduce
-  {kGenSimd3, true, true, nullptr, nullptr, nullptr},                                          // Select
-  {kGenSimd1, false, false, nullptr, nullptr, nullptr},                                        // ElemAny
-  {kGenSimd1, true, true, nullptr, nullptr, nullptr},                                          // RemovePad
-  {kGenFlex, true, true, nullptr, nullptr, nullptr},                                           // Power
-  {kGenFlex, true, true, nullptr, nullptr, nullptr},                                           // Compare
-  {kGenFlex, true, true, nullptr, nullptr, nullptr},                                           // CompareS
-  {kGenSimd1, false, false, OneHotOp::DimChanged, OneHotOp::FoldProp, OneHotOp::AlignProp},    // OneHot
-};
+static constexpr ObjectMeta GenObjectMeta() {
+  struct BaseData {
+    CodeGenTmpl tmpl;
+    uint32_t flags;
+    void (*dim_changed)(NDObject *);
+    void (*fold_prop)(NDObject *, PropRange &);
+    void (*align_prop)(NDObject *, PropRange &);
+  };
+  constexpr uint32_t F_NS = ObjectMeta::kNddShared;
+  constexpr uint32_t F_IP = ObjectMeta::kInplaceProp;
+  constexpr uint32_t F_LR = ObjectMeta::kLhsReuse;
+  constexpr uint32_t F_RR = ObjectMeta::kRhsReuse;
+  constexpr uint32_t F_LD = ObjectMeta::kLhsDom;
+  constexpr uint32_t F_DM = ObjectMeta::kDom;
+  BaseData data[] = {
+    {kGenLoad, F_IP, nullptr, nullptr, nullptr},                                                     // LoadDummy
+    {kGenLoad, F_IP, nullptr, nullptr, nullptr},                                                     // MultiLoad
+    {kGenLoad, F_IP, nullptr, NDSliceLoad::FoldProp, NDSliceLoad::AlignProp},                        // SliceLoad
+    {kGenLoad, F_IP, nullptr, nullptr, nullptr},                                                     // Load
+    {kGenStore, F_NS | F_LD, nullptr, NDPadStore::FoldProp, NDPadStore::AlignProp},                  // PadStore
+    {kGenStore, F_IP | F_NS | F_LD, NDStore::DimChanged, nullptr, nullptr},                          // Store
+    {kGenComm, F_IP | F_LR | F_LD, nullptr, ReduceScatterOp::FoldProp, ReduceScatterOp::AlignProp},  // ReduceScatter
+    {kGenComm, F_IP, nullptr, AllGatherOp::FoldProp, AllGatherOp::AlignProp},                        // AllGather
+    {kGenComm, F_IP, nullptr, nullptr, nullptr},                                                     // AllGatherV2
+    {kGenComm, F_IP | F_LR, nullptr, nullptr, nullptr},                                              // AllReduce
+    {kGenSimd1, F_IP | F_LR, nullptr, nullptr, nullptr},                                             // Reshape
+    {kGenSimd1, F_IP | F_NS | F_LR, nullptr, nullptr, nullptr},                                      // Copy
+    {kGenSimd1, F_IP | F_NS | F_LR, nullptr, nullptr, nullptr},                                      // Unary
+    {kGenSimd2, F_IP | F_NS | F_LR | F_RR, nullptr, nullptr, nullptr},                               // Binary
+    {kGenSimd1, F_IP | F_NS, nullptr, nullptr, nullptr},                                             // Cast
+    {kGenSimd1, F_IP | F_NS | F_LR | F_DM, nullptr, nullptr, nullptr},                               // BinaryS
+    {kGenSimd1, F_DM, nullptr, _BroadcastOp::FoldProp, _BroadcastOp::AlignProp},                     // BroadcastTo
+    {kGenSimd0, F_IP, nullptr, nullptr, nullptr},                                                    // BroadcastS
+    {kGenFlex, F_LR | F_LD, _ReduceOp::DimChanged, _ReduceOp::FoldProp, _ReduceOp::AlignProp},       // Reduce
+    {kGenSimd3, F_IP | F_NS | F_LR | F_RR, nullptr, nullptr, nullptr},                               // Select
+    {kGenSimd1, F_LD, nullptr, nullptr, nullptr},                                                    // ElemAny
+    {kGenSimd1, F_IP | F_NS, nullptr, nullptr, nullptr},                                             // RemovePad
+    {kGenFlex, F_IP | F_NS, nullptr, nullptr, nullptr},                                              // Power
+    {kGenFlex, F_IP | F_NS | F_LR | F_RR, nullptr, nullptr, nullptr},                                // Compare
+    {kGenFlex, F_IP | F_NS | F_LR, nullptr, nullptr, nullptr},                                       // CompareS
+    {kGenSimd1, F_DM, OneHotOp::DimChanged, OneHotOp::FoldProp, OneHotOp::AlignProp},                // OneHot
+  };
+
+  ObjectMeta meta;
+  for (size_t i = 0; i < sizeof(data) / sizeof(BaseData); ++i) {
+    meta.flags[i] = data[i].flags;
+    meta.tmpl[i] = data[i].tmpl;
+    meta.dim_changed[i] = data[i].dim_changed;
+    meta.fold_prop[i] = data[i].fold_prop;
+    meta.align_prop[i] = data[i].align_prop;
+  }
+  return meta;
+}
+
+const ObjectMeta NDObject::meta_ = GenObjectMeta();
 
 class AtomicCleanWrap : public CodeWrap {
  public:

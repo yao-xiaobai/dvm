@@ -324,6 +324,34 @@ class MemPool {
 using scode_t = uint32_t;
 void DumpScalarCode(std::ostringstream &oss, scode_t code, DType type);
 
+enum CodeGenTmpl {
+  kGenSimd0 = 0,
+  kGenSimd1,
+  kGenSimd2,
+  kGenComm,
+  kGenFlex,
+  kGenSimd3,
+  kGenLoad,
+  kGenStore,
+};
+
+struct ObjectMeta {
+  constexpr ObjectMeta() : flags(), tmpl(), dim_changed(), fold_prop(), align_prop() {}
+
+  static constexpr uint32_t kNddShared = 1;
+  static constexpr uint32_t kInplaceProp = 1u << 1;
+  static constexpr uint32_t kLhsReuse = 1u << 2;
+  static constexpr uint32_t kRhsReuse = 1u << 3;
+  static constexpr uint32_t kLhsDom = 1u << 4;
+  static constexpr uint32_t kDom = 1u << 5;
+
+  uint32_t flags[kObjectBulk];
+  CodeGenTmpl tmpl[kObjectBulk];
+  void (*dim_changed[kObjectBulk])(NDObject *);
+  void (*fold_prop[kObjectBulk])(NDObject *, PropRange &);
+  void (*align_prop[kObjectBulk])(NDObject *, PropRange &);
+};
+
 class VectorKernel;
 
 // dynamic flags
@@ -352,26 +380,6 @@ class VectorKernel;
 #define OBJ_FLAG_FLEX_INPL_WS (1u << 31)
 #define OBJ_FLAG_LOAD_PINGPONG (1u << 30)
 #define OBJ_FLAG_LOAD_FROM_CUBE (1u << 31)
-
-enum CodeGenTmpl {
-  kGenSimd0 = 0,
-  kGenSimd1,
-  kGenSimd2,
-  kGenComm,
-  kGenFlex,
-  kGenSimd3,
-  kGenLoad,
-  kGenStore,
-};
-
-struct NDObjectAttr {
-  CodeGenTmpl cg_tmpl;
-  bool inplace_prop;
-  bool share_ndd;
-  void (*dim_changed)(NDObject *);
-  void (*fold_prop)(NDObject *, PropRange &);
-  void (*align_prop)(NDObject *, PropRange &);
-};
 
 class NDObject {
  public:
@@ -411,22 +419,27 @@ class NDObject {
   bool NeedTailCopy() const { return obj_id_ > kReduceScatter && obj_id_ <= kAllReduce; }
   void SetFlag(uint32_t mask) { flags_ |= mask; }
   bool CheckFlag(uint32_t mask) const { return flags_ & mask; }
-  NDSpaceData *Ndd() const { return attrs_[obj_id_].share_ndd ? nullptr : const_cast<NDSpaceData *>(nd_.data); }
+  NDSpaceData *Ndd() const { return SharedNdd() ? nullptr : const_cast<NDSpaceData *>(nd_.data); }
+
+  uint32_t MetaFlags() const { return meta_.flags[obj_id_]; }
+  bool SharedNdd() const { return meta_.flags[obj_id_] & ObjectMeta::kNddShared; }
+  bool InplaceProp() const { return meta_.flags[obj_id_] & ObjectMeta::kInplaceProp; }
+  CodeGenTmpl CgTmpl() const { return meta_.tmpl[obj_id_]; }
 
   void DimChanged() {
-    if (auto func = attrs_[obj_id_].dim_changed) {
+    if (auto func = meta_.dim_changed[obj_id_]) {
       func(this);
     }
   }
   // fold axis right alignment: [base-depth+1, base]
   void FoldProp(PropRange &range) {
-    if (auto func = attrs_[obj_id_].fold_prop) {
+    if (auto func = meta_.fold_prop[obj_id_]) {
       func(this, range);
     }
   }
   // fold axis left alignment:  [0, depth-1]
   void AlignProp(PropRange &range) {
-    if (auto func = attrs_[obj_id_].align_prop) {
+    if (auto func = meta_.align_prop[obj_id_]) {
       func(this, range);
     }
   }
@@ -453,7 +466,7 @@ class NDObject {
   uint64_t *tail_insn_;  // when in optimization passes, used to point to the prev NDObject
 
   static MemPool<512, 8192> mem_pool_;
-  static const NDObjectAttr attrs_[];
+  static const ObjectMeta meta_;
 };
 
 class NDAccess : public NDObject {

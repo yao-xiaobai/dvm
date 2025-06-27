@@ -1197,7 +1197,7 @@ NDObject *VKernelE::AppendCube(CubeOp *mm) {
 void VKernelE::AppendOps(EagerVector *kernel, const std::vector<NDObject *> &objects) {
   static std::queue<NDObject *> queue;
   auto append_op = [this, kernel](NDObject *op) {
-    if (NDObject::attrs_[op->obj_id_].share_ndd) {
+    if (op->SharedNdd()) {
       op->nd_.data = op->lhs_->nd_.data;
     }
     kernel->EagerVector::Append(op);
@@ -1206,7 +1206,7 @@ void VKernelE::AppendOps(EagerVector *kernel, const std::vector<NDObject *> &obj
         objects_.push_back(op);
       }
     } else if (auto store = GetStore(op)) {
-      ASSERT(NDObject::attrs_[store->obj_id_].share_ndd);
+      ASSERT(store->SharedNdd());
       store->nd_.data = op->nd_.data;
       kernel->EagerVector::Append(store);
       temp_ops_.push_back(store);

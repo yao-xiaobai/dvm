@@ -54,7 +54,7 @@ class CodeGenHelper {
         continue;
       }
       op->tail_insn_ = op->insn_ = code_ptr;
-      switch (NDObject::attrs_[op->obj_id_].cg_tmpl) {
+      switch (op->CgTmpl()) {
         case kGenSimd0: {
           auto anti_dep = op->xbuf_ == 0 ? AllocOutXBuf(op) : nullptr;
           code_ptr += op->Emit(kernel_);
@@ -377,7 +377,6 @@ class CodeGenHelper {
 };
 
 void VectorKernel::BuildDomain() {
-  dom_ = nullptr;
   auto select_dom = [this](NDObject *cand) -> bool {
     auto &dom_nd = dom_->nd_;
     auto &cand_nd = cand->nd_;
@@ -389,36 +388,16 @@ void VectorKernel::BuildDomain() {
     }
     return false;
   };
+  dom_ = *objects_.rbegin();
   for (auto it = objects_.rbegin(); it != objects_.rend(); ++it) {
-    NDObject *op = *it;
-    NDObject *cand = nullptr;
-    switch (op->obj_id_) {
-      case kPadStore:
-      case kStore:
-      case kReduceScatter:
-      case kElementAny:
-      case kReduce: {
-        cand = op->lhs_;
-        break;
+    auto op = *it;
+    if (op->MetaFlags() & (ObjectMeta::kLhsDom | ObjectMeta::kDom)) {
+      auto cand = op->MetaFlags() & ObjectMeta::kLhsDom ? op->lhs_ : op;
+      if (dom_ != cand && select_dom(cand)) {
+        dom_ = cand;
       }
-      case kBroadcastS:
-      case kBroadcastTo:
-      case kOneHot: {
-        cand = op;
-        break;
-      }
-      default: {
-        if (dom_ == nullptr) {
-          dom_ = op;
-        }
-        break;
-      }
-    }
-    if (cand != nullptr && (dom_ == nullptr || (dom_ != cand && select_dom(cand)))) {
-      dom_ = cand;
     }
   }
-  ASSERT(dom_ != nullptr);
   auto nd_size = std::max(dom_->nd_.size(), 1ul);
   int op_index = 0;
   for (auto op : objects_) {
@@ -450,6 +429,27 @@ void VectorKernel::PrepareTiling() {
   tile_size_ = RoundUp<int64_t>(tile_size_, block_align_);
   for (size_t i = align_.depth; i < nd.size(); ++i) {
     tile_size_ *= nd[i];
+  }
+}
+
+void VectorKernel::ManualTiling() {
+  auto &dims = DimSpace();
+  TileParam tp;
+  for (auto &t : tiles_) {
+    int64_t space = dims[t.start];
+    for (int i = t.start + 1; i <= t.end; ++i) {
+      space *= dims[i];
+    }
+    tp.start = t.start;
+    tp.end = t.end;
+    tp.num = t.num;
+    tp.tile = t.factor ? t.factor : CeilDiv(space, t.num);
+    tp.tail = space % tp.tile;
+    if (t.start > 0) {
+      Tile(tp, space);
+    } else {
+      TileLead(tp, LeadAlign());
+    }
   }
 }
 
@@ -710,27 +710,10 @@ uint8_t *VectorKernel::DoCodeGen(uint64_t core_limit, uint8_t *code_ptr, uint64_
   int64_t free_mem = System::Instance().LocalMemSize() - ReserveCodeSize();
   int64_t tile_size_limit = free_mem / (ITEM_SIZE[max_type_] * peak_live);  // max tile_size for each op
   // tiling
-  if (tiles_.empty()) {
+  if (likely(tiles_.empty())) {
     ShapeTiling(tile_size_limit, core_limit);
   } else {
-    auto &dims = DimSpace();
-    TileParam tp;
-    for (auto &t : tiles_) {
-      int64_t space = dims[t.start];
-      for (int i = t.start + 1; i <= t.end; ++i) {
-        space *= dims[i];
-      }
-      tp.start = t.start;
-      tp.end = t.end;
-      tp.num = t.num;
-      tp.tile = t.factor ? t.factor : CeilDiv(space, t.num);
-      tp.tail = space % tp.tile;
-      if (t.start > 0) {
-        Tile(tp, space);
-      } else {
-        TileLead(tp, LeadAlign());
-      }
-    }
+    ManualTiling();
   }
   // simd_width
   uint64_t tile_size = tile_size_;
@@ -809,35 +792,14 @@ void VectorKernel::Dump(std::ostringstream &oss, const std::string &indent) {
 #define OP_LIVE_D(op) (op->xbuf_ == 1)
 
 static inline bool RhsInplaceCheck(NDObject *obj) {
-  switch (obj->obj_id_) {
-    case kBinary:
-    case kSelect:
-    case kCompare:
-      return true;
-    default:
-      return false;
-  }
+  return obj->MetaFlags() & ObjectMeta::kRhsReuse;
 }
 
 static inline bool LhsInplaceCheck(NDObject *obj) {
-  switch (obj->obj_id_) {
-    case kUnary:
-    case kBinaryS:
-    case kCompareS:
-    case kBinary:
-    case kReshape:
-    case kCopy:
-    case kSelect:
-    case kReduce:
-    case kCompare:
-    case kAllReduce:
-    case kReduceScatter:
-      return true;
-    case kCast:
-      return (obj->type_id_ <= obj->lhs_->type_id_);
-    default:
-      return false;
+  if (obj->obj_id_ == kCast) {
+    return (obj->type_id_ <= obj->lhs_->type_id_);
   }
+  return obj->MetaFlags() & ObjectMeta::kLhsReuse;
 }
 
 int VectorKernel::Analyze() {
@@ -1312,7 +1274,7 @@ NDAccess *VectorKernel::FindInplaceStore(NDAccess *load, const std::function<boo
     auto op = objects_[i];
     auto &flag = elem_flags[op->index_];
     if (op->lhs_) {
-      auto elem_type = NDObject::attrs_[op->obj_id_].inplace_prop;
+      auto elem_type = op->InplaceProp();
       update_flag(elem_flags[op->lhs_->index_], elem_type, flag);
       if (op->rhs_) {
         update_flag(elem_flags[op->rhs_->index_], elem_type, flag);

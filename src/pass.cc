@@ -474,7 +474,7 @@ void BasicBlock::UpdateInput(NDObject *obj, NDObject *old, NDObject *update) {
       tracker_->RecordLhs(obj);
     }
     obj->lhs_ = update;
-    if (NDObject::attrs_[obj->obj_id_].share_ndd) {
+    if (obj->SharedNdd()) {
       auto old_ndd = obj->nd_.data;
       auto new_ndd = update->nd_.data;
       if (old_ndd != new_ndd) {
