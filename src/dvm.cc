@@ -846,13 +846,11 @@ int Kernel::EagerMsProfLaunch(void *stream) {
       }
     }
     for (auto op : vector_kernel->objects_) {
-      if (op->flags_ & OBJ_FLAG_EAGER) {
-        if (op->IsLoad()) {
-          info.AppendInput(op);
-        }
-        if (op->GetObjectType() != kStore && op->GetObjectType() != kLoad) {
-          op->Dump(false, oss);
-        }
+      if (op->IsLoad()) {
+        info.AppendInput(op);
+      }
+      if (op->GetObjectType() != kStore && op->GetObjectType() != kLoad) {
+        op->Dump(false, oss);
       }
     }
     if (target > Code::kTargetVec) {
@@ -862,10 +860,8 @@ int Kernel::EagerMsProfLaunch(void *stream) {
       }
     }
     for (auto op : vector_kernel->objects_) {
-      if (op->flags_ & OBJ_FLAG_EAGER) {
-        if (op->IsStore()) {
-          info.AppendOutput(op);
-        }
+      if (op->IsStore()) {
+        info.AppendOutput(op);
       }
     }
     auto prof_name = oss.str();

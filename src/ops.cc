@@ -661,7 +661,9 @@ void NDPadStore::Normalize(std::vector<NDObject *> &run_ops) {
 
 void NDPadStore::AlignProp(NDObject *op, PropRange &range) { range.depth = 1; }
 
-void NDPadStore::FoldProp(NDObject *op, PropRange &range) { if (range.depth == range.base + 1) range.depth--; }
+void NDPadStore::FoldProp(NDObject *op, PropRange &range) {
+  if (range.depth == range.base + 1) range.depth--;
+}
 
 int NDPadStore::Emit(VectorKernel &k) {
   uint64_t lead_align = nd_.lead_stride();
@@ -2336,46 +2338,21 @@ void CubeOp::Dump(bool verbose, std::ostringstream &oss) {
   }
 }
 
-void CubeOp::GetSwizzleConfig(vCubeOp *op) {
-  uint32_t swizzle_cnt = DEFAULT_SWIZZLE_COUNT;
-  uint32_t visit_type = 0;
-  if (System::Instance().SocName() == kAscend910B4) {
-    float mincost = op->m_align + op->n_align;
-    for (size_t i = 1; i <= block_dim_; i++) {
-      uint32_t c = (block_dim_ + i - 1) / i;
-      float cost;
-      if (i * op->n0 + op->m_align < op->m0 * i + op->n_align) {  // zN
-        uint32_t mem_a_zN = c * op->m0;
-        uint32_t mem_b_zN = i * op->n0;
-        cost = mem_a_zN + mem_b_zN;
-        if (cost <= mincost) {
-          visit_type = V_CUBE_SWIZ_VISIT_zN;
-          mincost = cost;
-          swizzle_cnt = i;
-        }
-      } else {  // nZ
-        uint32_t mem_a_nZ = c * op->n0;
-        uint32_t mem_b_nZ = i * op->m0;
-        cost = mem_a_nZ + mem_b_nZ;
-        if (cost < mincost) {
-          visit_type = V_CUBE_SWIZ_VISIT_nZ;
-          mincost = cost;
-          swizzle_cnt = i;
-        }
-      }
-    }
-  } else {
-    if (op->m_real > op->n_real) {
-      visit_type = V_CUBE_SWIZ_VISIT_nZ;
-      uint32_t m_loop = CeilDiv(op->m_real, op->m0);
-      swizzle_cnt = std::min(swizzle_cnt, m_loop);
-    } else {
-      visit_type = V_CUBE_SWIZ_VISIT_zN;
-      uint32_t n_loop = CeilDiv(op->n_real, op->n0);
-      swizzle_cnt = std::min(swizzle_cnt, n_loop);
-    }
+void CubeOp::TileV1(vCubeOp *op) {
+  if (System::Instance().SocName() == kAscend910B4 || System::Instance().SocName() == kAscend910B3) {
+    uint32_t swizzle_type = m_align_ < n_align_ ? V_CUBE_SWIZ_VISIT_zN : V_CUBE_SWIZ_VISIT_nZ;
+
+    TileV2(op, swizzle_type);
+    return;
   }
-  op->swizzle = vCubeOp::SwizzleEncode(visit_type, swizzle_cnt);
+  Tile(op);
+  op->swizzle = vCubeOp::SwizzleEncode(op->m_real > op->n_real ? V_CUBE_SWIZ_VISIT_nZ : V_CUBE_SWIZ_VISIT_zN,
+                                       DEFAULT_SWIZZLE_COUNT);
+  auto core_num = System::Instance().CoreNum(CoreType::kCube);
+  op->m_loop = CeilDiv(m_real_, m0_);
+  op->n_loop = CeilDiv(n_real_, n0_);
+  core_loop_ = op->m_loop * op->n_loop * batch_c0_ * batch_c1_;
+  block_dim_ = core_loop_ < core_num ? core_loop_ : core_num;
 }
 
 static uint32_t GetSwizzle(uint64_t major, uint64_t minor, uint64_t major_loop, uint64_t minor_loop, uint64_t k_real,
@@ -2434,11 +2411,10 @@ static uint32_t GetSwizzle(uint64_t major, uint64_t minor, uint64_t major_loop, 
   return swizzle_cnt;
 }
 
-void CubeOp::TileV2(vCubeOp *op) {
+void CubeOp::TileV2(vCubeOp *op, uint32_t swizzle_type) {
   auto l0c_max = System::Instance().L0CSize() / FP32_SIZE;
   auto bias_size = bias_ ? MAX_BIAS_SIZE : 0;
   auto l1_max = (System::Instance().L1Size() / 2 - bias_size) / ITEM_SIZE[lhs_->type_id_];
-  auto core_num = System::Instance().CoreNum(CoreType::kCube);
   float mincost = std::numeric_limits<float>::max();
   uint32_t round_m = RoundUp<uint32_t>(m_align_, BLOCK_SIZE);
   uint32_t round_n = RoundUp<uint32_t>(n_align_, BLOCK_SIZE);
@@ -2472,21 +2448,21 @@ void CubeOp::TileV2(vCubeOp *op) {
       if (n0 > round_n) n0 = round_n;
     }
     // 2. get core_loop, block_dim
+    uint32_t core_num = System::Instance().CoreNum(CoreType::kCube);
     uint32_t m_loop = CeilDiv(op->m_real, m0);
     uint32_t n_loop = CeilDiv(op->n_real, n0);
     uint32_t core_loop = m_loop * n_loop * batch_c0_ * batch_c1_;
     uint32_t block_dim = core_loop < core_num ? core_loop : core_num;
-    // 3. select swizzle
-    uint32_t swizzle_type = m_align_ < n_align_ ? V_CUBE_SWIZ_VISIT_zN : V_CUBE_SWIZ_VISIT_nZ;
-    // std::cout << "param: m0=" << m0 << ", n0=" << n0 << ", k0=" << k0 << ", core_loop=" << core_loop << ",
-    // block_dim=" << block_dim << ", swizzle_zN=" << swizzle_zN << std::endl;
-    uint32_t swizzle_cnt = swizzle_type == V_CUBE_SWIZ_VISIT_zN
+    uint32_t swizzle_cnt = m_align_ < n_align_
                              ? GetSwizzle(n0, m0, n_loop, m_loop, k_real_, !trans_b_, trans_a_, block_dim, mincost)
                              : GetSwizzle(m0, n0, m_loop, n_loop, k_real_, trans_a_, !trans_b_, block_dim, mincost);
     if (swizzle_cnt) {
       op->m0 = m0_ = m0;
       op->n0 = n0_ = n0;
       op->k0 = k0_ = k0;
+      if (swizzle_type == V_CUBE_SWIZ_VISIT_DIAGONAL_Z) {
+        swizzle_cnt = DEFAULT_DIAGONAL_SWIZZLE_COUNT;
+      }
       op->swizzle = vCubeOp::SwizzleEncode(swizzle_type, swizzle_cnt);
       block_dim_ = block_dim;
       core_loop_ = core_loop;
@@ -2511,18 +2487,24 @@ void CubeOp::GenTiling(vCubeOp *op) {
   static int tiling_ver = -1;
   if (tiling_ver == -1) {
     const char *ver = getenv("DVM_MATMUL_TILING");
-    tiling_ver = ver != nullptr ? std::stoi(ver) : 0;
+    tiling_ver = ver != nullptr ? std::stoi(ver) : 3;
   }
-  if (tiling_ver != 1) {
-    TileV2(op);
-  } else {
-    Tile(op);
-    auto m_loop = CeilDiv(op->m_real, op->m0);
-    auto n_loop = CeilDiv(op->n_real, op->n0);
-    core_loop_ = m_loop * n_loop * batch_c0_ * batch_c1_;
-    auto core_num = System::Instance().CoreNum(CoreType::kCube);
-    block_dim_ = core_loop_ < core_num ? core_loop_ : core_num;
-    GetSwizzleConfig(op);
+  switch (tiling_ver) {
+    case 1: {
+      TileV1(op);
+      break;
+    }
+    case 2: {
+      uint32_t swizzle_type = m_align_ < n_align_ ? V_CUBE_SWIZ_VISIT_zN : V_CUBE_SWIZ_VISIT_nZ;
+      TileV2(op, swizzle_type);
+      break;
+    }
+    case 3: {
+      TileV2(op, V_CUBE_SWIZ_VISIT_DIAGONAL_Z);
+      break;
+    }
+    default:
+      break;
   }
 }
 
