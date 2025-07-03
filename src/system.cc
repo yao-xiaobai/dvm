@@ -52,48 +52,11 @@ rtError_t rtGetC2cCtrlAddr(uint64_t *addr, uint32_t *len);
 #ifdef VK_SIM_MODEL
 #include "hccl/hccl.h"
 
-const char *aclrtGetSocName() {
-  dvm::DvmException("simulator must set environment variable DVM_SOC_NAME");
-  return nullptr;
-}
-aclError aclrtSetDevice(int32_t deviceId) { return 0; }
-aclError aclrtGetDevice(int32_t *deviceId) { *deviceId = 0; return 0; }
-aclError aclrtResetDevice(int32_t deviceId) { return 0; }
-aclError aclrtDeviceCanAccessPeer(int32_t *canAccessPeer, int32_t deviceId, int32_t peerDeviceId) { return 0; }
-aclError aclrtDeviceEnablePeerAccess(int32_t peerDeviceId, uint32_t flags) { return 0; }
-
-aclError aclrtMalloc(void **devPtr, size_t size, aclrtMemMallocPolicy policy) { return 0; }
-aclError aclrtFree(void *devPtr) { return 0; }
-aclError aclrtMallocHost(void **hostPtr, size_t size) { *hostPtr = std::malloc(size); return 0; }
-aclError aclrtFreeHost(void *hostPtr) { std::free(hostPtr); return 0; }
-aclError aclrtMemcpyAsync(void *dst, size_t destMax, const void *src, size_t count, aclrtMemcpyKind kind, aclrtStream stream) { return 0; }
-aclError aclrtMemset(void *devPtr, size_t maxCount, int32_t value, size_t count) { return 0; }
-aclError aclrtReserveMemAddress(void **virPtr, size_t size, size_t alignment, void *expectPtr, uint64_t flags) { return 0; }
-aclError aclrtReleaseMemAddress(void *virPtr) { return 0; }
-aclError aclrtMallocPhysical(aclrtDrvMemHandle *handle, size_t size, const aclrtPhysicalMemProp *prop, uint64_t flags) { return 0; }
-aclError aclrtFreePhysical(aclrtDrvMemHandle handle) { return 0; }
-aclError aclrtMapMem(void *virPtr, size_t size, size_t offset, aclrtDrvMemHandle handle, uint64_t flags) { return 0; }
-aclError aclrtUnmapMem(void *virPtr) { return 0; }
-aclError aclrtDeviceGetBareTgid(int32_t *pid) { return 0;}
-aclError aclrtMemSetPidToShareableHandle(uint64_t shareableHandle, int32_t *pid, size_t pidNum) { return 0; }
-aclError aclrtMemExportToShareableHandle(aclrtDrvMemHandle handle, aclrtMemHandleType handleType, uint64_t flags, uint64_t *shareableHandle) { return 0; }
-aclError aclrtMemImportFromShareableHandle(uint64_t shareableHandle, int32_t deviceId, aclrtDrvMemHandle *handle) { return 0; }
-
-aclError aclrtCreateEvent(aclrtEvent *event) { return 0; }
-aclError aclrtDestroyEvent(aclrtEvent event) { return 0; }
-aclError aclrtRecordEvent(aclrtEvent event, aclrtStream stream) { return 0; }
-aclError aclrtResetEvent(aclrtEvent event, aclrtStream stream) { return 0; }
-aclError aclrtEventElapsedTime(float *ms, aclrtEvent startEvent, aclrtEvent endEvent) { return 0; }
-aclError aclrtStreamWaitEvent(aclrtStream stream, aclrtEvent event) { return 0; }
-
-aclError aclrtCreateStream(aclrtStream *stream) { return 0; }
-aclError aclrtDestroyStream(aclrtStream stream) { return 0; }
-aclError aclrtSynchronizeStream(aclrtStream stream) { return 0; }
-
 HcclResult HcclGetRootInfo(HcclRootInfo *rootInfo) { return HCCL_SUCCESS; }
 HcclResult HcclCommInitRootInfo(uint32_t nRanks, const HcclRootInfo *rootInfo, uint32_t rank, HcclComm *comm) { return HCCL_SUCCESS; }
 HcclResult HcclGetRankId(HcclComm comm, uint32_t *rank) { return HCCL_SUCCESS; }
 HcclResult HcclGetRankSize(HcclComm comm, uint32_t *rankSize) { return HCCL_SUCCESS; }
+HcclResult HcclCommDestroy(HcclComm comm) { return HCCL_SUCCESS; }
 
 HcclResult HcclAllReduce(void *sendBuf, void *recvBuf, uint64_t count, HcclDataType dataType, HcclReduceOp op, HcclComm comm, aclrtStream stream) { return HCCL_SUCCESS; }
 HcclResult HcclAllGather(void *sendBuf, void *recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm, aclrtStream stream) { return HCCL_SUCCESS; }

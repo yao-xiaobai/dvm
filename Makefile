@@ -10,13 +10,14 @@ CCE_FLGAS_C220 += -DDEBUG
 else
 CFLGAS += -O2
 endif
+LD_FLAGS = -L${ASCEND_PATH}/lib64 -lascendcl
 
-ifneq ($(sim),)
-LD_FLAGS = -L${ASCEND_PATH}/toolkit/tools/simulator/Ascend$(sim)/lib -lruntime_camodel
+ifneq ($(DVM_SOC_NAME),)
+LD_FLAGS += -L${ASCEND_PATH}/toolkit/tools/simulator/${DVM_SOC_NAME}/lib -lruntime_camodel
 CFLGAS += -DVK_SIM_MODEL
 CCE_FLGAS_C220 += -g
 else
-LD_FLAGS = -L${ASCEND_PATH}/lib64 -lascendcl -lhccl
+LD_FLAGS += -lhccl
 endif
 
 ifneq ($(asan),)
@@ -64,4 +65,4 @@ clean:
 	rm -f *.o *.so *.a *bin vm.cc
 
 help:
-	@echo "Usage: make [sim=910B1|910B2|...] [dbg=1] [asan=1]"
+	@echo "Usage: make [dbg=1] [asan=1]"

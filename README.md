@@ -16,9 +16,14 @@ DVM实现了业界首创的微秒级算子实时编译和执行技术，具有�
 3. python test_xxx.py
 
 #### Profiling说明
-1. source env.sh
+1. source env.sh 910B1
 2. cd tests/profiling
-3. bash build.sh test_reduce_0.cc 910B1
+3. bash build.sh test_reduce_0.cc
+
+#### 仿真说明
+1. source env.sh 910B1
+3. make dbg=1
+4. python test_xxx.py
 
 #### Interpreter说明
 1. python interpreter.py [-h] [-o OUTPUT] [--no-run] input_filename
