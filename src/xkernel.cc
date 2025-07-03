@@ -953,12 +953,12 @@ class EagerArea {
     return area;
   }
 
-  int state_;
-  int area_id_;
+  int state_{0};
+  int area_id_{-1};
   NDObject *dom_;
   std::vector<NDObject *> objects_;
   std::vector<EagerArea *> fused_;
-  uint64_t depend_mask_;
+  uint64_t depend_mask_{0};
 };
 
 static int g_eager_pv_width = -1;

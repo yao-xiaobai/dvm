@@ -188,7 +188,7 @@ class DimArray {
   }
 
  private:
-  int64_t data_[DimArray::kMaxDimSize];
+  int64_t data_[DimArray::kMaxDimSize] = {};
   size_t size_;
 };
 
@@ -455,15 +455,15 @@ class NDObject {
   NDObject *lhs_;
   NDObject *rhs_;
   uint64_t xbuf_;
-  ShapeRef *shape_ref_;
+  ShapeRef *shape_ref_{nullptr};
   ObjectType obj_id_;
-  DType type_id_;
-  int prop_id_;
-  int index_;
-  int reuse_dep_;
+  DType type_id_{kTypeEnd};
+  int prop_id_{0};
+  int index_{0};
+  int reuse_dep_{0};
   uint32_t flags_{0};
-  uint64_t *insn_;       // when in optimization passes, used to point to the next NDObject
-  uint64_t *tail_insn_;  // when in optimization passes, used to point to the prev NDObject
+  uint64_t *insn_{nullptr};       // when in optimization passes, used to point to the next NDObject
+  uint64_t *tail_insn_{nullptr};  // when in optimization passes, used to point to the prev NDObject
 
   static MemPool<512, 8192> mem_pool_;
   static const ObjectMeta meta_;
@@ -636,7 +636,7 @@ class FlexOp : public NDObject {
 
   NDObject *xhs_{nullptr};
   int ws_num_{0};
-  uint64_t wss_[kWsMax];
+  uint64_t wss_[kWsMax] = {};
 };
 
 class CopyOp : public NDObject {
@@ -718,8 +718,8 @@ class ElementAnyOp : public NDObject {
  private:
   int64_t shape_{1};
   ShapeRef shape_ref_data_;
-  int tail_dim_;
-  int tail_size_;
+  int tail_dim_{-1};
+  int tail_size_{0};
   NDSpaceData ndd_;
 };
 
@@ -921,9 +921,9 @@ class _ReduceOp : public FlexOp {
   int red_op_;
 
  protected:
-  int start_dim_;
-  int end_dim_;
-  int tail_dim_;
+  int start_dim_{-1};
+  int end_dim_{-1};
+  int tail_dim_{-1};
   int64_t tail_size_;
 };
 
@@ -994,9 +994,9 @@ class OneHotOp : public NDObject {
   scode_t on_value_;
   scode_t off_value_;
   int axis_;
-  int depth_dim_;
-  int tile_dim_;
-  int64_t depth_tile_;
+  int depth_dim_{-1};
+  int tile_dim_{-1};
+  int64_t depth_tile_{0};
   ShapeRef *depth_;
   NDSpaceData ndd_;
   ShapeWithRef shape_;
@@ -1187,7 +1187,7 @@ class AllReduceOpBase : public CommOp {
 template <bool is_bf16>
 class AllReduceOp : public AllReduceOpBase {
  public:
-  AllReduceOp(int op_type, NDObject *input, const Communicator *comm) : AllReduceOpBase(op_type, input, comm){};
+  AllReduceOp(int op_type, NDObject *input, const Communicator *comm) : AllReduceOpBase(op_type, input, comm) {};
   void Normalize(std::vector<NDObject *> &run_ops) override;
   int Emit(VectorKernel &k) override;
   int MatmulEmit(VectorKernel &k);  // used when lhs_ is Matmul

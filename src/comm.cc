@@ -93,7 +93,7 @@ class SocketChannel {
   int rank_size_;
   int root_rank_;
   int communicator_id_;
-  int fd_;  // file descriptor created by socket
+  int fd_{0};  // file descriptor created by socket
   std::vector<int> client_fds_;
 
   std::string ip_;
@@ -276,7 +276,7 @@ bool SocketChannel::CreateServerSocket() {
     return false;
   }
 
-  struct sockaddr_in addr {};
+  struct sockaddr_in addr{};
   addr.sin_family = AF_INET;
   addr.sin_addr.s_addr = inet_addr(ip_.c_str());
   addr.sin_port = htons(port_);
@@ -411,6 +411,7 @@ MemoryComm::MemoryComm(int rank_id, int rank_size, const uint32_t *group_ranks) 
   communicator_id_++;
   rank_id_ = rank_id;
   rank_size_ = rank_size;
+  dev_id_ = -1;
   if (group_ranks == nullptr) {
     group_rank_list_ = {};
   } else {

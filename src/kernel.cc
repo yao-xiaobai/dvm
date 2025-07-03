@@ -364,7 +364,7 @@ class CodeGenHelper {
     return false;
   }
 
-  uint64_t static_xbuf_;
+  uint64_t static_xbuf_{0};
   std::queue<std::pair<uint64_t, NDObject *>> free_xbuf_;
 
   uint32_t xbuf_size_;
@@ -525,7 +525,8 @@ static int64_t GetDivision(int64_t val, int64_t min) {
   return -1;
 }
 
-int64_t VectorKernel::BodyTiling(int64_t tile_size, int64_t size_limit, int64_t core_limit, const PropRange &range, TileParam &tp) {
+int64_t VectorKernel::BodyTiling(int64_t tile_size, int64_t size_limit, int64_t core_limit, const PropRange &range,
+                                 TileParam &tp) {
   auto cost_measure = [core_limit](int64_t factor, int64_t tile_num) -> int64_t {
     return CeilDiv(tile_num, core_limit) * (factor + 2);
   };
@@ -791,9 +792,7 @@ void VectorKernel::Dump(std::ostringstream &oss, const std::string &indent) {
 #define OP_LIVE(op) (op->xbuf_)
 #define OP_LIVE_D(op) (op->xbuf_ == 1)
 
-static inline bool RhsInplaceCheck(NDObject *obj) {
-  return obj->MetaFlags() & ObjectMeta::kRhsReuse;
-}
+static inline bool RhsInplaceCheck(NDObject *obj) { return obj->MetaFlags() & ObjectMeta::kRhsReuse; }
 
 static inline bool LhsInplaceCheck(NDObject *obj) {
   if (obj->obj_id_ == kCast) {
@@ -955,8 +954,8 @@ void VKernelS::StaticInit(const std::vector<NDObject *> &objects) {
   }
 }
 
-static inline void SetPdHead(NDObject *op, NDObject *head)  { op->insn_ = reinterpret_cast<uint64_t *>(head); }
-static inline NDObject *GetPdHead(NDObject *op)  { return reinterpret_cast<NDObject *>(op->insn_); }
+static inline void SetPdHead(NDObject *op, NDObject *head) { op->insn_ = reinterpret_cast<uint64_t *>(head); }
+static inline NDObject *GetPdHead(NDObject *op) { return reinterpret_cast<NDObject *>(op->insn_); }
 static inline bool IsBroker(NDObject *op) { return op->obj_id_ == kReshape || op->obj_id_ == kOneHot; }
 
 void VKernelS::BrokerInit() {
@@ -996,7 +995,7 @@ void VKernelS::BrokerInit() {
       SetPdHead(op, head);
     }
     if (IsBroker(op)) {
-      if (GetPdHead(op->lhs_) == nullptr) {
+      if (op->lhs_ && GetPdHead(op->lhs_) == nullptr) {
         SetPdHead(op->lhs_, op->lhs_);
       }
       if (!last_broker_) last_broker_ = op->index_;
@@ -1098,7 +1097,7 @@ class DomainUnifier {
 
   void ReshapeRange(int prop, int range_begin, int range_size, const DimArray &update) {
     for (auto op : objects_) {
-      if (op->prop_id_ != prop) continue;;
+      if (op->prop_id_ != prop) continue;
       if (auto ndd = op->Ndd(); ndd != nullptr) {
         auto &dims = ndd->dims;
         int dim_size = static_cast<int>(dims.size());
@@ -1307,9 +1306,7 @@ uint64_t VKernelS::CodeGen() {
   return DoCodeGen(System::Instance().CoreNum());
 }
 
-void VKernelS::Append(NDObject *obj) {
-  build_ops_.push_back(obj);
-}
+void VKernelS::Append(NDObject *obj) { build_ops_.push_back(obj); }
 
 bool VKernelS::NormBuild() {
   if (!Normalize(false, true)) {
@@ -1364,7 +1361,7 @@ class IsolateWrapVP : public CodeWrap {
       code->DisAssemble(oss);
       oss << std::endl;
     }
-    return term_ ? true :  next_->DasWrap(oss);
+    return term_ ? true : next_->DasWrap(oss);
   }
   std::vector<Code *> codes_;
   bool term_{false};
@@ -1442,7 +1439,8 @@ uint64_t VKernelP::CodeGen() {
   return ws_size;
 }
 
-uint64_t VKernelP::CodeGenVE(VKernelS *kernel, RedVisitCoder *visit, uint8_t *code_begin, uint64_t code_size, uint64_t ws_size) {
+uint64_t VKernelP::CodeGenVE(VKernelS *kernel, RedVisitCoder *visit, uint8_t *code_begin, uint64_t code_size,
+                             uint64_t ws_size) {
   auto &code = kernel->code_;
   code.Alloc(code_size + Code::HeadSize() + RedVisitCoder::BCODE_MAX);
   std::memcpy(code.data_ + Code::HeadSize(), code_begin, code_size);

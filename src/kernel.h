@@ -216,7 +216,7 @@ class VKernelS : public VectorKernel {
 
  private:
   int broker_num_{-1};
-  int last_broker_;
+  int last_broker_{0};
   VKernel *stage_kernel_{nullptr};
 };
 

@@ -398,9 +398,9 @@ struct vBinaryS {
   // pc[0]: xn
   // pc[1]: scalar(32) << 32 | c_xd(13) << 16 | count(16)
   __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vBinaryS &op) {
-    uint32_t data = *((__bcode__ uint32_t *)pc + 2);
-    op.count = data & 0xffffu;
-    op.xd = vDeCompactX(data >> 16);
+    uint64_t data = pc[1];
+    op.count = data & 0xfffful;
+    op.xd = vDeCompactX((data >> 16) & 0xfffful);
     op.xn = (head >> V_HEAD_EXT_OFFSET) & V_X_MASK;
   }
   template <typename T>

@@ -96,7 +96,8 @@ class ShardVector : public ShardKernel, public VKernelS {
     }
   }
 
-  uint64_t GenRankParallel(uint64_t rank_size, uint64_t rank_stride, uint64_t part_stride, std::vector<ShardBind> &binds);
+  uint64_t GenRankParallel(uint64_t rank_size, uint64_t rank_stride, uint64_t part_stride,
+                           std::vector<ShardBind> &binds);
 
   Code tail_code_;
 };
@@ -162,12 +163,11 @@ class AllGatherTask : public CommTask {
 
 class ReduceScatterTask : public CommTask {
  public:
-  ReduceScatterTask(NDObject *ops[]) : CommTask(ops) {
-    op_ = HCCL_REDUCE_SUM;
-  }
+  ReduceScatterTask(NDObject *ops[]) : CommTask(ops) { op_ = HCCL_REDUCE_SUM; }
   void Normalize() override;
   int Launch(uint64_t offset, uint64_t count, void *stream) override;
   void Dump(std::ostringstream &oss, const std::string &indent) override;
+
  protected:
   HcclReduceOp op_;
 };
@@ -180,7 +180,7 @@ class HcclCommWrap : public CodeWrap {
 
  private:
   CommTask *comm_;
-  uint64_t count_;
+  uint64_t count_{0};
   friend class HcclCommKernel;
 };
 
@@ -212,8 +212,8 @@ class PrevCommWrap : public CodeWrap {
       return stride;
     }
     RelocAddr *from{nullptr};
-    RelocAddr *to;
-    uint64_t stride;
+    RelocAddr *to{nullptr};
+    uint64_t stride{0};
   };
   StageReloc stage_reloc_;
 

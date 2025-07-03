@@ -954,7 +954,7 @@ class DisAssembler {
       int64_t block_step{-1};
       int64_t block_tail{-1};
       uint8_t *bcode;
-      int64_t code_size;
+      int64_t code_size{0};
     };
     std::vector<Summary> summays;
     Summary *current = nullptr;
