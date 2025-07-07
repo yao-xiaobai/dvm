@@ -27,7 +27,10 @@ export PYTHONPATH=$(pwd)/python:${PYTHONPATH}
 if [ -n "$1" ]; then
     echo "Enabling simulator mode..."
     export DVM_SOC_NAME=Ascend${1}
-    export LD_LIBRARY_PATH=${ASCEND_PATH}/tools/simulator/${DVM_SOC_NAME}/lib:${LD_LIBRARY_PATH}
+    echo "Note: For ESL Model mode, please configure the following:"
+    echo "      export LD_LIBRARY_PATH=/path/to/your/esl_lib:\$LD_LIBRARY_PATH"
+    echo "Note: For regular simulation mode, please configure the following:"
+    echo "      export LD_LIBRARY_PATH=\${ASCEND_PATH}/tools/simulator/\${DVM_SOC_NAME}/lib:\$LD_LIBRARY_PATH"
 fi
 
 # Optional: Print environment summary

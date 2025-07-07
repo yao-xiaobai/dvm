@@ -696,7 +696,7 @@ size_t DumpInsn(uint64_t *insn, std::ostringstream &oss, uint64_t &pipe) {
     uint64_t ext = (head >> V_HEAD_EXT_OFFSET) & V_HEAD_EXT_MASK;
     offset = (head >> V_HEAD_SIZE_OFFSET) & V_HEAD_SIZE_MASK;
     DumpInfo info{insn, ext};
-    id = convert_id(g_simd_func_offset, V_NONE, id);
+    id = convert_id(System::Instance().g_simd_func_offset_, V_NONE, id);
     if (op_dump_info_table.find(id) != op_dump_info_table.end()) {
       auto [dump_func, name, dtype_str] = op_dump_info_table[id];
       oss << name << "." << dtype_str << ".";
@@ -710,7 +710,7 @@ size_t DumpInsn(uint64_t *insn, std::ostringstream &oss, uint64_t &pipe) {
     uint64_t ext = (head >> V_M_HEAD_EXT_OFFSET) & V_M_HEAD_EXT_MASK;
     offset = (head >> V_M_HEAD_SIZE_OFFSET) & V_M_HEAD_SIZE_MASK;
     DumpInfo info{insn, ext};
-    id = convert_id(g_access_func_offset, V_ACCESS_NONE, id);
+    id = convert_id(System::Instance().g_access_func_offset_, V_ACCESS_NONE, id);
     if (acc_dump_func_table.find(id) != acc_dump_func_table.end()) {
       acc_dump_func_table[id](info, oss);
       pipe = id >= V_STORE ? V_PIPE_STORE : V_PIPE_LOAD;
@@ -870,7 +870,7 @@ class DisAssembler {
     auto visit_addr = bcode + offset * sizeof(uint64_t);
     constexpr uint64_t MASK_32 = 0xfffffffful;
     for (uint64_t i = 0; i < V_VISIT_NONE; ++i) {
-      if (g_visit_func_offset[i] == visit_id) {
+      if (System::Instance().g_visit_func_offset_[i] == visit_id) {
         visit_id = i;
         break;
       }

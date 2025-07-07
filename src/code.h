@@ -21,8 +21,6 @@
 #include "isa.h"
 #include "system.h"
 
-extern const uint64_t g_visit_func_offset[];
-
 namespace dvm {
 
 class VisitCoder {
@@ -128,8 +126,8 @@ class Code : public CodeWrap {
       *r.first |= static_cast<uint64_t>(visit_code - r.first) << V_HEAD_EXT_OFFSET;
     }
     uint64_t offset = visit_code - reinterpret_cast<uint64_t *>(data_) - 2;
-    uint64_t data =
-      g_visit_func_offset[visit->visit_id_] << V_ENTRY_VE_VISIT_ID_OFFSET | offset << V_ENTRY_VE_VISIT_OFFSET_OFFSET;
+    uint64_t data = System::Instance().g_visit_func_offset_[visit->visit_id_] << V_ENTRY_VE_VISIT_ID_OFFSET |
+                    offset << V_ENTRY_VE_VISIT_OFFSET_OFFSET;
     UpdateHead(data, 0, V_ENTRY_TYPE_VE);
   }
 
@@ -153,8 +151,8 @@ class Code : public CodeWrap {
     }
     uint64_t offset =
       visit_code - reinterpret_cast<uint64_t *>(data_) - (HeadSize() + sizeof(vCubeOp)) / sizeof(uint64_t);
-    uint64_t data =
-      g_visit_func_offset[V_VISIT_MIX] << V_ENTRY_VE_VISIT_ID_OFFSET | offset << V_ENTRY_VE_VISIT_OFFSET_OFFSET;
+    uint64_t data = System::Instance().g_visit_func_offset_[V_VISIT_MIX] << V_ENTRY_VE_VISIT_ID_OFFSET |
+                    offset << V_ENTRY_VE_VISIT_OFFSET_OFFSET;
     UpdateHead(data, V_ENTRY_FLAG_CUBE_MIX, V_ENTRY_TYPE_VE);
   }
 

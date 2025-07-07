@@ -2,11 +2,37 @@ VPATH = ./src:./include
 OBJ = ops.o kernel.o xkernel.o ckernel.o code.o dvm.o pass.o msprof.o system.o tuning.o comm.o
 
 CFLGAS = --std=c++17 -Werror -Wall -I./include $(PYBIND11_INCLUDES) -I${ASCEND_PATH}/include -fPIC -fvisibility=hidden
-CCE_FLGAS_C220 = --std=c++17 -Wno-int-to-pointer-cast --cce-aicore-only -DAICORE_ARCH_C220 --cce-auto-sync=off -mllvm -cce-aicore-function-stack-size=16000 -mllvm -cce-aicore-record-overflow=false  -mllvm -cce-aicore-addr-transform -mllvm --cce-aicore-jump-expand=true -mllvm -cce-aicore-mask-opt=false
+
+CCE_FLGAS_C220 = --std=c++17 -Wno-int-to-pointer-cast\
+				 --cce-aicore-only\
+                 --cce-auto-sync=off \
+                 -mllvm -cce-aicore-function-stack-size=16000 \
+                 -mllvm -cce-aicore-record-overflow=false \
+                 -mllvm -cce-aicore-addr-transform \
+                 -mllvm -cce-aicore-jump-expand=true \
+                 -mllvm -cce-aicore-mask-opt=false
+
+CCE_FLGAS_C310 = --std=c++17 -Wno-int-to-pointer-cast\
+				 --cce-aicore-arch=dav-c310 \
+                 --cce-aicore-only \
+                 -mllvm -cce-aicore-stack-size=0x8000 \
+                 -mllvm -cce-aicore-function-stack-size=0x8000 \
+                 -mllvm -cce-aicore-addr-transform \
+                 -mllvm -cce-aicore-or-combine=false \
+                 -mllvm -instcombine-code-sinking=false \
+                 -Xclang -fcce-vf-vl=256 \
+                 --cce-auto-sync=off \
+                 -mllvm -cce-aicore-jump-expand=true \
+                 -mllvm -cce-aicore-mask-opt=false \
+                 --cce-simd-vf-fusion=true \
+                 -mllvm -cce-aicore-dcci-before-kernel-end=false \
+                 -mllvm -cce-aicore-dcci-insert-for-scalar=false
+
 
 ifneq ($(dbg),)
 CFLGAS += -g -O0 -DDEBUG
 CCE_FLGAS_C220 += -DDEBUG
+CCE_FLGAS_C310 += -DDEBUG
 else
 CFLGAS += -O2
 endif
@@ -24,6 +50,7 @@ CFLGAS += -fsanitize=address -fsanitize-recover=address -fno-omit-frame-pointer
 endif
 
 VMAIN_OFFSET=0x$$(llvm-objdump -t vm_aic_c220.o | grep " dvm_mix_aic$$" | awk '{print $$5}')
+VMAIN_C310_OFFSET=0x$$(llvm-objdump -t vm_aic_c310.o | grep " dvm_mix_aic$$" | awk '{print $$5}')
 
 HEADERS = $(OBJ:.o=.h) isa.h
 
@@ -45,10 +72,12 @@ dry_run.o: dry_run.cc isa.h vm_aiv.cce vm_aic.cce
 ${OBJ}: %.o: %.cc $(HEADERS)
 	g++ -c $(CFLGAS) $< -o $@
 
-vm.o: g_vkernel_c220_bin
+vm.o: g_vkernel_c220_bin g_vkernel_c310_bin
 	echo "extern const" > vm.cc
 	xxd -i g_vkernel_c220_bin >> vm.cc
-	llvm-objdump -t g_vkernel_c220_bin | grep " F " | python scripts/find_addrs.py src/isa.h >> vm.cc
+	xxd -i g_vkernel_c310_bin >> vm.cc
+	llvm-objdump -t g_vkernel_c310_bin | grep " F " | python scripts/find_addrs.py src/isa.h c310 >> vm.cc
+	llvm-objdump -t g_vkernel_c220_bin | grep " F " | python scripts/find_addrs.py src/isa.h c220 >> vm.cc
 	g++ -c $(CFLGAS) vm.cc -o vm.o
 
 g_vkernel_c220_bin: vm_aiv_c220.o vm_aic_c220.o
@@ -59,6 +88,15 @@ vm_aiv_c220.o: vm_aiv.cce isa.h vm_aic_c220.o
 
 vm_aic_c220.o: vm_aic.cce isa.h
 	ccec -c -O2 $(CCE_FLGAS_C220) --cce-aicore-arch=dav-c220-cube src/vm_aic.cce -o vm_aic_c220.o
+
+g_vkernel_c310_bin: vm_aiv_c310.o vm_aic_c310.o
+	ld.lld -Ttext=0 vm_aic_c310.o vm_aiv_c310.o -static -o g_vkernel_c310_bin
+
+vm_aiv_c310.o: vm_aiv_c310.cce isa.h vm_aic_c310.o
+	ccec -c -O2 $(CCE_FLGAS_C310) -D VMAIN_OFFSET=$(VMAIN_C310_OFFSET)  src/vm_aiv_c310.cce -o vm_aiv_c310.o
+
+vm_aic_c310.o: vm_aic_c310.cce isa.h
+	ccec -c -O2 $(CCE_FLGAS_C310)  src/vm_aic_c310.cce -o vm_aic_c310.o
 
 clean:
 	rm -f *.o *.so *.a *bin vm.cc

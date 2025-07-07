@@ -16,16 +16,17 @@
 import sys
 import re
 
+
 def process_address(address):
     """
     Processes a hexadecimal address, ensuring it's within a valid range.
-    
+
     Parameters:
         address (str): The address to process.
-        
+
     Returns:
         str: Processed address in hexadecimal format.
-        
+
     Raises:
         ValueError: If the address exceeds the valid range.
     """
@@ -34,13 +35,14 @@ def process_address(address):
         raise ValueError("Address exceeds 0xFFFF.")
     return '0x' + address[-4:]
 
+
 def extract_instruction_name(line):
     """
     Extracts the instruction name from a line of code.
-    
+
     Parameters:
         line (str): A line of C++ code.
-        
+
     Returns:
         str or None: The extracted instruction name, or None if not found.
     """
@@ -51,9 +53,14 @@ def extract_instruction_name(line):
     else:
         return None
 
+
 if __name__ == '__main__':
     # Get arguments
-    isa_file = sys.argv[1]
+    if len(sys.argv) != 3:
+        print(f"Usage: {sys.argv[0]} <isa_file> <arch>")
+        sys.exit(1)
+
+    isa_file, arch = sys.argv[1], sys.argv[2]
 
     # Process symbol table to find function addresses
     try:
@@ -73,15 +80,15 @@ if __name__ == '__main__':
         for line in isa_file:
             if not in_insn:
                 if line.startswith('enum vAccInsnID'):
-                    print('extern const unsigned long int g_access_func_offset[] = {')
+                    print(f'extern const unsigned long int g_access_func_offset_{arch}[] = {{')
                     in_insn = True
                     pipe_cnt += 1
                 elif line.startswith('enum vSimdInsnID'):
-                    print('extern const unsigned long int g_simd_func_offset[] = {')
+                    print(f'extern const unsigned long int g_simd_func_offset_{arch}[] = {{')
                     in_insn = True
                     pipe_cnt += 1
                 elif line.startswith('enum vVisitID'):
-                    print('extern const unsigned long int g_visit_func_offset[] = {')
+                    print(f'extern const unsigned long int g_visit_func_offset_{arch}[] = {{')
                     in_insn = True
                     pipe_cnt += 1
             else:

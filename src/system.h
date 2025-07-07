@@ -53,14 +53,16 @@ namespace dvm {
   } while (0)
 void DvmException(const char *error_str);
 
-#define ERROR_CHECK(func)  do {            \
-    if ((func) != 0) {                     \
-      DvmException(#func);                 \
-    }                                      \
+#define ERROR_CHECK(func)  \
+  do {                     \
+    if ((func) != 0) {     \
+      DvmException(#func); \
+    }                      \
   } while (0)
 
 enum AiCoreArch {
   kAiCore_C220,
+  kAiCore_C310,
 };
 
 enum CoreType {
@@ -69,20 +71,25 @@ enum CoreType {
 };
 
 enum SocType {
+  // C220(B)
   kAscend910B1,
   kAscend910B2,
   kAscend910B3,
   kAscend910B4,
+  // C220(C)
   kAscend910_9391,
   kAscend910_9392,
   kAscend910_9381,
   kAscend910_9382,
   kAscend910_9372,
   kAscend910_9361,
+  // C310
+  kAscend910_9589,
+  kAscend910_9599,
   kSocUnknow,
 };
 
-using LaunchFunc = std::function<rtError_t(const void*, uint32_t, void*, uint32_t, rtSmDesc_t*, rtStream_t)>;
+using LaunchFunc = std::function<rtError_t(const void *, uint32_t, void *, uint32_t, rtSmDesc_t *, rtStream_t)>;
 
 class CubeTuner;
 class System {
@@ -130,6 +137,9 @@ class System {
 
   LaunchFunc rt_kernel_launch_;
   void *CreateStream();
+  const uint64_t *g_simd_func_offset_;
+  const uint64_t *g_access_func_offset_;
+  const uint64_t *g_visit_func_offset_;
 
  private:
   System();

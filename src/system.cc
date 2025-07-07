@@ -53,19 +53,40 @@ rtError_t rtGetC2cCtrlAddr(uint64_t *addr, uint32_t *len);
 #include "hccl/hccl.h"
 
 HcclResult HcclGetRootInfo(HcclRootInfo *rootInfo) { return HCCL_SUCCESS; }
-HcclResult HcclCommInitRootInfo(uint32_t nRanks, const HcclRootInfo *rootInfo, uint32_t rank, HcclComm *comm) { return HCCL_SUCCESS; }
+HcclResult HcclCommInitRootInfo(uint32_t nRanks, const HcclRootInfo *rootInfo, uint32_t rank, HcclComm *comm) {
+  return HCCL_SUCCESS;
+}
 HcclResult HcclGetRankId(HcclComm comm, uint32_t *rank) { return HCCL_SUCCESS; }
 HcclResult HcclGetRankSize(HcclComm comm, uint32_t *rankSize) { return HCCL_SUCCESS; }
 HcclResult HcclCommDestroy(HcclComm comm) { return HCCL_SUCCESS; }
 
-HcclResult HcclAllReduce(void *sendBuf, void *recvBuf, uint64_t count, HcclDataType dataType, HcclReduceOp op, HcclComm comm, aclrtStream stream) { return HCCL_SUCCESS; }
-HcclResult HcclAllGather(void *sendBuf, void *recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm, aclrtStream stream) { return HCCL_SUCCESS; }
-HcclResult HcclReduceScatter(void *sendBuf, void *recvBuf, uint64_t recvCount, HcclDataType dataType, HcclReduceOp op, HcclComm comm, aclrtStream stream) { return HCCL_SUCCESS; }
+HcclResult HcclAllReduce(void *sendBuf, void *recvBuf, uint64_t count, HcclDataType dataType, HcclReduceOp op,
+                         HcclComm comm, aclrtStream stream) {
+  return HCCL_SUCCESS;
+}
+HcclResult HcclAllGather(void *sendBuf, void *recvBuf, uint64_t sendCount, HcclDataType dataType, HcclComm comm,
+                         aclrtStream stream) {
+  return HCCL_SUCCESS;
+}
+HcclResult HcclReduceScatter(void *sendBuf, void *recvBuf, uint64_t recvCount, HcclDataType dataType, HcclReduceOp op,
+                             HcclComm comm, aclrtStream stream) {
+  return HCCL_SUCCESS;
+}
 #endif
+
+extern const uint64_t g_visit_func_offset_c310[];
+extern const uint64_t g_simd_func_offset_c310[];
+extern const uint64_t g_access_func_offset_c310[];
+
+extern const uint64_t g_visit_func_offset_c220[];
+extern const uint64_t g_simd_func_offset_c220[];
+extern const uint64_t g_access_func_offset_c220[];
+
+extern const unsigned char g_vkernel_c310_bin[];
+extern unsigned int g_vkernel_c310_bin_len;
 
 extern const unsigned char g_vkernel_c220_bin[];
 extern unsigned int g_vkernel_c220_bin_len;
-
 namespace dvm {
 // {sizeof(int8_t), sizeof(float16), sizeof(bfloat16), sizeof(float32), sizeof(int32_t)}
 const uint64_t ITEM_SIZE[dvm::kTypeEnd] = {sizeof(int8_t), 2, 2, sizeof(float), sizeof(int32_t), sizeof(int64_t)};
@@ -90,18 +111,27 @@ void DvmException(const char *error_str) {
 struct SocConfig {
   const char *name;
   SocType type;
+  AiCoreArch arch;
   uint64_t aicore_num;
   uint64_t l2_size;
 };
 
 constexpr uint64_t MB = 1024 * 1024;
 const SocConfig soc_configs[] = {
-  {"Ascend910B1", kAscend910B1, 25, 192 * MB},       {"Ascend910B2", kAscend910B2, 24, 192 * MB},
-  {"Ascend910B2C", kAscend910B2, 24, 192 * MB},      {"Ascend910B3", kAscend910B3, 20, 192 * MB},
-  {"Ascend910B4", kAscend910B4, 20, 96 * MB},        {"Ascend910B4-1", kAscend910B4, 20, 96 * MB},
-  {"Ascend910_9391", kAscend910_9391, 25, 192 * MB}, {"Ascend910_9392", kAscend910_9392, 25, 192 * MB},
-  {"Ascend910_9381", kAscend910_9381, 24, 192 * MB}, {"Ascend910_9382", kAscend910_9382, 24, 192 * MB},
-  {"Ascend910_9372", kAscend910_9372, 20, 192 * MB}, {"Ascend910_9361", kAscend910_9361, 20, 96 * MB},
+  {"Ascend910B1", kAscend910B1, kAiCore_C220, 25, 192 * MB},
+  {"Ascend910B2", kAscend910B2, kAiCore_C220, 24, 192 * MB},
+  {"Ascend910B2C", kAscend910B2, kAiCore_C220, 24, 192 * MB},
+  {"Ascend910B3", kAscend910B3, kAiCore_C220, 20, 192 * MB},
+  {"Ascend910B4", kAscend910B4, kAiCore_C220, 20, 96 * MB},
+  {"Ascend910B4-1", kAscend910B4, kAiCore_C220, 20, 96 * MB},
+  {"Ascend910_9391", kAscend910_9391, kAiCore_C220, 25, 192 * MB},
+  {"Ascend910_9392", kAscend910_9392, kAiCore_C220, 25, 192 * MB},
+  {"Ascend910_9381", kAscend910_9381, kAiCore_C220, 24, 192 * MB},
+  {"Ascend910_9382", kAscend910_9382, kAiCore_C220, 24, 192 * MB},
+  {"Ascend910_9372", kAscend910_9372, kAiCore_C220, 20, 192 * MB},
+  {"Ascend910_9361", kAscend910_9361, kAiCore_C220, 20, 96 * MB},
+  {"Ascend910_9589", kAscend910_9589, kAiCore_C310, 30, 128 * MB},  // Todo: aicore_num = 32
+  {"Ascend910_9599", kAscend910_9599, kAiCore_C310, 30, 128 * MB},  // Todo: aicore_num = 36
 };
 
 System::System() {
@@ -116,15 +146,32 @@ System::System() {
   EXCEPTION_IF(config == nullptr, "Unrecognized SoC Version.");
   soc_name_ = config->type;
 
-  arch_ = kAiCore_C220;
+  arch_ = config->arch;
   ub_workspace_size_ = 512;
-  local_mem_size_ = 192 * 1024 - ub_workspace_size_;
   event_num_ = 8;
   cube_core_num_ = config->aicore_num;
   vector_core_num_ = cube_core_num_ * 2;
   l2_size_ = config->l2_size;
   l1_size_ = 512 * 1024;
-  l0c_size_ = 128 * 1024;
+  const unsigned char *g_vkernel_bin;
+  unsigned int g_vkernel_bin_len;
+  if (arch_ == kAiCore_C220) {
+    g_access_func_offset_ = g_access_func_offset_c220;
+    g_simd_func_offset_ = g_simd_func_offset_c220;
+    g_visit_func_offset_ = g_visit_func_offset_c220;
+    g_vkernel_bin = g_vkernel_c220_bin;
+    g_vkernel_bin_len = g_vkernel_c220_bin_len;
+    l0c_size_ = 128 * 1024;
+    local_mem_size_ = 192 * 1024 - ub_workspace_size_;
+  } else if (arch_ == kAiCore_C310) {
+    g_access_func_offset_ = g_access_func_offset_c310;
+    g_simd_func_offset_ = g_simd_func_offset_c310;
+    g_visit_func_offset_ = g_visit_func_offset_c310;
+    g_vkernel_bin = g_vkernel_c310_bin;
+    g_vkernel_bin_len = g_vkernel_c310_bin_len;
+    l0c_size_ = 256 * 1024;
+    local_mem_size_ = 256 * 1024 - ub_workspace_size_;
+  }
 #ifdef VK_SIM_MODEL
   auto rt_binary_register = rtDevBinaryRegister;
   auto rt_function_register = rtFunctionRegister;
@@ -148,9 +195,9 @@ System::System() {
   void *module = nullptr;
   rtDevBinary_t dev_bin;
   dev_bin.version = 0;
-  dev_bin.data = g_vkernel_c220_bin;
+  dev_bin.data = g_vkernel_bin_;
   dev_bin.magic = RT_DEV_BINARY_MAGIC_ELF_AIVEC;
-  dev_bin.length = g_vkernel_c220_bin_len;
+  dev_bin.length = g_vkernel_bin_len_;
   err = rt_binary_register(&dev_bin, &module);
   EXCEPTION_IF(err != RT_ERROR_NONE, "reg vec binary failed");
   uint8_t *stub_func = reinterpret_cast<uint8_t *>(this) + Code::kTargetVec;
