@@ -10,14 +10,13 @@ CCE_FLGAS_C220 += -DDEBUG
 else
 CFLGAS += -O2
 endif
-LD_FLAGS = -L${ASCEND_PATH}/lib64 -lascendcl
 
 ifneq ($(DVM_SOC_NAME),)
-LD_FLAGS += -L${ASCEND_PATH}/toolkit/tools/simulator/${DVM_SOC_NAME}/lib -lruntime_camodel
+LD_FLAGS = -L${ASCEND_PATH}/toolkit/tools/simulator/${DVM_SOC_NAME}/lib -lruntime_camodel -L${ASCEND_PATH}/lib64 -lascendcl
 CFLGAS += -DVK_SIM_MODEL
 CCE_FLGAS_C220 += -g
 else
-LD_FLAGS += -lhccl
+LD_FLAGS = -L${ASCEND_PATH}/lib64 -lascendcl -lhccl
 endif
 
 ifneq ($(asan),)
