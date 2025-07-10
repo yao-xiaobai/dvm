@@ -370,7 +370,9 @@ void Comm::Init(void *hccl_comm) {
   comm_ = new HcclComm(hccl_comm);
 }
 
-Kernel::Kernel() : kernel_{nullptr}, msprof_helper_{nullptr} {}
+Kernel::Kernel() : kernel_{nullptr}, msprof_helper_{nullptr} {
+  g_system.Init();
+}
 
 Kernel::~Kernel() {
   delete kernel_;
@@ -689,6 +691,10 @@ NDObject *Kernel::AllGatherV2(NDObject *input, const Comm *comm) {
 }
 
 NDObject *Kernel::ReduceScatter(NDObject *input, const Comm *comm) {
+  if (input->obj_id_ != ObjectType::kMultiLoad) {
+    input = new ReshapeRankOp(input, comm->GetImpl());
+    kernel_->Append(input);
+  }
   NDObject *obj = new ReduceScatterOp(input, comm->GetImpl());
   kernel_->Append(obj);
   return obj;
@@ -813,9 +819,9 @@ int Kernel::MsProfLaunch(const char *op_name, const char *op_fullname, const Rel
   }
   std::lock_guard<std::mutex> lock(g_rt_kernel_launch_mutex);
   ScopedValueGuard<LaunchFunc> guard(
-    System::Instance().rt_kernel_launch_,
-    [real_rt_launch = System::Instance().rt_kernel_launch_, this](const void *stub, auto &&...rest_args) {
-      uint32_t target = reinterpret_cast<const uint8_t *>(stub) - reinterpret_cast<uint8_t *>(&System::Instance());
+    g_system.rt_kernel_launch_,
+    [real_rt_launch = g_system.rt_kernel_launch_, this](const void *stub, auto &&...rest_args) {
+      uint32_t target = reinterpret_cast<const uint8_t *>(stub) - reinterpret_cast<uint8_t *>(&g_system);
       msprof_helper_->Update(target);
       auto ret = real_rt_launch(stub, std::forward<decltype(rest_args)>(rest_args)...);
       msprof_helper_->ReportTask();
@@ -926,10 +932,10 @@ const char *Kernel::Das() const {
   return das.c_str();
 }
 
-void SetDeterministic(bool enable) { System::Instance().deterministic_ = enable; }
+void SetDeterministic(bool enable) { g_system.deterministic_ = enable; }
 
 void SetOnlineTuning(bool enable) {
-  auto &sys = System::Instance();
+  auto &sys = g_system;
   if (enable) {
     sys.online_tuner_ = new OnlineCubeTuner();
     sys.lazy_tuner_ = new LazyCubeTuner();

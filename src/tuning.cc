@@ -87,10 +87,10 @@ void OnlineCubeTuner::GenTile(CubeOp *op, vCubeOp *code) {
 }
 
 void OnlineCubeTuner::TileV3(TuneData &td, CubeOp *mm, vCubeOp *op) {
-  auto l0c_max = System::Instance().L0CSize() / FP32_SIZE;
+  auto l0c_max = g_system.L0CSize() / FP32_SIZE;
   auto bias_size = mm->bias_ ? MAX_BIAS_SIZE : 0;
-  auto l1_max = (System::Instance().L1Size() / 2 - bias_size) / ITEM_SIZE[mm->lhs_->type_id_];
-  auto core_num = System::Instance().CoreNum(CoreType::kCube);
+  auto l1_max = (g_system.L1Size() / 2 - bias_size) / ITEM_SIZE[mm->lhs_->type_id_];
+  auto core_num = g_system.CoreNum(CoreType::kCube);
   uint32_t round_m = RoundUp<uint32_t>(mm->m_align_, BLOCK_SIZE);
   uint32_t round_n = RoundUp<uint32_t>(mm->n_align_, BLOCK_SIZE);
   uint32_t round_k = RoundUp<uint32_t>(mm->k_align_, BLOCK_SIZE);
@@ -293,10 +293,10 @@ int LazyCubeTuner::Launch(CubeOp *op, Code &code, void *stream) {
 }
 
 void LazyCubeTuner::BuildTileSpace(CubeOp *op, vCubeOp *code, std::vector<TuningInfo *> &space) {
-  auto l0c_max = System::Instance().L0CSize() / FP32_SIZE;
+  auto l0c_max = g_system.L0CSize() / FP32_SIZE;
   auto bias_size = op->bias_ ? MAX_BIAS_SIZE : 0;
-  auto l1_max = (System::Instance().L1Size() / 2 - bias_size) / ITEM_SIZE[op->lhs_->type_id_];
-  auto core_num = System::Instance().CoreNum(CoreType::kCube);
+  auto l1_max = (g_system.L1Size() / 2 - bias_size) / ITEM_SIZE[op->lhs_->type_id_];
+  auto core_num = g_system.CoreNum(CoreType::kCube);
   uint32_t round_m = RoundUp<uint32_t>(op->m_align_, BLOCK_SIZE);
   uint32_t round_n = RoundUp<uint32_t>(op->n_align_, BLOCK_SIZE);
   uint32_t round_k = RoundUp<uint32_t>(op->k_align_, BLOCK_SIZE);

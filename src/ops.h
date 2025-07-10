@@ -670,7 +670,7 @@ class ReshapeOp : public CopyOp {
 
   bool VisitChangeRange(ChangeRange &range);
 
- private:
+ protected:
   ShapeRef *dst_shape_ref_;
   ShapeWithRef shape_;
   NDSpaceData ndd_;
@@ -955,7 +955,7 @@ class ReduceOp : public _ReduceOp {
       : _ReduceOp(input, red_op), keepdims_(keepdims) {
     dims_ref_ = dims_ref;
     shape_ref_ = &shape_;
-    if (System::Instance().deterministic_ && red_op_ == ReduceOpType::kSum) {
+    if (g_system.deterministic_ && red_op_ == ReduceOpType::kSum) {
       ws_num_ = 2;
       visit_ = new RedVisitCoder();
     } else {
@@ -1165,6 +1165,16 @@ class CommOp : public NDObject {
   NDSpaceData ndd_;
 };
 
+class ReshapeRankOp : public ReshapeOp {
+ public:
+  ReshapeRankOp(NDObject *input, const Communicator *comm)
+   : ReshapeOp(input, nullptr), comm_(comm) {
+    shape_ref_ = input->shape_ref_;
+  }
+  void Normalize(std::vector<NDObject *> &run_ops) override;
+  const Communicator *comm_;
+};
+
 // Not Support (rank_size, 1)
 class ReduceScatterOp : public CommOp {
  public:
@@ -1186,8 +1196,6 @@ class ReduceScatterOp : public CommOp {
   ShapeWithRef shape_;
   vSimdInsnID add_id_;
   DimArray round_tile_;
-  NDObject *reshape_op_{nullptr};
-  ShapeWithRef reshape_shape_;
 };
 
 class AllReduceOpBase : public CommOp {

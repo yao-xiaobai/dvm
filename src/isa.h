@@ -253,10 +253,10 @@ enum vAtomicType {
 __aicore_inline__ uint64_t vMakeHead(uint64_t id, uint64_t ext, uint64_t len, vPipe pipe) {
   if (pipe == V_PIPE_SIMD) {
     return ext << V_HEAD_EXT_OFFSET | len << V_HEAD_SIZE_OFFSET |
-           dvm::System::Instance().g_simd_func_offset_[id] << V_HEAD_ID_OFFSET | 1 << V_HEAD_SIMD_FLAG_OFFSET;
+           dvm::g_system.g_simd_func_offset_[id] << V_HEAD_ID_OFFSET | 1 << V_HEAD_SIMD_FLAG_OFFSET;
   } else {
     return ext << V_M_HEAD_EXT_OFFSET | len << V_M_HEAD_SIZE_OFFSET |
-           dvm::System::Instance().g_access_func_offset_[id] << V_HEAD_ID_OFFSET;
+           dvm::g_system.g_access_func_offset_[id] << V_HEAD_ID_OFFSET;
   }
 }
 template <typename T>
@@ -1733,13 +1733,13 @@ struct vVisitMix {
 
 // [entry]
 // common:
-//  data(36) << 28 | reserved(8) << 20 | code_size_8B(12) << 8 | next_stage(reserve: 1) << 5 | extern_code(1) << 4 |
+//  data(40) << 24 | reserved(4) << 20 | code_size_8B(12) << 8 | next_stage(reserve: 1) << 5 | extern_code(1) << 4 |
 //  cube_mix(1) << 3 | type(3)
 // data:
-//  cube: reserved(36) << 28 | common(28)
-//  parallel: block_sum(16) << 48 | reserved(20) << 28 | common(28)
-//  vector:   tile_body(24) << 40 | tail_tail(6) << 34 | block_num(6) << 28 | common(28)
-//  vectorEx: visit_offset_8B(16) << 48 | visit_id(16) << 32 | reserve(4) << 28 | common(28)
+//  cube: reserved(40) << 24 | common(24)
+//  parallel: block_sum(16) << 48 | reserved(24) << 24 | common(24)
+//  vector:   tile_body(24) << 40 | tail_tail(8) << 32 | block_num(8) << 24 | common(24)
+//  vectorEx: visit_offset_8B(16) << 48 | visit_id(16) << 32 | reserve(8) << 24 | common(24)
 
 #define V_ENTRY_TYPE_V 0
 #define V_ENTRY_TYPE_VE 1  // vector ext
@@ -1758,10 +1758,10 @@ struct vVisitMix {
 #define V_ENTRY_VP_BLOCK_SUM_BITS 16
 
 // vector
-#define V_ENTRY_V_BLOCK_NUM_OFFSET 28
-#define V_ENTRY_V_BLOCK_NUM_BITS 6
-#define V_ENTRY_V_TILE_TAIL_OFFSET 34
-#define V_ENTRY_V_TILE_TAIL_BITS 6
+#define V_ENTRY_V_BLOCK_NUM_OFFSET 24
+#define V_ENTRY_V_BLOCK_NUM_BITS 8
+#define V_ENTRY_V_TILE_TAIL_OFFSET 32
+#define V_ENTRY_V_TILE_TAIL_BITS 8
 #define V_ENTRY_V_TILE_BODY_OFFSET 40
 #define V_ENTRY_V_TILE_BODY_BITS 24
 

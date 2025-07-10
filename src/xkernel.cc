@@ -791,7 +791,7 @@ class EagerVector : public VectorKernel {
     size_t size = code_.HeadSize() + sizeof(vCubeOp);
     code_.Alloc(size);
     vCubeOp *body = reinterpret_cast<vCubeOp *>(code_.data_ + code_.HeadSize());
-    mm->CodeGen(body, System::Instance().lazy_tuner_);
+    mm->CodeGen(body, g_system.lazy_tuner_);
     code_.block_dim_ = mm->block_dim_;
     code_.data_size_ = size;
     code_.UpdateC();
@@ -803,7 +803,7 @@ class EagerVector : public VectorKernel {
     size_t post_reserve = ReserveCodeSize();  // TODO: visit size
     code_.Alloc(head_reserve + post_reserve);
     vCubeOp *cube_code = reinterpret_cast<vCubeOp *>(code_.data_ + code_.HeadSize());
-    mm->CodeGen(cube_code, System::Instance().lazy_tuner_);
+    mm->CodeGen(cube_code, g_system.lazy_tuner_);
     ASSERT(!mm->batch_fold_);
     BuildDomain();
     ShardParam shard;
@@ -834,7 +834,7 @@ class EagerVector : public VectorKernel {
 
   enum { kMaxPvNum = 8 };
   uint64_t CodeGenV(EagerVector **others, int other_num) {
-    uint64_t core_total = System::Instance().CoreNum();
+    uint64_t core_total = g_system.CoreNum();
     BuildDomain();
     if (other_num == 0) {
       return DoCodeGen(core_total);
@@ -972,7 +972,7 @@ VKernelE::VKernelE(WsAllocFunc func, void *user_data)
     if (const char *width = getenv("DVM_EAGER_PV_WIDTH"); width != nullptr) {
       g_eager_pv_width = std::stoi(width);
     } else {
-      g_eager_pv_width = System::Instance().deterministic_ ? 0 : 8;
+      g_eager_pv_width = g_system.deterministic_ ? 0 : 8;
     }
     ASSERT(g_eager_pv_width <= EagerVector::kMaxPvNum);
   }
@@ -1410,7 +1410,7 @@ std::string &VKernelE::DisAssemble() {
 }
 
 void VKernelE::TunerLaunch(EagerVector *kernel, void *stream) {
-  auto tuner = static_cast<LazyCubeTuner *>(System::Instance().lazy_tuner_);
+  auto tuner = static_cast<LazyCubeTuner *>(g_system.lazy_tuner_);
   tuner->Launch(kernel->mm_, kernel->code_, stream);
 }
 }  // namespace dvm

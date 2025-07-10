@@ -25,7 +25,7 @@
 namespace dvm {
 class MixKernel : public VKernel {
  public:
-  MixKernel() : VKernel(KernelType::kStaticMix), tuner_(System::Instance().online_tuner_) {}
+  MixKernel() : VKernel(KernelType::kStaticMix), tuner_(g_system.online_tuner_) {}
   ~MixKernel() override;
 
   void Append(NDObject *obj) override;
@@ -177,7 +177,7 @@ class VKernelE : public VKernel {
 
   void Launch(int kernel_idx, void *stream) {
     auto &code = reinterpret_cast<VKernel *>(kernels_[kernel_idx])->code_;
-    if (code.target_ == Code::kTargetCube && System::Instance().lazy_tuner_) {
+    if (code.target_ == Code::kTargetCube && g_system.lazy_tuner_) {
       TunerLaunch(kernels_[kernel_idx], stream);
     } else {
       code.Launch(extern_code_, stream);

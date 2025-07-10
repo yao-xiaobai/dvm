@@ -53,7 +53,7 @@ uint64_t ShardVector::ShardGen(int npart) {
   for (size_t i = 0; i < dims.size() - 1; ++i) {
     stride *= dims[i];
   }
-  uint64_t core_total = System::Instance().CoreNum();
+  uint64_t core_total = g_system.CoreNum();
   if (tail_tile > 0) {
     shard.tile[0] = tail_tile;
     Shard(shard);
@@ -78,7 +78,7 @@ uint64_t ShardVector::ShardGen(int npart) {
 }
 
 uint64_t ShardVector::GenRankParallel(uint64_t rank_size, uint64_t rank_stride, uint64_t part_stride, std::vector<ShardBind> &binds) {
-  uint64_t core_num = System::Instance().CoreNum();
+  uint64_t core_num = g_system.CoreNum();
   uint64_t code_offset = code_.HeadSize() + RoundUp(core_num * sizeof(uint64_t), 32ul);
   auto rank_reserve = RoundUp(ReserveCodeSize(), 32ul);
   code_.Alloc(code_offset + rank_reserve * rank_size);
@@ -254,7 +254,7 @@ int HcclCommWrap::LaunchWrap(void *workspace, void *stream) {
   if (stream) {
     return comm_->Launch(0, count_, stream);
   }
-  auto comm_stream = System::Instance().CommStream();
+  auto comm_stream = g_system.CommStream();
   aclrtEvent event;
   ERROR_CHECK(aclrtCreateEvent(&event));
   auto ret = comm_->Launch(0, count_, comm_stream);
@@ -302,7 +302,7 @@ int PrevCommWrap::LaunchWrap(void *workspace, void *stream) {
   uint64_t offset = 0;
   auto ws_ptr = static_cast<uint8_t *>(workspace);
   ws_ptr += stage_reloc_.Reloc(workspace);
-  auto comm_stream = System::Instance().CommStream();
+  auto comm_stream = g_system.CommStream();
   auto pipe_launch = [&offset, &ws_ptr, comm_stream, stream, this](ShardKernel::ShardCode &code) {
     for (uint64_t j = 0; j < code.repeat; ++j) {
       code.Reloc(offset);
@@ -334,7 +334,7 @@ int CommPostWrap::LaunchWrap(void *workspace, void *stream) {
   uint64_t offset = 0;
   auto ws_ptr = static_cast<uint8_t *>(workspace);
   ws_ptr += stage_reloc_.Reloc(workspace);
-  auto comm_stream = System::Instance().CommStream();
+  auto comm_stream = g_system.CommStream();
   auto pipe_launch = [&offset, &ws_ptr, comm_stream, stream, this](ShardKernel::ShardCode &code) {
     for (uint64_t j = 0; j < code.repeat; ++j) {
       comm_->Launch(offset, code.stride, comm_stream);

@@ -366,7 +366,6 @@ KernelPy::KernelPy(const std::string &ker_type, const std::string &run_type, int
   } else {
     kernel_.Reset(type);
   }
-  (void)System::Instance();  // early construct System
 }
 
 KernelPy::~KernelPy() {
@@ -936,12 +935,12 @@ class DevicePy {
  public:
   static std::string Arch() {
     static const char *soc_names[] = {"AscendC220"};
-    return soc_names[System::Instance().Arch()];
+    return soc_names[g_system.Arch()];
   }
-  static int CoreNum() { return System::Instance().CoreNum(); }
+  static int CoreNum() { return g_system.CoreNum(); }
   static std::string SocName() {
     static const char *soc_names[] = {"Ascend910B1", "Ascend910B2", "Ascend910B3", "Ascend910B4", "Unknow"};
-    return soc_names[System::Instance().SocName()];
+    return soc_names[g_system.SocName()];
   }
 };
 

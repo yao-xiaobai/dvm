@@ -282,7 +282,7 @@ class CodeGenHelper {
       // roughly reuse for simplify: ignore inputs barrier to be inserted
       xbuf = free_xbuf_.front().first;
       free_xbuf_.pop();
-    } else if (static_xbuf_ + xbuf_size_ <= System::Instance().LocalMemSize()) {
+    } else if (static_xbuf_ + xbuf_size_ <= g_system.LocalMemSize()) {
       xbuf = static_xbuf_;
       static_xbuf_ += xbuf_size_;
     } else {
@@ -707,7 +707,7 @@ std::string &VKernel::DisAssemble() {
 
 uint8_t *VectorKernel::DoCodeGen(uint64_t core_limit, uint8_t *code_ptr, uint64_t code_reserve) {
   int peak_live = Analyze();
-  int64_t free_mem = System::Instance().LocalMemSize() - ReserveCodeSize();
+  int64_t free_mem = g_system.LocalMemSize() - ReserveCodeSize();
   int64_t tile_size_limit = free_mem / (ITEM_SIZE[max_type_] * peak_live);  // max tile_size for each op
   // tiling
   if (likely(tiles_.empty())) {
@@ -732,7 +732,7 @@ uint8_t *VectorKernel::DoCodeGen(uint64_t core_limit, uint8_t *code_ptr, uint64_
   }
   // codegen
   code_.block_dim_ = core_limit;
-  forward_event_num_ = backward_event_num_ = System::Instance().EventNum();
+  forward_event_num_ = backward_event_num_ = g_system.EventNum();
   CodeGenHelper helper(*this, tile_size * ITEM_SIZE[max_type_]);
   auto code_end = helper.Generate(code_ptr, code_reserve);
   ASSERT(static_cast<uint64_t>(code_end - code_ptr) <= code_reserve);
@@ -1204,7 +1204,7 @@ class SplitVector : public VectorKernel {
       }
     }
     BuildDomain();
-    return DoCodeGen(System::Instance().CoreNum());
+    return DoCodeGen(g_system.CoreNum());
   }
   std::vector<NDObject *> build_ops_;
 };
@@ -1304,7 +1304,7 @@ uint64_t VKernelS::CodeGen() {
     delete stage_kernel_;
     return BrokerCodeGen(&stage_kernel_);
   }
-  return DoCodeGen(System::Instance().CoreNum());
+  return DoCodeGen(g_system.CoreNum());
 }
 
 void VKernelS::Append(NDObject *obj) {
@@ -1396,7 +1396,7 @@ uint64_t VKernelP::UpdateSummary(VectorKernel *k, uint64_t code_offset, uint64_t
 }
 
 uint64_t VKernelP::CodeGen() {
-  uint64_t core_num = System::Instance().CoreNum();
+  uint64_t core_num = g_system.CoreNum();
   uint64_t summaries_offset = code_.HeadSize();
   uint64_t child_offset = summaries_offset + RoundUp(core_num * sizeof(uint64_t), 32ul);
   uint64_t code_reserve = child_offset;

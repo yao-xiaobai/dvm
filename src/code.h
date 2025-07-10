@@ -126,7 +126,7 @@ class Code : public CodeWrap {
       *r.first |= static_cast<uint64_t>(visit_code - r.first) << V_HEAD_EXT_OFFSET;
     }
     uint64_t offset = visit_code - reinterpret_cast<uint64_t *>(data_) - 2;
-    uint64_t data = System::Instance().g_visit_func_offset_[visit->visit_id_] << V_ENTRY_VE_VISIT_ID_OFFSET |
+    uint64_t data = g_system.g_visit_func_offset_[visit->visit_id_] << V_ENTRY_VE_VISIT_ID_OFFSET |
                     offset << V_ENTRY_VE_VISIT_OFFSET_OFFSET;
     UpdateHead(data, 0, V_ENTRY_TYPE_VE);
   }
@@ -151,7 +151,7 @@ class Code : public CodeWrap {
     }
     uint64_t offset =
       visit_code - reinterpret_cast<uint64_t *>(data_) - (HeadSize() + sizeof(vCubeOp)) / sizeof(uint64_t);
-    uint64_t data = System::Instance().g_visit_func_offset_[V_VISIT_MIX] << V_ENTRY_VE_VISIT_ID_OFFSET |
+    uint64_t data = g_system.g_visit_func_offset_[V_VISIT_MIX] << V_ENTRY_VE_VISIT_ID_OFFSET |
                     offset << V_ENTRY_VE_VISIT_OFFSET_OFFSET;
     UpdateHead(data, V_ENTRY_FLAG_CUBE_MIX, V_ENTRY_TYPE_VE);
   }
@@ -215,11 +215,11 @@ class Code : public CodeWrap {
     }
     if (target_ == kTargetMix) {
       uint32_t ffts_len;
-      auto ret = System::Instance().rtGetC2cCtrlAddr(reinterpret_cast<uint64_t *>(data_), &ffts_len);
+      auto ret = g_system.rtGetC2cCtrlAddr(reinterpret_cast<uint64_t *>(data_), &ffts_len);
       if (ret != RT_ERROR_NONE) return ret;
     }
-    uint8_t *stub_func = System::Instance().StubFunc(target_);
-    return System::Instance().rtKernelLaunch(stub_func, block_dim_, data_, data_size_, stream);
+    uint8_t *stub_func = g_system.StubFunc(target_);
+    return g_system.rtKernelLaunch(stub_func, block_dim_, data_, data_size_, stream);
   }
   int LaunchEx(void *workspace, void *stream);
   uint64_t ReserveCodeSpace(uint64_t workspace_size);

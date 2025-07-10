@@ -203,23 +203,35 @@ bool g_cube_core{false};
 void *g_bytecode{nullptr};
 void *g_bytecode_ub{nullptr};
 LaunchFunc g_origin_launch;
-std::unordered_map<uint8_t *, std::pair<const char *, uint8_t *>> g_functable;
+
+struct FuncEntry {
+  const uint64_t **offsets;
+  int idx;
+  const char *name;
+  void *func;
+};
+std::vector<FuncEntry> g_functable;
 
 uint64_t get_subblockdim() { return 2; }
 uint64_t get_subblockid() { return g_subblockid; }
 void *get_para_base() { return g_bytecode; }
 uint8_t *GetFunc(uint64_t id, uint8_t *base_addr) {
-  auto &func = g_functable[base_addr + id];
-  std::cout << "[" << func.first << "]" << std::endl;
-  return func.second;
+  for (auto &e: g_functable) {
+    if ((*e.offsets)[e.idx] == reinterpret_cast<uint64_t>(base_addr + id)) {
+      std::cout << "[" << e.name << "]" << std::endl;
+      return static_cast<uint8_t *>(e.func);
+    }
+  }
+  std::cout << "GetFunc failed!" << std::endl;
+  return nullptr;
 }
 
 struct FuncRegister {
-  FuncRegister(const uint64_t offsets[], int op_id, const char *name, void *func) {
-    g_functable.emplace(reinterpret_cast<uint8_t *>(offsets[op_id]), std::make_pair(name, reinterpret_cast<uint8_t *>(func)));
+  FuncRegister(const uint64_t **offsets, int op_id, const char *name, void *func) {
+    g_functable.emplace_back(FuncEntry{offsets, op_id, name, func});
   }
 };
-#define DEF_DRY_FUNC(offsets, OP, func) FuncRegister g_dryfunc_##OP(dvm::System::Instance().offsets##_, OP, #OP, (void *)(&func));
+#define DEF_DRY_FUNC(offsets, OP, func) FuncRegister g_dryfunc_##OP(&dvm::g_system.offsets##_, OP, #OP, (void *)(&func));
 
 #include "vm_aiv.cce"
 #include "vm_aic.cce"
@@ -247,7 +259,7 @@ rtError_t DryLaunch(const void *stub, uint32_t block, void *args, uint32_t size,
 }
 
 void DryRunEntry(uint64_t core_idx, bool is_cube) {
-  auto &sys = System::Instance();
+  auto &sys = g_system;
   g_origin_launch = sys.rt_kernel_launch_;
   sys.rt_kernel_launch_ = DryLaunch;
   g_cube_core = is_cube;
@@ -262,7 +274,7 @@ void DryRunEntry(uint64_t core_idx, bool is_cube) {
 }
 
 void DryRunExit() {
-  auto &sys = System::Instance();
+  auto &sys = g_system;
   sys.rt_kernel_launch_ = g_origin_launch;
 }
 }  // namespace dvm

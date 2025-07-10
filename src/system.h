@@ -94,12 +94,13 @@ using LaunchFunc = std::function<rtError_t(const void *, uint32_t, void *, uint3
 class CubeTuner;
 class System {
  public:
-  static System &Instance() {
-    static System obj;
-    return obj;
-  }
-
+  System() = default;
   ~System();
+  void Init() {
+    if (!inited_) {
+      DoInit();
+    }
+  }
 
   // hardware config
   AiCoreArch Arch() const { return arch_; }
@@ -142,7 +143,9 @@ class System {
   const uint64_t *g_visit_func_offset_;
 
  private:
-  System();
+  void DoInit();
+  bool inited_{false};
+
   AiCoreArch arch_;
   uint64_t local_mem_size_;
   uint64_t ub_workspace_size_;
@@ -157,6 +160,8 @@ class System {
   void *rt_handle_;
   rtError_t (*rt_get_c2c_addr_)(uint64_t *addr, uint32_t *len){nullptr};
 };
+
+extern System g_system;
 
 constexpr uint64_t SIMD_BLOCK_SIZE = 32;
 constexpr uint64_t SIMD_REPEAT_SIZE = 256;

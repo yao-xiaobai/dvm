@@ -442,7 +442,7 @@ class AtomicCleanWrap : public CodeWrap {
   void CodeGen(Code &code, NDAccess *store) {
     clear_shape_data_ = std::accumulate(store->shape_ref_->data, store->shape_ref_->data + store->shape_ref_->size, 1LL,
                                         std::multiplies{});
-    if (System::Instance().deterministic_) {
+    if (g_system.deterministic_) {
       clear_shape_data_ += 32 / sizeof(float);
     }
     kernel_.CodeGen();
@@ -903,7 +903,7 @@ int NDStore::Emit(VectorKernel &k) {
       }
     }
   }
-  if (k.comm_op_ && k.comm_op_->GetObjectType() == kAllGatherV2) {
+  if (lhs_->GetObjectType() == kAllGatherV2) {
     vStoreAG op;
     op.to = addr_.data;
     op.xn = k.comm_op_->xbufs_[0];
@@ -2168,7 +2168,7 @@ void CubeOp::InferCubeConfig() {
     m_real *= lhs_->nd_[2];
     if (lhs_->nd_.size() > 3) m_real *= lhs_->nd_[3];
   }
-  int64_t k_stride = System::Instance().L2Size() / (m_real + n_real_) / 2;
+  int64_t k_stride = g_system.L2Size() / (m_real + n_real_) / 2;
   if ((k_stride << 1) < k_real_ && k_real_ > MAX_SPLIT_K) {
     tactics_.enable_splitk = true;
     tactics_.k_stride = std::min(k_stride / ALIGN_256 * ALIGN_256, MAX_SPLIT_K);
@@ -2226,8 +2226,8 @@ float CubeOp::CostFunc(vCubeOp *op, uint32_t m0, uint32_t n0) {
     return std::numeric_limits<float>::max();
   }
   auto core_need = m_loop * n_loop;
-  auto core_num = System::Instance().CoreNum(CoreType::kCube);
-  auto l2_num = System::Instance().L2Size() / ITEM_SIZE[lhs_->type_id_];
+  auto core_num = g_system.CoreNum(CoreType::kCube);
+  auto l2_num = g_system.L2Size() / ITEM_SIZE[lhs_->type_id_];
   uint32_t block_dim = core_need < core_num ? core_need : core_num;
   uint32_t m_once = block_dim < n_loop ? m0 : block_dim / n_loop * m0;
 
@@ -2254,7 +2254,7 @@ void CubeOp::Tile(vCubeOp *op) {
   auto axis_max = AXES_ALIGN_SIZE / ITEM_SIZE[lhs_->type_id_];
   auto pri_axis0_max = pri_axis < axis_max ? pri_axis : axis_max;
   auto axis0_max = axis < axis_max ? axis : axis_max;
-  auto l0c_num = System::Instance().L0CSize() / FP32_SIZE;
+  auto l0c_num = g_system.L0CSize() / FP32_SIZE;
   uint32_t pri_axis0_init = BLOCK_SIZE;
   uint32_t axis0_init = BLOCK_SIZE;
   // The maximum value can be returned by cost function.
@@ -2282,7 +2282,7 @@ void CubeOp::Tile(vCubeOp *op) {
   uint32_t cubeBlockSize = CUBE_BLOCK_SIZE;
   uint32_t kBlockSize = BLOCK_SIZE;
   auto bias_size = bias_ ? MAX_BIAS_SIZE : 0;
-  auto l1_ping_pong_num = (System::Instance().L1Size() / 2 - bias_size) / ITEM_SIZE[lhs_->type_id_];
+  auto l1_ping_pong_num = (g_system.L1Size() / 2 - bias_size) / ITEM_SIZE[lhs_->type_id_];
   auto k0_max = l1_ping_pong_num / (op->m0 + op->n0);
   op->k0 =
     k0_max < cubeBlockSize ? RoundDown<uint32_t>(k0_max, kBlockSize) : RoundDown<uint32_t>(k0_max, cubeBlockSize);
@@ -2308,7 +2308,7 @@ void CubeOp::Dump(bool verbose, std::ostringstream &oss) {
 }
 
 void CubeOp::TileV1(vCubeOp *op) {
-  if (System::Instance().SocName() == kAscend910B4 || System::Instance().SocName() == kAscend910B3) {
+  if (g_system.SocName() == kAscend910B4 || g_system.SocName() == kAscend910B3) {
     uint32_t swizzle_type = m_align_ < n_align_ ? V_CUBE_SWIZ_VISIT_zN : V_CUBE_SWIZ_VISIT_nZ;
 
     TileV2(op, swizzle_type);
@@ -2317,7 +2317,7 @@ void CubeOp::TileV1(vCubeOp *op) {
   Tile(op);
   op->swizzle = vCubeOp::SwizzleEncode(op->m_real > op->n_real ? V_CUBE_SWIZ_VISIT_nZ : V_CUBE_SWIZ_VISIT_zN,
                                        DEFAULT_SWIZZLE_COUNT);
-  auto core_num = System::Instance().CoreNum(CoreType::kCube);
+  auto core_num = g_system.CoreNum(CoreType::kCube);
   op->m_loop = CeilDiv(m_real_, m0_);
   op->n_loop = CeilDiv(n_real_, n0_);
   core_loop_ = op->m_loop * op->n_loop * batch_c0_ * batch_c1_;
@@ -2328,8 +2328,8 @@ static uint32_t GetSwizzle(uint64_t major, uint64_t minor, uint64_t major_loop, 
                            bool major_align, bool minor_align, uint32_t block_dim, float &mincost) {
   constexpr float L2_BW = 5.0f;
   const uint64_t CACHE_LINE = 512 / ITEM_SIZE[kFloat16];
-  uint32_t core_num = System::Instance().CoreNum(CoreType::kCube);
-  uint64_t cache_limit = (System::Instance().L2Size() / ITEM_SIZE[kFloat16] - 256 * 128 * 8 * core_num) / k_real;
+  uint32_t core_num = g_system.CoreNum(CoreType::kCube);
+  uint64_t cache_limit = (g_system.L2Size() / ITEM_SIZE[kFloat16] - 256 * 128 * 8 * core_num) / k_real;
   uint64_t swizzle_cnt = 0;
   uint64_t minsize = major * major_loop + minor * minor_loop;
   for (uint64_t cnt = std::min(static_cast<uint64_t>(block_dim), major_loop); cnt >= 1; --cnt) {
@@ -2381,9 +2381,9 @@ static uint32_t GetSwizzle(uint64_t major, uint64_t minor, uint64_t major_loop, 
 }
 
 void CubeOp::TileV2(vCubeOp *op, uint32_t swizzle_type) {
-  auto l0c_max = System::Instance().L0CSize() / FP32_SIZE;
+  auto l0c_max = g_system.L0CSize() / FP32_SIZE;
   auto bias_size = bias_ ? MAX_BIAS_SIZE : 0;
-  auto l1_max = (System::Instance().L1Size() / 2 - bias_size) / ITEM_SIZE[lhs_->type_id_];
+  auto l1_max = (g_system.L1Size() / 2 - bias_size) / ITEM_SIZE[lhs_->type_id_];
   float mincost = std::numeric_limits<float>::max();
   uint32_t round_m = RoundUp<uint32_t>(m_align_, BLOCK_SIZE);
   uint32_t round_n = RoundUp<uint32_t>(n_align_, BLOCK_SIZE);
@@ -2417,7 +2417,7 @@ void CubeOp::TileV2(vCubeOp *op, uint32_t swizzle_type) {
       if (n0 > round_n) n0 = round_n;
     }
     // 2. get core_loop, block_dim
-    uint32_t core_num = System::Instance().CoreNum(CoreType::kCube);
+    uint32_t core_num = g_system.CoreNum(CoreType::kCube);
     uint32_t m_loop = CeilDiv(op->m_real, m0);
     uint32_t n_loop = CeilDiv(op->n_real, n0);
     uint32_t core_loop = m_loop * n_loop * batch_c0_ * batch_c1_;
@@ -2581,7 +2581,7 @@ void GmmOp::CodeGen(vCubeOp *op, CubeTuner *tuner) {
   op->gm_group_list = static_cast<NDAccess *>(group_list_)->addr_.data;
   op->group_list_size = group_list_->shape_ref_->data[0];
 
-  block_dim_ = System::Instance().CoreNum(CoreType::kCube);
+  block_dim_ = g_system.CoreNum(CoreType::kCube);
   if (group_type_ == kSplit_K) {
     core_loop_ = op->m_loop * op->n_loop * op->group_list_size;
   }
@@ -2616,6 +2616,21 @@ int CommIdWrap::LaunchWrap(void *workspace, void *stream) {
   return next_->LaunchWrap(workspace, stream);
 }
 
+void ReshapeRankOp::Normalize(std::vector<NDObject *> &run_ops) {
+  size_t last_idx = lhs_->nd_.size() - 1;
+  for (size_t i = 0; i < last_idx; ++i) {
+    ndd_.dims[i] = lhs_->nd_[i];
+  }
+  auto last_dim = lhs_->nd_[last_idx];
+  auto rank_size = comm_->GetRankSize();
+  if (last_dim != rank_size) {
+    ndd_.dims[last_idx] = last_dim / rank_size;
+    last_idx++;
+  }
+  ndd_.dims[last_idx] = rank_size;
+  ndd_.dims.resize(last_idx + 1);
+}
+
 ReduceScatterOp::ReduceScatterOp(NDObject *input, const Communicator *comm)
     : CommOp(input, comm, ObjectType::kReduceScatter) {
   add_id_ = binary_id_list[kAdd].ids[type_id_];
@@ -2624,21 +2639,11 @@ ReduceScatterOp::ReduceScatterOp(NDObject *input, const Communicator *comm)
   if (multi_load_) store_lhs_ = false;
 }
 
-ReduceScatterOp::~ReduceScatterOp() {
-  if (reshape_op_) {
-    delete reshape_op_;
-  }
-}
+ReduceScatterOp::~ReduceScatterOp() {}
 
 void ReduceScatterOp::Normalize(std::vector<NDObject *> &run_ops) {
-  if (reshape_op_) {
-    // recover original lhs_
-    lhs_ = reshape_op_->lhs_;
-    delete reshape_op_;
-    reshape_op_ = nullptr;
-  }
   const ShapeRef *input_shape_ref = lhs_->shape_ref_;
-  size_t start_idx = lhs_->nd_[lhs_->nd_.size() - 1] != comm_->GetRankSize() ? 1 : 0;
+  size_t start_idx = input_shape_ref->data[0] != comm_->GetRankSize() ? 1 : 0;
   if (multi_load_) {
     start_idx = 0;
   }
@@ -2649,12 +2654,6 @@ void ReduceScatterOp::Normalize(std::vector<NDObject *> &run_ops) {
   if (start_idx == 1) {
     shape_[0] = comm_->GetRankSize();
     shape_[1] /= shape_[0];
-    reshape_shape_ = shape_;
-    // eg: 4p, [256, 256] -> [4, 64, 256]
-    reshape_op_ = new ReshapeOp(lhs_, &reshape_shape_);
-    reshape_op_->Normalize(run_ops);
-    run_ops.push_back(reshape_op_);
-    lhs_ = reshape_op_;
   }
   ndd_.dims = lhs_->nd_.dims();
   if (multi_load_) {
@@ -2728,9 +2727,6 @@ void ReduceScatterOp::AlignProp(NDObject *op, PropRange &range) {
 
 void ReduceScatterOp::Dump(bool verbose, std::ostringstream &oss) {
   oss << "ReduceScatter";
-  if (lhs_ == reshape_op_) {
-    oss << "(WithReshape)";
-  }
 }
 
 void ReduceScatterOp::Tile(const TileParam &tp) {
@@ -2760,8 +2756,8 @@ int ReduceScatterOp::Emit(VectorKernel &k) {
   uint64_t tile_stride_size = tile_stride * ITEM_SIZE[type_id_];
   auto rank_size = comm_->GetRankSize();
   auto rank_id = comm_->GetRankId();
-  uint64_t forward_event = System::Instance().EventNum() - 1;
-  uint64_t backward_event = System::Instance().EventNum() - 1;
+  uint64_t forward_event = g_system.EventNum() - 1;
+  uint64_t backward_event = g_system.EventNum() - 1;
   uint64_t backward_event2 = backward_event - 1;
   int code_size = 0;
   uint64_t *current_insn{nullptr};
@@ -2848,8 +2844,8 @@ int ReduceScatterOp::MultiLoadEmit(VectorKernel &k) {
   uint64_t tile_stride_size = tile_stride * ITEM_SIZE[type_id_];
   auto rank_size = comm_->GetRankSize();
   auto rank_id = comm_->GetRankId();
-  uint64_t forward_event = System::Instance().EventNum() - 1;
-  uint64_t backward_event = System::Instance().EventNum() - 1;
+  uint64_t forward_event = g_system.EventNum() - 1;
+  uint64_t backward_event = g_system.EventNum() - 1;
   uint64_t backward_event2 = backward_event - 1;
   int code_size = 0;
   uint64_t *current_insn{nullptr};
@@ -2955,8 +2951,8 @@ int AllReduceOp<is_bf16>::MatmulEmit(VectorKernel &k) {
   uint64_t lead_align = ndd_.lead_stride();
   uint64_t tile_stride = ndd_.stride_back() / lead_align * ndd_.lead_dim();
   uint64_t tile_stride_size = tile_stride * ITEM_SIZE[type_id_];
-  uint64_t forward_event = System::Instance().EventNum() - 1;
-  uint64_t backward_event = System::Instance().EventNum() - 1;
+  uint64_t forward_event = g_system.EventNum() - 1;
+  uint64_t backward_event = g_system.EventNum() - 1;
   uint64_t backward_event2 = backward_event - 1;
 
   // nop
@@ -3240,8 +3236,8 @@ int AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
   uint64_t tile_stride_size = tile_stride * ITEM_SIZE[type_id_];
   auto rank_size = comm_->GetRankSize();
   auto rank_id = comm_->GetRankId();
-  uint64_t forward_event = System::Instance().EventNum() - 1;
-  uint64_t backward_event = System::Instance().EventNum() - 1;
+  uint64_t forward_event = g_system.EventNum() - 1;
+  uint64_t backward_event = g_system.EventNum() - 1;
   uint64_t backward_event2 = backward_event - 1;
   int code_size = 0;
   uint64_t *current_insn{nullptr};
@@ -3608,8 +3604,8 @@ int AllGatherOp::Emit(VectorKernel &k) {
   auto rank_id = comm_->GetRankId();
   int code_size = 0;
   uint64_t *current_insn{nullptr};
-  uint64_t forward_event = System::Instance().EventNum() - 1;
-  uint64_t backward_event = System::Instance().EventNum() - 1;
+  uint64_t forward_event = g_system.EventNum() - 1;
+  uint64_t backward_event = g_system.EventNum() - 1;
 
   // TODO: If we do not consider prologue fusion of AllGather, then we can find load in this way.
   // But if we consider prologue fusion, this is not a general way to get round_tile_ of load.
@@ -3724,8 +3720,8 @@ int AllGatherV2Op::Emit(VectorKernel &k) {
   auto rank_id = comm_->GetRankId();
   int code_size = 0;
   uint64_t *current_insn{nullptr};
-  auto forward_event = System::Instance().EventNum() - 1;
-  auto backward_event = System::Instance().EventNum() - 1;
+  auto forward_event = g_system.EventNum() - 1;
+  auto backward_event = g_system.EventNum() - 1;
 
   // nop
   code_size += vNop::Encode(insn_);
