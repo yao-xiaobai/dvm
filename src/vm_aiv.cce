@@ -83,14 +83,12 @@ __aicore_inline__ void vFloor(__ubuf__ float *x, uint8_t repeat, uint16_t repeat
   vconv_f322s32c((__ubuf__ int32_t *)x, x, repeat, 1, 1, repeatStride, repeatStride);
   pipe_barrier(PIPE_V);
   vconv_s322f32(x, (__ubuf__ int32_t *)x, repeat, 1, 1, repeatStride, repeatStride);
-  pipe_barrier(PIPE_V);
 }
 
 __aicore_inline__ void vFloor(__ubuf__ half *x, uint8_t repeat, uint16_t repeatStride) {
   vconv_f162s16c((__ubuf__ int16_t *)x, x, repeat, 1, 1, repeatStride, repeatStride);
   pipe_barrier(PIPE_V);
   vconv_s162f16(x, (__ubuf__ int16_t *)x, repeat, 1, 1, repeatStride, repeatStride);
-  pipe_barrier(PIPE_V);
 }
 
 __aicore_inline__ void repeat_vcadd(__ubuf__ float *dst, __ubuf__ float *src, uint16_t repeat, uint16_t dstRepeatStride,
@@ -139,108 +137,83 @@ __aicore_inline__ void SelectMode2(__ubuf__ T *dst, __ubuf__ T *src0, __ubuf__ T
   vsel(dst, src0, src1, repeat, 1, 1, 1, repeatStride, repeatStride, repeatStride, 2);
 }
 
-#define DELCARE_BINARY(builtin, VTYPE)                                                                          \
-  __aicore_inline__ void repeat_##builtin(__ubuf__ VTYPE *dst, __ubuf__ VTYPE *src0, __ubuf__ VTYPE *src1,  \
-                                              uint16_t repeat, uint8_t dstBlockStride, uint8_t src0BlockStride, \
-                                              uint8_t src1BlockStride, uint8_t dstRepeatStride,                 \
-                                              uint8_t src0RepeatStride, uint8_t src1RepeatStride) {             \
-    for (; repeat > 255; repeat -= 255) {                                                                       \
-      builtin(dst, src0, src1, 255, dstBlockStride, src0BlockStride, src1BlockStride, dstRepeatStride,          \
-              src0RepeatStride, src1RepeatStride);                                                              \
-      dst += 255 * TYPE_SHIFT(VTYPE) * dstRepeatStride;                                                         \
-      src0 += 255 * TYPE_SHIFT(VTYPE) * src0RepeatStride;                                                       \
-      src1 += 255 * TYPE_SHIFT(VTYPE) * src1RepeatStride;                                                       \
-    }                                                                                                           \
-    builtin(dst, src0, src1, repeat, dstBlockStride, src0BlockStride, src1BlockStride, dstRepeatStride,         \
-            src0RepeatStride, src1RepeatStride);                                                                \
-  }
-
-#define DELCARE_BINARYS(builtin, VTYPE)                                                                             \
-  __aicore_inline__ void repeat_##builtin(__ubuf__ VTYPE *dst, __ubuf__ VTYPE *src, VTYPE val, uint16_t repeat, \
-                                              uint16_t dstBlockStride, uint16_t srcBlockStride,                     \
-                                              uint16_t dstRepeatStride, uint16_t srcRepeatStride) {                 \
+#define DELCARE_BINARY(builtin)                                                                                     \
+  template <typename T>                                                                                             \
+  __aicore_inline__ void repeat_##builtin(__ubuf__ T *dst, __ubuf__ T *src0, __ubuf__ T *src1, uint16_t repeat,     \
+                                          uint8_t dstBlockStride, uint8_t src0BlockStride, uint8_t src1BlockStride, \
+                                          uint8_t dstRepeatStride, uint8_t src0RepeatStride,                        \
+                                          uint8_t src1RepeatStride) {                                               \
     for (; repeat > 255; repeat -= 255) {                                                                           \
-      builtin(dst, src, val, 255, dstBlockStride, srcBlockStride, dstRepeatStride, srcRepeatStride);                \
-      dst += 255 * TYPE_SHIFT(VTYPE) * dstRepeatStride;                                                             \
-      src += 255 * TYPE_SHIFT(VTYPE) * srcRepeatStride;                                                             \
+      builtin(dst, src0, src1, 255, dstBlockStride, src0BlockStride, src1BlockStride, dstRepeatStride,              \
+              src0RepeatStride, src1RepeatStride);                                                                  \
+      dst += 255 * TYPE_SHIFT(T) * dstRepeatStride;                                                                 \
+      src0 += 255 * TYPE_SHIFT(T) * src0RepeatStride;                                                               \
+      src1 += 255 * TYPE_SHIFT(T) * src1RepeatStride;                                                               \
     }                                                                                                               \
-    builtin(dst, src, val, repeat, dstBlockStride, srcBlockStride, dstRepeatStride, srcRepeatStride);               \
+    builtin(dst, src0, src1, repeat, dstBlockStride, src0BlockStride, src1BlockStride, dstRepeatStride,             \
+            src0RepeatStride, src1RepeatStride);                                                                    \
   }
 
-#define DELCARE_UNARYS(builtin, VTYPE)                                                              \
-  __aicore_inline__ void repeat_##builtin(__ubuf__ VTYPE *dst, VTYPE val, uint16_t repeat,      \
-                                              uint16_t dstBlockStride, uint16_t srcBlockStride,     \
-                                              uint16_t dstRepeatStride, uint16_t srcRepeatStride) { \
-    for (; repeat > 255; repeat -= 255) {                                                           \
-      builtin(dst, val, 255, dstBlockStride, srcBlockStride, dstRepeatStride, srcRepeatStride);     \
-      dst += 255 * TYPE_SHIFT(VTYPE) * dstRepeatStride;                                             \
-    }                                                                                               \
-    builtin(dst, val, repeat, dstBlockStride, srcBlockStride, dstRepeatStride, srcRepeatStride);    \
+#define DELCARE_UNARYS(builtin)                                                                             \
+  template <typename T>                                                                                     \
+  __aicore_inline__ void repeat_##builtin(__ubuf__ T *dst, T val, uint16_t repeat, uint16_t dstBlockStride, \
+                                          uint16_t srcBlockStride, uint16_t dstRepeatStride,                \
+                                          uint16_t srcRepeatStride) {                                       \
+    for (; repeat > 255; repeat -= 255) {                                                                   \
+      builtin(dst, val, 255, dstBlockStride, srcBlockStride, dstRepeatStride, srcRepeatStride);             \
+      dst += 255 * TYPE_SHIFT(T) * dstRepeatStride;                                                         \
+    }                                                                                                       \
+    builtin(dst, val, repeat, dstBlockStride, srcBlockStride, dstRepeatStride, srcRepeatStride);            \
   }
 
-#define DELCARE_CMPS(builtin, VTYPE)                                                                              \
-  __aicore_inline__ void repeat_##builtin(__ubuf__ uint8_t *dst, __ubuf__ VTYPE *src0, VTYPE src1,            \
-                                              uint16_t repeat, uint16_t dstBlockStride, uint16_t src0BlockStride, \
-                                              uint8_t dstRepeatStride, uint8_t src0RepeatStride) {                \
-    for (; repeat > 255; repeat -= 255) {                                                                         \
-      builtin(dst, src0, src1, 255, dstBlockStride, src0BlockStride, dstRepeatStride, src0RepeatStride);          \
-      dst += 255 * 32 * dstRepeatStride;                                                                           \
-      src0 += 255 * TYPE_SHIFT(VTYPE) * src0RepeatStride;                                                          \
-    }                                                                                                             \
-    builtin(dst, src0, src1, repeat, dstBlockStride, src0BlockStride, dstRepeatStride, src0RepeatStride);         \
+#define DELCARE_CMPS(builtin)                                                                                         \
+  template <typename T>                                                                                               \
+  __aicore_inline__ void repeat_##builtin(__ubuf__ uint8_t *dst, __ubuf__ T *src0, T src1, uint16_t repeat,           \
+                                          uint16_t dstBlockStride, uint16_t src0BlockStride, uint8_t dstRepeatStride, \
+                                          uint8_t src0RepeatStride) {                                                 \
+    for (; repeat > 255; repeat -= 255) {                                                                             \
+      builtin(dst, src0, src1, 255, dstBlockStride, src0BlockStride, dstRepeatStride, src0RepeatStride);              \
+      dst += 255 * 32 * dstRepeatStride;                                                                              \
+      src0 += 255 * TYPE_SHIFT(T) * src0RepeatStride;                                                                 \
+    }                                                                                                                 \
+    builtin(dst, src0, src1, repeat, dstBlockStride, src0BlockStride, dstRepeatStride, src0RepeatStride);             \
   }
 
-#define DELCARE_CMP(builtin, VTYPE)                                                                              \
-  __aicore_inline__ void repeat_##builtin(__ubuf__ uint8_t *dst, __ubuf__ VTYPE *src0, __ubuf__ VTYPE *src1, \
-                                              uint16_t repeat, uint8_t dstBlockStride, uint8_t src0BlockStride,  \
-                                              uint8_t src1BlockStride, uint8_t dstRepeatStride,                  \
-                                              uint8_t src0RepeatStride, uint8_t src1RepeatStride) {              \
-    for (; repeat > 255; repeat -= 255) {                                                                        \
-      builtin(dst, src0, src1, 255, dstBlockStride, src0BlockStride, src1BlockStride, dstRepeatStride,           \
-              src0RepeatStride, src1RepeatStride);                                                               \
-      dst += 255 * 32 * dstRepeatStride;                                                                          \
-      src0 += 255 * TYPE_SHIFT(VTYPE) * src0RepeatStride;                                                        \
-      src1 += 255 * TYPE_SHIFT(VTYPE) * src1RepeatStride;                                                        \
-    }                                                                                                            \
-    builtin(dst, src0, src1, repeat, dstBlockStride, src0BlockStride, src1BlockStride, dstRepeatStride,          \
-            src0RepeatStride, src1RepeatStride);                                                                 \
+#define DELCARE_CMP(builtin)                                                                                          \
+  template <typename T>                                                                                               \
+  __aicore_inline__ void repeat_##builtin(__ubuf__ uint8_t *dst, __ubuf__ T *src0, __ubuf__ T *src1, uint16_t repeat, \
+                                          uint8_t dstBlockStride, uint8_t src0BlockStride, uint8_t src1BlockStride,   \
+                                          uint8_t dstRepeatStride, uint8_t src0RepeatStride,                          \
+                                          uint8_t src1RepeatStride) {                                                 \
+    for (; repeat > 255; repeat -= 255) {                                                                             \
+      builtin(dst, src0, src1, 255, dstBlockStride, src0BlockStride, src1BlockStride, dstRepeatStride,                \
+              src0RepeatStride, src1RepeatStride);                                                                    \
+      dst += 255 * 32 * dstRepeatStride;                                                                              \
+      src0 += 255 * TYPE_SHIFT(T) * src0RepeatStride;                                                                 \
+      src1 += 255 * TYPE_SHIFT(T) * src1RepeatStride;                                                                 \
+    }                                                                                                                 \
+    builtin(dst, src0, src1, repeat, dstBlockStride, src0BlockStride, src1BlockStride, dstRepeatStride,               \
+            src0RepeatStride, src1RepeatStride);                                                                      \
   }
 
-DELCARE_BINARY(vadd, float)
-DELCARE_BINARY(vmax, float)
-DELCARE_BINARY(vmax, half)
-DELCARE_BINARY(vmin, float)
-DELCARE_BINARY(vmin, half)
+DELCARE_BINARY(vadd)
+DELCARE_BINARY(vmax)
+DELCARE_BINARY(vmin)
 
-DELCARE_UNARYS(vector_dup, float)
-DELCARE_UNARYS(vector_dup, half)
-DELCARE_UNARYS(vector_dup, uint16_t)
-DELCARE_UNARYS(vector_dup, uint32_t)
+DELCARE_UNARYS(vector_dup)
 
-DELCARE_CMPS(vcmpvs_ne, float)
-DELCARE_CMPS(vcmpvs_ne, half)
-DELCARE_CMPS(vcmpvs_eq, float)
-DELCARE_CMPS(vcmpvs_eq, half)
-DELCARE_CMPS(vcmpvs_le, float)
-DELCARE_CMPS(vcmpvs_le, half)
-DELCARE_CMPS(vcmpvs_lt, float)
-DELCARE_CMPS(vcmpvs_lt, half)
-DELCARE_CMPS(vcmpvs_ge, float)
-DELCARE_CMPS(vcmpvs_ge, half)
-DELCARE_CMPS(vcmpvs_gt, float)
-DELCARE_CMPS(vcmpvs_gt, half)
+DELCARE_CMPS(vcmpvs_ne)
+DELCARE_CMPS(vcmpvs_eq)
+DELCARE_CMPS(vcmpvs_le)
+DELCARE_CMPS(vcmpvs_lt)
+DELCARE_CMPS(vcmpvs_ge)
+DELCARE_CMPS(vcmpvs_gt)
 
-DELCARE_CMP(vcmpv_eq, int32_t)
-DELCARE_CMP(vcmpv_eq, float)
-DELCARE_CMP(vcmpv_eq, half)
-DELCARE_CMP(vcmpv_le, float)
-DELCARE_CMP(vcmpv_le, half)
-DELCARE_CMP(vcmpv_lt, float)
-DELCARE_CMP(vcmpv_lt, half)
-DELCARE_CMP(vcmpv_ge, float)
-DELCARE_CMP(vcmpv_ge, half)
-DELCARE_CMP(vcmpv_gt, float)
-DELCARE_CMP(vcmpv_gt, half)
+DELCARE_CMP(vcmpv_eq)
+DELCARE_CMP(vcmpv_le)
+DELCARE_CMP(vcmpv_lt)
+DELCARE_CMP(vcmpv_ge)
+DELCARE_CMP(vcmpv_gt)
 
 template <typename T>
 __aicore_inline__ void Reciprocals(bcodeptr_t pc, uint64_t head, uint64_t tile) {
@@ -908,8 +881,8 @@ __aicore_inline__ void ClearPad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
     SetInvalidMask(op.simd_width, simd_valid);
   }
   __ubuf__ T *fill = (__ubuf__ T *)(op.xd) + op.iter_size - simd_valid;
-  repeat_vector_dup(fill, op.scalar, op.iter_num, 1, 1, op.iter_stride >> BlockDataShift(T),
-                    op.iter_stride >> BlockDataShift(T));
+  uint64_t repeat_stride = op.iter_stride >> BlockDataShift(T);
+  repeat_vector_dup(fill, (T)op.scalar, op.iter_num, 1, 1, repeat_stride, repeat_stride);
   set_mask_count();
 }
 

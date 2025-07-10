@@ -93,9 +93,9 @@ def test_slice_broadcast():
 
 def test_slice_dit_00():
     t = Tester("static")
-    a = np.random.normal(0, 1, (1, 14, 41850, 40)).astype(np.float16)
-    b = np.random.normal(0, 1, (2, 1, 41850, 80)).astype(np.float16)
-    c = np.random.normal(0, 1, (1, 14, 41850, 40)).astype(np.float16)
+    a = Tester.fast_random_normal(0, 1, (1, 14, 41850, 40)).astype(np.float16)
+    b = Tester.fast_random_normal(0, 1, (2, 1, 41850, 80)).astype(np.float16)
+    c = Tester.fast_random_normal(0, 1, (1, 14, 41850, 40)).astype(np.float16)
     x = t.load(a)
     x = t.cast(x, "float32")
     y = t.slice_load(b, (0, 0, 0, 0), (2, 1, 41850, 40))

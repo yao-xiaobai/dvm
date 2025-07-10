@@ -26,8 +26,8 @@ def test_matmul_split_k(m, n, k, trans):
     shape_b = [n, k] if trans[1] else [k, n]
     if shape_a[1] > 65535 or shape_b[1] > 65535:
         return
-    g0 = np.random.normal(0, 0.01, shape_a).astype(np.float16)
-    g1 = np.random.normal(0, 0.01, shape_b).astype(np.float16)
+    g0 = Tester.fast_random_normal(0, 0.01, shape_a).astype(np.float16)
+    g1 = Tester.fast_random_normal(0, 0.01, shape_b).astype(np.float16)
     expect = np.matmul((g0 if not trans[0] else g0.T).astype(np.float32),
                        (g1 if not trans[1] else g1.T).astype(np.float32)).astype(np.float16)
     t = Tester("mix")
@@ -208,10 +208,10 @@ def test_matmul_post_fusion_inplace():
 ])
 def test_matmul_post_fusion_matmul_output(shape_a, shape_b):
     t = Tester("mix")
-    ax = np.random.normal(0, 0.01, shape_a).astype(np.float16)
-    bx = np.random.normal(0, 0.01, shape_b).astype(np.float16)
+    ax = Tester.fast_random_normal(0, 0.01, shape_a).astype(np.float16)
+    bx = Tester.fast_random_normal(0, 0.01, shape_b).astype(np.float16)
     np_c = np.matmul(ax.astype(np.float32), bx.astype(np.float32)).astype(np.float16)
-    zx = np.random.normal(0, 0.01, np_c.shape).astype(np.float16)
+    zx = Tester.fast_random_normal(0, 0.01, np_c.shape).astype(np.float16)
     z = t.load(zx)
     z = t.binary("Mul", z, 0.5)
     a = t.load(ax)
@@ -264,10 +264,10 @@ def test_batchmatmul_col_nopad():
     
 @pytest.mark.mix
 def test_sync_out_limit():
-    a = np.random.normal(0, 0.01, (8192, 1152)).astype(np.float16)
-    b = np.random.normal(0, 0.01, (1152, 4608)).astype(np.float16)
-    c = np.random.normal(0, 0.01, (8192, 4608)).astype(np.float16)
-    d = np.random.normal(0, 0.01, (4608,)).astype(np.float32)
+    a = Tester.fast_random_normal(0, 0.01, (8192, 1152)).astype(np.float16)
+    b = Tester.fast_random_normal(0, 0.01, (1152, 4608)).astype(np.float16)
+    c = Tester.fast_random_normal(0, 0.01, (8192, 4608)).astype(np.float16)
+    d = Tester.fast_random_normal(0, 0.01, (4608,)).astype(np.float32)
     mm = np.matmul(a.astype(np.float32), b.astype(np.float32))
     t = Tester("mix")
     aa = t.load(a)
@@ -297,8 +297,8 @@ def test_sync_out_limit():
     [[256, 1, 1000], [1000, 256]],    # batch fold
 ])
 def test_tuning_matmul(shape_a, shape_b):
-    np_a = np.random.normal(0, 0.01, shape_a).astype(np.float16)
-    np_b = np.random.normal(0, 0.01, shape_b).astype(np.float16)
+    np_a = Tester.fast_random_normal(0, 0.1, shape_a).astype(np.float16)
+    np_b = Tester.fast_random_normal(0, 0.1, shape_b).astype(np.float16)
     expect = np.matmul(np_a.astype(np.float32), np_b.astype(np.float32)).astype(np.float16)
     Tester.set_online_tuning(True)
     t = Tester("mix")
@@ -318,8 +318,8 @@ def test_tuning_matmul(shape_a, shape_b):
 ])
 def test_matmul_bias(shape_a, shape_b):
     t = Tester("mix")
-    ax = np.random.normal(0, 0.01, shape_a).astype(np.float16)
-    bx = np.random.normal(0, 0.01, shape_b).astype(np.float16)
+    ax = Tester.fast_random_normal(0, 0.1, shape_a).astype(np.float16)
+    bx = Tester.fast_random_normal(0, 0.1, shape_b).astype(np.float16)
     np_c = np.matmul(ax.astype(np.float32), bx.astype(np.float32))
     zx = np.random.normal(0, 0.01, [np_c.shape[len(np_c.shape)-1]]).astype(np.float16)
     a = t.load(ax)
@@ -337,8 +337,8 @@ def test_matmul_bias(shape_a, shape_b):
 ])
 def test_matmul_bias_bf16(shape_a, shape_b):
     t = Tester("mix")
-    ax = np.random.normal(0, 0.01, shape_a).astype(np.float32)
-    bx = np.random.normal(0, 0.01, shape_b).astype(np.float32)
+    ax = Tester.fast_random_normal(0, 0.01, shape_a).astype(np.float32)
+    bx = Tester.fast_random_normal(0, 0.01, shape_b).astype(np.float32)
     np_c = np.matmul(ax, bx)
     zx = np.random.normal(0, 0.01, [np_c.shape[len(np_c.shape)-1]]).astype(np.float32)
     a = t.load(ax, "bfloat16")
@@ -373,10 +373,10 @@ def test_matmul_skip_loadL1(shape_a, shape_b):
 ])
 def test_matmul_n_big(shape_a, shape_b):
     t = Tester("mix")
-    ax = np.random.normal(0, 0.01, shape_a).astype(np.float16)
-    bx = np.random.normal(0, 0.01, shape_b).astype(np.float16)
+    ax = Tester.fast_random_normal(0, 0.1, shape_a).astype(np.float16)
+    bx = Tester.fast_random_normal(0, 0.1, shape_b).astype(np.float16)
     np_c = np.matmul(ax.astype(np.float32), bx.astype(np.float32).T).astype(np.float16)
-    zx = np.random.normal(0, 0.01, np_c.shape).astype(np.float16)
+    zx = Tester.fast_random_normal(0, 0.1, np_c.shape).astype(np.float16)
     a = t.load(ax)
     b = t.load(bx)
     c = t.matmul(a, b, False, True)
@@ -424,9 +424,9 @@ def test_dyn_matmul():
 ])
 def test_post_fusion_broadcast(shape_a, shape_b, broadcast_shape):
     t = Tester("mix")
-    a = np.random.normal(0, 0.01, shape_a).astype(np.float16)
-    b = np.random.normal(0, 0.01, shape_b).astype(np.float16)
-    c = np.random.normal(0, 0.01, broadcast_shape).astype(np.float16)
+    a = Tester.fast_random_normal(0, 0.1, shape_a).astype(np.float16)
+    b = Tester.fast_random_normal(0, 0.1, shape_b).astype(np.float16)
+    c = Tester.fast_random_normal(0, 0.1, broadcast_shape).astype(np.float16)
     x0 = t.load(a)
     x1 = t.load(b)
     x2 = t.matmul(x0, x1, False, False)
@@ -449,14 +449,14 @@ def test_post_fusion_broadcast(shape_a, shape_b, broadcast_shape):
 ])
 def test_batch_fold(shape_a, shape_b, shape_bias):
     t = Tester("mix")
-    a = np.random.normal(0, 0.01, shape_a).astype(np.float16)
-    b = np.random.normal(0, 0.01, shape_b).astype(np.float16)
+    a = Tester.fast_random_normal(0, 0.1, shape_a).astype(np.float16)
+    b = Tester.fast_random_normal(0, 0.1, shape_b).astype(np.float16)
     x0 = t.load(a)
     x1 = t.load(b)
     out = t.matmul(x0, x1, False, False)
     expect = np.matmul(a.astype(np.float32), b.astype(np.float32)).astype(np.float16)
     if shape_bias:
-        bias = np.random.normal(0, 0.01, shape_bias).astype(np.float16)
+        bias = Tester.fast_random_normal(0, 0.1, shape_bias).astype(np.float16)
         x2 = t.load(bias)
         out = t.binary("Add", out, x2)
         expect = expect + bias
@@ -465,9 +465,9 @@ def test_batch_fold(shape_a, shape_b, shape_bias):
 
 def test_batch_fold_broadcast():
     t = Tester("mix")
-    x0_a = np.random.normal(0, 0.1, [632, 1, 3584]).astype(np.float16)
+    x0_a = Tester.fast_random_normal(0, 0.1, [632, 1, 3584]).astype(np.float16)
     x0 = t.load(x0_a)
-    x1_a = np.random.normal(0, 0.1, [4608, 3584]).astype(np.float16)
+    x1_a = Tester.fast_random_normal(0, 0.1, [4608, 3584]).astype(np.float16)
     x1 = t.load(x1_a)
     x2 = t.matmul(x0, x1, False, True)
     x3 = t.cast(x2, "float32")

@@ -92,8 +92,8 @@ def test_gmm(m, n, k, group_list, trans):
     b = len(group_list)
     x_shape = [k, m] if trans[0] else [m, k]
     w_shape = [b, n, k] if trans[1] else [b, k, n]
-    x = np.random.normal(0, 0.01, x_shape).astype(np.float16)
-    w = np.random.normal(0, 0.01, w_shape).astype(np.float16)
+    x = Tester.fast_random_normal(0, 0.01, x_shape).astype(np.float16)
+    w = Tester.fast_random_normal(0, 0.01, w_shape).astype(np.float16)
     group_list = np.array(group_list).astype(np.int64)
     expect = np_gmm_split_m(x if not trans[0] else x.T, w if not trans[1] else w.transpose(
         0, 2, 1), None, group_list)
@@ -116,9 +116,9 @@ def test_gmm_bias(m, n, k, group_list):
     x_shape = [m, k]
     w_shape = [b, k, n]
     bias_shape = [b, n]
-    x = np.random.normal(0, 0.01, x_shape).astype(np.float16)
-    w = np.random.normal(0, 0.01, w_shape).astype(np.float16)
-    bias = np.random.normal(0, 0.01, bias_shape).astype(np.float16)
+    x = Tester.fast_random_normal(0, 0.01, x_shape).astype(np.float16)
+    w = Tester.fast_random_normal(0, 0.01, w_shape).astype(np.float16)
+    bias = Tester.fast_random_normal(0, 0.01, bias_shape).astype(np.float16)
     group_list = np.array(group_list).astype(np.int64)
     expect = np_gmm_split_m(x, w, bias, group_list)
     t = Tester("mix")
@@ -138,9 +138,9 @@ def test_gmm_bias_bf16(m, n, k, group_list):
     x_shape = [m, k]
     w_shape = [b, k, n]
     bias_shape = [b, n]
-    x = np.random.normal(0, 0.01, x_shape).astype(np.float32)
-    w = np.random.normal(0, 0.01, w_shape).astype(np.float32)
-    bias = np.random.normal(0, 0.01, bias_shape).astype(np.float32)
+    x = Tester.fast_random_normal(0, 0.01, x_shape).astype(np.float32)
+    w = Tester.fast_random_normal(0, 0.01, w_shape).astype(np.float32)
+    bias = Tester.fast_random_normal(0, 0.01, bias_shape).astype(np.float32)
     group_list = np.array(group_list).astype(np.int64)
     expect = np_gmm_split_m(x, w, bias, group_list)
     t = Tester("mix")
@@ -166,8 +166,8 @@ def test_dyn_gmm_type0():
         [[4096, 256], [4, 256, 2048], [1024, 1256, 2000, 4096]],
     ]
     for x_shape, w_shape, group_list_d in iterations:
-        x_data = np.random.normal(0, 0.01, x_shape).astype(np.float16)
-        w_data = np.random.normal(0, 0.01, w_shape).astype(np.float16)
+        x_data = Tester.fast_random_normal(0, 0.01, x_shape).astype(np.float16)
+        w_data = Tester.fast_random_normal(0, 0.01, w_shape).astype(np.float16)
         group_list_data = np.array(group_list_d).astype(np.int64)
         expect = np_gmm_split_m(x_data, w_data, None, group_list_data)
         t.input(x, x_data)
@@ -191,8 +191,8 @@ def test_dyn_gmm_type0():
 def test_gmm_type2(m, n, k, group_list, trans):
     x_shape = [k, m] if trans[0] else [m, k]
     w_shape = [n, k] if trans[1] else [k, n]
-    x = np.random.normal(0, 0.01, x_shape).astype(np.float16)
-    w = np.random.normal(0, 0.01, w_shape).astype(np.float16)
+    x = Tester.fast_random_normal(0, 0.01, x_shape).astype(np.float16)
+    w = Tester.fast_random_normal(0, 0.01, w_shape).astype(np.float16)
     group_list = np.array(group_list).astype(np.int64)
     expect = np_gmm_split_k(
         x if not trans[0] else x.T, w if not trans[1] else w.T, None, group_list)
@@ -218,9 +218,9 @@ def test_gmm_type2_postfusion(m, n, k, group_list):
     x_shape = [m, k]
     w_shape = [k, n]
     d_shape = [b, m, n]
-    x = np.random.normal(0, 0.01, x_shape).astype(np.float16)
-    w = np.random.normal(0, 0.01, w_shape).astype(np.float16)
-    d = np.random.normal(0, 0.01, d_shape).astype(np.float32)
+    x = Tester.fast_random_normal(0, 0.01, x_shape).astype(np.float16)
+    w = Tester.fast_random_normal(0, 0.01, w_shape).astype(np.float16)
+    d = Tester.fast_random_normal(0, 0.01, d_shape).astype(np.float32)
     group_list = np.array(group_list).astype(np.int64)
     expect = np_gmm_split_k(
         x, w, None, group_list)
@@ -253,9 +253,9 @@ def test_dyn_gmm_type2():
         [[4096, 2560], [2560, 2048], [1024, 1256, 2000, 2560], [4, 4096, 2048]],
     ]
     for x_shape, w_shape, group_list_d, z_shape in iterations:
-        x_data = np.random.normal(0, 0.1, x_shape).astype(np.float16)
-        w_data = np.random.normal(0, 0.1, w_shape).astype(np.float16)
-        z_data = np.random.normal(0, 0.1, z_shape).astype(np.float32)
+        x_data = Tester.fast_random_normal(0, 0.1, x_shape).astype(np.float16)
+        w_data = Tester.fast_random_normal(0, 0.1, w_shape).astype(np.float16)
+        z_data = Tester.fast_random_normal(0, 0.1, z_shape).astype(np.float32)
         group_list_data = np.array(group_list_d).astype(np.int64)
         expect = np_gmm_split_k(x_data, w_data, None, group_list_data)
         t.input(x, x_data)
