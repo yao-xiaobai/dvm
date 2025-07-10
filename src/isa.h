@@ -23,7 +23,7 @@
 #ifndef inline
 #define inline __inline__ __attribute__((always_inline))
 #endif
-#define __aicore_inline__ static [aicore] inline
+#define __aicore_inline__ static[aicore] inline
 #define __bcode__ __gm__
 #define bcodeptr_t __bcode__ uint64_t *__restrict__
 #define __aicore__ [aicore]
@@ -249,14 +249,14 @@ enum vAtomicType {
 #define vDeCompactX(x) ((x) << 5)
 
 #ifndef _CCE_KERNEL_
-extern const uint64_t g_simd_func_offset[];
-extern const uint64_t g_access_func_offset[];
+#include "system.h"
 __aicore_inline__ uint64_t vMakeHead(uint64_t id, uint64_t ext, uint64_t len, vPipe pipe) {
   if (pipe == V_PIPE_SIMD) {
-    return ext << V_HEAD_EXT_OFFSET | len << V_HEAD_SIZE_OFFSET | g_simd_func_offset[id] << V_HEAD_ID_OFFSET |
-           1 << V_HEAD_SIMD_FLAG_OFFSET;
+    return ext << V_HEAD_EXT_OFFSET | len << V_HEAD_SIZE_OFFSET |
+           dvm::System::Instance().g_simd_func_offset_[id] << V_HEAD_ID_OFFSET | 1 << V_HEAD_SIMD_FLAG_OFFSET;
   } else {
-    return ext << V_M_HEAD_EXT_OFFSET | len << V_M_HEAD_SIZE_OFFSET | g_access_func_offset[id] << V_HEAD_ID_OFFSET;
+    return ext << V_M_HEAD_EXT_OFFSET | len << V_M_HEAD_SIZE_OFFSET |
+           dvm::System::Instance().g_access_func_offset_[id] << V_HEAD_ID_OFFSET;
   }
 }
 template <typename T>

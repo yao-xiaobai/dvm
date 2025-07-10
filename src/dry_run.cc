@@ -18,8 +18,6 @@
 #include "isa.h"
 #include "system.h"
 
-extern const uint64_t g_visit_func_offset[];
-
 namespace dvm {
 /************* cce definition ***************/
 typedef enum {
@@ -221,7 +219,7 @@ struct FuncRegister {
     g_functable.emplace(reinterpret_cast<uint8_t *>(offsets[op_id]), std::make_pair(name, reinterpret_cast<uint8_t *>(func)));
   }
 };
-#define DEF_DRY_FUNC(offsets, OP, func) FuncRegister g_dryfunc_##OP(offsets, OP, #OP, (void *)(&func));
+#define DEF_DRY_FUNC(offsets, OP, func) FuncRegister g_dryfunc_##OP(dvm::System::Instance().offsets##_, OP, #OP, (void *)(&func));
 
 #include "vm_aiv.cce"
 #include "vm_aic.cce"
