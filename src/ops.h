@@ -678,7 +678,10 @@ class ReshapeOp : public CopyOp {
 
 class UnaryOp : public NDObject {
  public:
-  UnaryOp(int op_type, NDObject *input);
+  UnaryOp(int op_type, NDObject *input)
+    : NDObject(input, nullptr, input->type_id_, ObjectType::kUnary), op_type_(op_type) {
+    shape_ref_ = input->shape_ref_;
+  }
   void Normalize(std::vector<NDObject *> &run_ops) override { nd_ = lhs_->nd_; }
   int Emit(VectorKernel &k) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
@@ -752,7 +755,10 @@ enum BinarySOpType {
 
 class BinaryScalarOp : public NDObject {
  public:
-  BinaryScalarOp(int op_type, NDObject *input, scode_t scalar);
+  BinaryScalarOp(int op_type, NDObject *input, scode_t scalar)
+    : NDObject(input, nullptr, input->type_id_, ObjectType::kBinaryS), op_type_(op_type), scalar_(scalar) {
+    shape_ref_ = input->shape_ref_;
+  }
   void Normalize(std::vector<NDObject *> &run_ops) override { nd_ = lhs_->nd_; }
   int Emit(VectorKernel &k) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
@@ -764,7 +770,13 @@ class BinaryScalarOp : public NDObject {
 
 class CompareScalarOp : public FlexOp {
  public:
-  CompareScalarOp(int op_type, NDObject *input, scode_t scalar);
+  CompareScalarOp(int op_type, NDObject *input, scode_t scalar)
+    : FlexOp(input, nullptr, input->type_id_, ObjectType::kCompareS), scalar_(scalar) {
+    ws_num_ = 1;
+    flags_ |= OBJ_FLAG_FLEX_INPL_WS;
+    cmp_op_ = op_type;
+    shape_ref_ = input->shape_ref_;
+  }
   void Normalize(std::vector<NDObject *> &run_ops) override { nd_ = lhs_->nd_; }
   int Emit(VectorKernel &k) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
@@ -786,7 +798,10 @@ class _BinaryNormalizer {
 
 class BinaryOp : public NDObject {
  public:
-  BinaryOp(int op_type, NDObject *lhs, NDObject *rhs);
+  BinaryOp(int op_type, NDObject *lhs, NDObject *rhs)
+    : NDObject(lhs, rhs, lhs->type_id_, ObjectType::kBinary), op_type_(op_type) {
+    shape_ref_ = &norm_.shape_;
+  }
   void Normalize(std::vector<NDObject *> &run_ops) override { norm_.Normalize(this, run_ops); }
   int Emit(VectorKernel &k) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
@@ -814,7 +829,13 @@ class PowerOp : public FlexOp {
 
 class CompareOp : public FlexOp {
  public:
-  CompareOp(int op_type, NDObject *lhs, NDObject *rhs);
+  CompareOp(int op_type, NDObject *lhs, NDObject *rhs)
+    : FlexOp(lhs, rhs, lhs->type_id_, ObjectType::kCompare) {
+    ws_num_ = 1;
+    flags_ |= OBJ_FLAG_FLEX_INPL_WS;
+    cmp_op_ = op_type;
+    shape_ref_ = &norm_.shape_;
+  }
   void Normalize(std::vector<NDObject *> &run_ops) override { norm_.Normalize(this, run_ops); }
   int Emit(VectorKernel &k) override;
   void Dump(bool verbose, std::ostringstream &oss) override;

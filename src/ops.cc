@@ -1061,11 +1061,6 @@ bool ReshapeOp::VisitChangeRange(ChangeRange &range) {
   return true;
 }
 
-UnaryOp::UnaryOp(int op_type, NDObject *input)
-    : NDObject(input, nullptr, input->type_id_, ObjectType::kUnary), op_type_(op_type) {
-  shape_ref_ = input->shape_ref_;
-}
-
 int UnaryOp::Emit(VectorKernel &k) {
   vUnary op;
   op.xd = xbuf_;
@@ -1164,11 +1159,6 @@ int CastOp::Emit(VectorKernel &k) {
 
 void CastOp::Dump(bool verbose, std::ostringstream &oss) { oss << "Cast"; }
 
-BinaryScalarOp::BinaryScalarOp(int op_type, NDObject *input, scode_t scalar)
-    : NDObject(input, nullptr, input->type_id_, ObjectType::kBinaryS), op_type_(op_type), scalar_(scalar) {
-  shape_ref_ = input->shape_ref_;
-}
-
 int BinaryScalarOp::Emit(VectorKernel &k) {
   vBinaryS op;
   op.xn = lhs_->xbuf_;
@@ -1188,14 +1178,6 @@ void BinaryScalarOp::Dump(bool verbose, std::ostringstream &oss) {
     DumpScalarCode(oss, scalar_, type_id_);
     oss << ">";
   }
-}
-
-CompareScalarOp::CompareScalarOp(int op_type, NDObject *input, scode_t scalar)
-    : FlexOp(input, nullptr, input->type_id_, ObjectType::kCompareS), scalar_(scalar) {
-  ws_num_ = 1;
-  flags_ |= OBJ_FLAG_FLEX_INPL_WS;
-  cmp_op_ = op_type;
-  shape_ref_ = input->shape_ref_;
 }
 
 int CompareScalarOp::Emit(VectorKernel &k) {
@@ -1310,11 +1292,6 @@ void _BinaryNormalizer::Normalize(NDObject *self, std::vector<NDObject *> &run_o
   self->nd_ = self->lhs_->nd_;
 }
 
-BinaryOp::BinaryOp(int op_type, NDObject *lhs, NDObject *rhs)
-    : NDObject(lhs, rhs, lhs->type_id_, ObjectType::kBinary), op_type_(op_type) {
-  shape_ref_ = &norm_.shape_;
-}
-
 int BinaryOp::Emit(VectorKernel &k) {
   vBinary op;
   op.xd = xbuf_;
@@ -1334,14 +1311,6 @@ int BinaryOp::QueryId(const std::string &op_name) {
     if (op_name == binary_id_list[i].name) return i;
   }
   return -1;
-}
-
-CompareOp::CompareOp(int op_type, NDObject *lhs, NDObject *rhs)
-    : FlexOp(lhs, rhs, lhs->type_id_, ObjectType::kCompare) {
-  ws_num_ = 1;
-  flags_ |= OBJ_FLAG_FLEX_INPL_WS;
-  cmp_op_ = op_type;
-  shape_ref_ = &norm_.shape_;
 }
 
 int CompareOp::Emit(VectorKernel &k) {

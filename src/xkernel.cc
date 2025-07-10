@@ -988,7 +988,7 @@ VKernelE::~VKernelE() {
   }
 }
 
-NDObject *VKernelE::Exchange(EagerArea *area, NDObject *input) {
+NDObject *VKernelE::Exchange(NDObject *input, int to_aid) {
   ASSERT(!input->IsLoad());
   NDAccess *store = GetStore(input);
   if (store == nullptr) {
@@ -997,10 +997,14 @@ NDObject *VKernelE::Exchange(EagerArea *area, NDObject *input) {
     InitStoreInfo(store, GetArea(input));
     SetStore(input, store);
     objects_.push_back(store);
+    ASSERT(GetRecentLoad(store) == nullptr); // construct to nullptr
+  } else if (auto recent = GetRecentLoad(store); recent != nullptr && GetArea(recent) == to_aid) {
+    return recent;
   }
   auto load = new NDLoad(nullptr, store->shape_ref_, store->type_id_);
+  SetRecentLoad(store, load);
   SetStore(load, store);
-  load->Normalize(area->objects_);
+  load->Normalize(objects_);
   objects_.push_back(load);
   return load;
 }
@@ -1013,7 +1017,7 @@ NDObject *VKernelE::SplitPush(EagerArea *area, NDObject *input) {
       if (area->FuseCheck(a)) {
         if (a->dom_->obj_id_ == ObjectType::kCubeOp) {
           if (input == a->dom_) {
-            input = Exchange(area, input);
+            input = Exchange(input, area->area_id_);
             SetArea(input, area->area_id_);
             temp_ops_.push_back(input);
           }
@@ -1040,13 +1044,22 @@ NDObject *VKernelE::SplitPush(EagerArea *area, NDObject *input) {
     if (input->IsLoad()) {
       auto ac = static_cast<NDAccess *>(input);
       auto load = new NDLoad(ac->addr_.gm, ac->shape_ref_, ac->type_id_);
-      SetStore(load, input);
+      if (input->CheckFlag(OBJ_FLAG_EAGER)) {
+        SetStore(load, input); // TRICK: force load entry wss alloc as swap load to update its gm
+      } else {
+        auto store = GetStore(input);
+        ASSERT(store != nullptr && store->IsStore());
+        SetStore(load, store);
+        auto a = areas_[GetArea(store)].second;
+        area->depend_mask_ |= a->depend_mask_;
+        a->state_ = EagerArea::kSubmitted;
+      }
       load->Normalize(a->objects_);
       objects_.push_back(load);
       input = load;
     } else {
       area->depend_mask_ |= a->depend_mask_;
-      input = Exchange(a, input);
+      input = Exchange(input, area->area_id_);
     }
   } else if (input->IsLoad()) {
     if (auto store = GetStore(input); store != nullptr && store->IsStore()) {
@@ -1094,7 +1107,7 @@ void VKernelE::Append(NDObject *obj) {
       if (GetArea(input) == -1) {
         Split(input);
       }
-      auto load = Exchange(areas_[GetArea(input)].second, input);
+      auto load = Exchange(input, -1);
       SetArea(load, -1);
       return load;
     };
@@ -1144,10 +1157,11 @@ NDObject *VKernelE::AppendCube(CubeOp *mm) {
         aid = GetArea(input);
       }
       auto area = areas_[aid].second;
-      input = Exchange(area, input);
+      input = Exchange(input, area_used_);
       area->state_ = EagerArea::kSubmitted;
       dep_mask |= 1ul << aid;
     }
+    SetArea(input, area_used_);
   };
   prepare_input(opt.AlignA(temp_ops_), mm->lhs_);
   prepare_input(opt.AlignB(temp_ops_), mm->rhs_);
@@ -1334,6 +1348,9 @@ class EagerDumpRef : public DumpRefHelper {
       if (input->IsLoad()) {
         auto acc = VKernelE::GetStore(input);
         if (acc) {
+          if (acc->IsLoad()) {
+            return acc;
+          }
           input = acc->lhs_;
           continue;
         }

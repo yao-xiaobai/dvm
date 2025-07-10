@@ -212,6 +212,8 @@ class VKernelE : public VKernel {
   static int GetStoreInplace(NDObject *store) { return store->reuse_dep_; }
   static void SetStoreSize(NDObject *store, uint64_t size) { store->xbuf_ = size; }
   static uint64_t GetStoreSize(NDObject *store) { return store->xbuf_; }
+  static NDAccess *GetRecentLoad(NDAccess *store) { return reinterpret_cast<NDAccess *>(store->addr_.reloc_); }
+  static void SetRecentLoad(NDAccess *store, NDAccess *load) { store->addr_.reloc_ = reinterpret_cast<uint64_t *>(load); }
 
   void InitObjInfo(NDObject *obj, int area = -1) {
     SetArea(obj, area);
@@ -256,7 +258,7 @@ class VKernelE : public VKernel {
 
   void Split(NDObject *root);
   NDObject *SplitPush(EagerArea *area, NDObject *input);
-  NDObject *Exchange(EagerArea *area, NDObject *input);
+  NDObject *Exchange(NDObject *input, int to_aid);
   bool AppendOp(EagerVector *kernel, NDObject *op);
   void AppendOps(EagerVector *kernel, const std::vector<NDObject *> &objects) {
     for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
