@@ -182,8 +182,8 @@ def test_eager_reduce_multi_user():
 ])
 def test_eager_mm(shape_a, shape_b):
     t = Tester("eager")
-    a = np.random.normal(0, 0.01, shape_a).astype(np.float16)
-    b = np.random.normal(0, 0.01, shape_b).astype(np.float16)
+    a = Tester.fast_random_normal(0, 0.01, shape_a).astype(np.float16)
+    b = Tester.fast_random_normal(0, 0.01, shape_b).astype(np.float16)
     x0 = t.load(a)
     x0 = t.binary("Add", x0, 0.01)
     x1 = t.load(b)

@@ -201,6 +201,11 @@ class Tester(Kernel):
                 return False
         return True
 
+    @staticmethod
+    def fast_random_normal(loc, scale, shape):
+        row_random = np.random.normal(loc, scale, (shape[-1], ))
+        return np.broadcast_to(row_random, shape).copy()
+
     def run_perf(self):
         self.codegen()
         perf = self.perf()

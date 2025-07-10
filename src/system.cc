@@ -153,8 +153,8 @@ System::System() {
   vector_core_num_ = cube_core_num_ * 2;
   l2_size_ = config->l2_size;
   l1_size_ = 512 * 1024;
-  const unsigned char *g_vkernel_bin;
-  unsigned int g_vkernel_bin_len;
+  const unsigned char *g_vkernel_bin = nullptr;
+  unsigned int g_vkernel_bin_len = 0;
   if (arch_ == kAiCore_C220) {
     g_access_func_offset_ = g_access_func_offset_c220;
     g_simd_func_offset_ = g_simd_func_offset_c220;
@@ -195,9 +195,9 @@ System::System() {
   void *module = nullptr;
   rtDevBinary_t dev_bin;
   dev_bin.version = 0;
-  dev_bin.data = g_vkernel_bin_;
+  dev_bin.data = g_vkernel_bin;
   dev_bin.magic = RT_DEV_BINARY_MAGIC_ELF_AIVEC;
-  dev_bin.length = g_vkernel_bin_len_;
+  dev_bin.length = g_vkernel_bin_len;
   err = rt_binary_register(&dev_bin, &module);
   EXCEPTION_IF(err != RT_ERROR_NONE, "reg vec binary failed");
   uint8_t *stub_func = reinterpret_cast<uint8_t *>(this) + Code::kTargetVec;

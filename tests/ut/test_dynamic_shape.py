@@ -130,8 +130,8 @@ def test_atomic_reduce():
                   [[1, 2686, 4096], [1, 2686, 4096]],
                   [[1, 2687, 4096], [1, 2687, 4096]]]
     for x_shape, y_shape in iterations:
-        x_data = np.random.normal(0, 1, x_shape).astype(np.float16)
-        y_data = np.random.normal(0, 1, y_shape).astype(np.float16)
+        x_data = Tester.fast_random_normal(0, 1, x_shape).astype(np.float16)
+        y_data = Tester.fast_random_normal(0, 1, y_shape).astype(np.float16)
         t.input(para0, x_data)
         t.input(para1, y_data)
         t.run()
