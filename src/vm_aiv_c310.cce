@@ -588,8 +588,9 @@ __aicore_inline__ void Load(bcodeptr_t pc, uint64_t head, uint64_t tile) {
     }
   }
   __ubuf__ uint8_t *dst = (__ubuf__ uint8_t *)(op.xn);
-  copy_gm_to_ubuf_align_v2(dst, src, 0, op.body_iter, op.iter_size, 0, 0, false, 0, op.iter_size,
-                           ALIGN_UP(op.pad_size + op.iter_size, 32));
+  uint32_t dst_stride = ALIGN_UP(op.pad_size + op.iter_size, 32);
+  uint32_t src_stride = op.iter_size;
+  copy_gm_to_ubuf_align_v2(dst, src, 0, op.body_iter, op.iter_size, 0, 0, false, 0, src_stride, dst_stride);
   OVER_WRITE_CHECK(pc, head, op.tile_stride * tile_idx + op.body_iter * op.iter_size);
 }
 
@@ -622,8 +623,9 @@ __aicore_inline__ void Store(bcodeptr_t pc, uint64_t head, uint64_t tile) {
       iter_num = op.iter_tail;
     }
   }
-  copy_ubuf_to_gm_align_v2(dst, (__ubuf__ uint8_t *)(op.xn), 0, iter_num, iter_size, 0,
-                           ALIGN_UP(op.pad_size + op.iter_size, 32), iter_size);
+  uint32_t dst_stride = iter_size;
+  uint32_t src_stride = ALIGN_UP(op.pad_size + op.iter_size, 32);
+  copy_ubuf_to_gm_align_v2(dst, (__ubuf__ uint8_t *)(op.xn), 0, iter_num, iter_size, 0, dst_stride, src_stride);
   OVER_WRITE_CHECK(pc, head, op.tile_stride * tile_idx + iter_num * iter_size);
 }
 
