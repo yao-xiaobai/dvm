@@ -150,9 +150,7 @@ class DevRunner : public KernelRunner {
 
   ~DevRunner() override {
     Reset();
-#ifdef VK_SIM_MODEL
     aclrtResetDevice(dev_id_);
-#endif
   }
 
   void AllocLoad(const py::buffer_info &buf, LoadInfo &load) override {
@@ -214,9 +212,7 @@ void DryRunExit();
 class DryRunner : public KernelRunner {
  public:
   DryRunner(int core_id) : core_id_(core_id) {}
-  void AllocLoad(const py::buffer_info &buf, LoadInfo &load) override {
-    load.dev = buf.ptr;
-  }
+  void AllocLoad(const py::buffer_info &buf, LoadInfo &load) override { load.dev = buf.ptr; }
   void AllocStore(StoreInfo &store) override {
     store.host = std::malloc(store.size);
     if (store.clear_mem) {
@@ -261,9 +257,7 @@ class DryRunner : public KernelRunner {
 
 class DasRunner : public KernelRunner {
  public:
-  DasRunner() {
-    addr_ = reinterpret_cast<uint8_t *>(0x10);
-  }
+  DasRunner() { addr_ = reinterpret_cast<uint8_t *>(0x10); }
   void AllocLoad(const py::buffer_info &buf, LoadInfo &load) override {
     load.dev = addr_;
     addr_ += buf.itemsize * buf.size;
@@ -303,14 +297,19 @@ class DasRunner : public KernelRunner {
 class RunnerManager {
  public:
   ~RunnerManager() {
-    if (dev_) delete dev_;
-    if (dry_) delete dry_;
-    if (das_) delete das_;
+    delete dev_;
+    delete dry_;
+    delete das_;
   }
 
   static RunnerManager &Instance() {
     static RunnerManager mng;
     return mng;
+  }
+
+  void ResetDevRuner() {
+    delete dev_;
+    dev_ = nullptr;
   }
 
   KernelRunner *Get(const std::string type, int dev_id) {
@@ -325,7 +324,7 @@ class RunnerManager {
       return dev_;
     } else if (type == "dry") {
       if (!dry_) {
-        dry_= new DryRunner(dev_id);
+        dry_ = new DryRunner(dev_id);
       }
       return dry_;
     } else if (type == "das") {
@@ -370,6 +369,9 @@ KernelPy::KernelPy(const std::string &ker_type, const std::string &run_type, int
 
 KernelPy::~KernelPy() {
   runner_->Reset();
+#ifdef VK_SIM_MODEL
+  RunnerManager::Instance().ResetDevRuner();
+#endif
   for (auto ref : shape_) {
     delete ref;
   }
@@ -683,10 +685,10 @@ void KernelPy::CodeGen(const py::object &pass_names) {
   if (kernel_.GetImpl()->KType() == kEager) {
     std::vector<RelocEntry> relocs;
     relocs.reserve(loads_.size() + stores_.size());
-    for (auto &info: loads_) {
+    for (auto &info : loads_) {
       relocs.emplace_back(info.op, info.dev);
     }
-    for (auto &info: stores_) {
+    for (auto &info : stores_) {
       auto op = info.op;
       info.size = ITEM_SIZE[op->type_id_];
       for (size_t i = 0; i < op->shape_ref_->size; i++) {
