@@ -2202,3 +2202,6 @@ DEF_DISP_SIMD(V_SDIV_FP16, Reciprocals<half>(pc, head, tile))
 
 DEF_DISP_SIMD(V_DIVS, BINARYS_EXT(pc, vdiv, head, float))
 DEF_DISP_SIMD(V_DIVS_FP16, BINARYS_EXT(pc, vdiv, head, half))
+
+
+DEF_DISP_SIMD(V_CMPS_INT32, void(0))

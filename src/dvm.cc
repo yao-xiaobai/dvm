@@ -288,7 +288,8 @@ NDObject *GetBinaryS(Kernel *kernel, int op_type, T val, NDObject *input) {
     case BinaryOpType::kLessEqual:
     case BinaryOpType::kGreaterEqual:
     case BinaryOpType::kLess: {
-      if (auto type_id = input->type_id_; type_id != kInt32) {
+      auto type_id = input->type_id_;
+      if (type_id != kInt32 || g_system.Arch() == kAiCore_C310) {
         auto obj = new CompareScalarOp(rhs_val ? binary_map[op_type] : lhs_val_binary_map[op_type], input,
                                        EncodeScalar(val, type_id));
         vkernel->Append(obj);
@@ -370,9 +371,7 @@ void Comm::Init(void *hccl_comm) {
   comm_ = new HcclComm(hccl_comm);
 }
 
-Kernel::Kernel() : kernel_{nullptr}, msprof_helper_{nullptr} {
-  g_system.Init();
-}
+Kernel::Kernel() : kernel_{nullptr}, msprof_helper_{nullptr} { g_system.Init(); }
 
 Kernel::~Kernel() {
   delete kernel_;
@@ -467,7 +466,7 @@ NDObject *Kernel::Binary(int op_type, NDObject *lhs, NDObject *rhs) {
     auto cast3 = Cast(bin, DType::kBool);
     return cast3;
   }
-  if (op_type < V_CMP_ALL && lhs->type_id_ == kInt32) {
+  if (g_system.Arch() == kAiCore_C220 && op_type < V_CMP_ALL && lhs->type_id_ == kInt32) {
     switch (op_type) {
       case kGreaterEqual:
         return Binary(BinaryOpType::kEqual, Binary(BinaryOpType::kMaximum, lhs, rhs), lhs);
@@ -818,15 +817,14 @@ int Kernel::MsProfLaunch(const char *op_name, const char *op_fullname, const Rel
     msprof_helper_->UpdateReportNode(kernel_->code_.block_dim_);
   }
   std::lock_guard<std::mutex> lock(g_rt_kernel_launch_mutex);
-  ScopedValueGuard<LaunchFunc> guard(
-    g_system.rt_kernel_launch_,
-    [real_rt_launch = g_system.rt_kernel_launch_, this](const void *stub, auto &&...rest_args) {
-      uint32_t target = reinterpret_cast<const uint8_t *>(stub) - reinterpret_cast<uint8_t *>(&g_system);
-      msprof_helper_->Update(target);
-      auto ret = real_rt_launch(stub, std::forward<decltype(rest_args)>(rest_args)...);
-      msprof_helper_->ReportTask();
-      return ret;
-    });
+  ScopedValueGuard<LaunchFunc> guard(g_system.rt_kernel_launch_, [real_rt_launch = g_system.rt_kernel_launch_, this](
+                                                                   const void *stub, auto &&...rest_args) {
+    uint32_t target = reinterpret_cast<const uint8_t *>(stub) - reinterpret_cast<uint8_t *>(&g_system);
+    msprof_helper_->Update(target);
+    auto ret = real_rt_launch(stub, std::forward<decltype(rest_args)>(rest_args)...);
+    msprof_helper_->ReportTask();
+    return ret;
+  });
   return Launch(reloc_table, inputs, outputs, workspace, stream);
 }
 
