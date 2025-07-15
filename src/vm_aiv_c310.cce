@@ -59,6 +59,39 @@ __aicore_inline__ uint64_t GetBlock(uint64_t stride, uint64_t type_size) {
   return (stride * type_size + 31) >> 5;
 }
 
+template <typename T>
+__aicore_inline__ void SetInvalidMask(uint64_t simd_width, uint64_t simd_valid) {
+  uint64_t lmask, rmask;
+  if (sizeof(T) == 4) {
+    uint64_t simd_mask = 0xffffffffffffffffllu >> (64 - simd_width);
+    lmask = 0;
+    rmask = simd_mask & (0xffffffffffffffffllu << simd_valid);
+  } else if (sizeof(T) == 2) {
+    if (simd_width > 64) {
+      lmask = 0xffffffffffffffffllu >> (128 - simd_width);
+      rmask = 0xffffffffffffffffllu;
+    } else {
+      lmask = 0;
+      rmask = 0xffffffffffffffffllu >> (64 - simd_width);
+    }
+    if (simd_valid > 64) {
+      lmask ^= 0xffffffffffffffffllu >> (128 - simd_valid);
+      rmask ^= 0xffffffffffffffffllu;
+    } else {
+      rmask ^= 0xffffffffffffffffllu >> (64 - simd_valid);
+    }
+  }
+  set_vector_mask(lmask, rmask);
+}
+
+__aicore_inline__ void SetVectorMask(uint64_t simd_width) {
+  if (simd_width > 64) {
+    set_vector_mask(0xffffffffffffffffllu >> (128 - simd_width), 0xffffffffffffffffllu);
+  } else {
+    set_vector_mask(0, 0xffffffffffffffffllu >> (64 - simd_width));
+  }
+}
+
 #ifdef DEBUG
 __aicore_inline__ void OVER_WRITE_CHECK(bcodeptr_t pc, uint64_t head, uint64_t write_end) {
   uint64_t debug_size = *(pc + (((head >> V_M_HEAD_SIZE_OFFSET) & V_M_HEAD_SIZE_MASK) - 1));
@@ -108,6 +141,15 @@ __aicore__ inline MaskReg UpdateMask(uint32_t &scalar) {
   return reg;
 }
 
+template <typename T>
+__aicore__ inline MaskReg MoveMask() {
+  if constexpr (sizeof(T) == 2) {
+    return movp_b16();
+  } else if constexpr (sizeof(T) == 4) {
+    return movp_b32();
+  }
+}
+
 template <ROUND T>
 constexpr __aicore_inline__ auto RoundValue() {
   return std::integral_constant<ROUND, T>();
@@ -142,6 +184,43 @@ constexpr __aicore_inline__ DistVST DistSTValue() {
         vsts(vreg2, dst, i *sregLower, distValue, stPreg);                                                      \
       }                                                                                                         \
     }                                                                                                           \
+  }
+
+#define DECLARE_BINARY_MASK(builtin)                                                                          \
+  template <typename T>                                                                                       \
+  __aicore_inline__ void builtin##_mask(__ubuf__ T *dst, __ubuf__ T *src0, __ubuf__ T *src1, uint16_t repeat, \
+                                        uint32_t dst_offset, uint32_t src0_offset, uint32_t src1_offset) {    \
+    __VEC_SCOPE__ {                                                                                           \
+      RegTensor<T> vreg0;                                                                                     \
+      RegTensor<T> vreg1;                                                                                     \
+      RegTensor<T> vreg2;                                                                                     \
+      vector_bool stPreg = MoveMask<T>();                                                                     \
+      constexpr auto distValue = std::integral_constant<DistVST, DistSTValue<T>()>();                         \
+      for (uint16_t i = 0; i < repeat; ++i) {                                                                 \
+        vlds(vreg0, src0, i * src0_offset, NORM);                                                             \
+        vlds(vreg1, src1, i * src1_offset, NORM);                                                             \
+        builtin(vreg2, vreg0, vreg1, stPreg, MODE_ZEROING);                                                   \
+        vsts(vreg2, dst, i * dst_offset, distValue, stPreg);                                                  \
+      }                                                                                                       \
+    }                                                                                                         \
+  }
+
+#define DECLARE_CBINARY_MASK(builtin)                                                                            \
+  template <typename T>                                                                                          \
+  __aicore_inline__ void builtin##_mask(__ubuf__ T *dst, __ubuf__ T *src0, uint16_t repeat, uint32_t dst_offset, \
+                                        uint32_t src0_offset) {                                                  \
+    __VEC_SCOPE__ {                                                                                              \
+      RegTensor<T> vreg0;                                                                                        \
+      RegTensor<T> vreg1;                                                                                        \
+      vector_align ureg;                                                                                         \
+      vector_bool exPreg = MoveMask<T>();                                                                        \
+      for (uint16_t i = 0; i < repeat; ++i) {                                                                    \
+        vlds(vreg0, src0, i *src0_offset, NORM);                                                                 \
+        builtin(vreg1, vreg0, exPreg, MODE_ZEROING);                                                             \
+        vstus(ureg, dst_offset, vreg1, dst, POST_UPDATE);                                                        \
+      }                                                                                                          \
+      vstas(ureg, dst, 0, POST_UPDATE);                                                                          \
+    }                                                                                                            \
   }
 
 #define DECLARE_UNARY(builtin)                                                                \
@@ -264,12 +343,32 @@ __aicore_inline__ void cast_count(__ubuf__ DST_TYPE *dst, __ubuf__ SRC_TYPE *src
   }
 }
 
+template <typename T>
+__aicore_inline__ void VectorDupMask(__ubuf__ T *dst, T scalar, uint16_t repeat, uint32_t repeat_offset) {
+  __VEC_SCOPE__ {
+    RegTensor<T> vreg0;
+    vector_bool stPreg;
+    constexpr auto distValue = std::integral_constant<DistVST, DistSTValue<T>()>();
+    vbr(vreg0, (T)scalar);
+    for (uint16_t i = 0; i < repeat; ++i) {
+      stPreg = MoveMask<T>();
+      vsts(vreg0, dst, i * repeat_offset, distValue, stPreg);
+    }
+  }
+}
+
 DECLARE_BINARY(vadd)
 DECLARE_BINARY(vsub)
 DECLARE_BINARY(vmul)
 DECLARE_BINARY(vdiv)
 DECLARE_BINARY(vmax)
 DECLARE_BINARY(vmin)
+DECLARE_BINARY_MASK(vadd)
+DECLARE_BINARY_MASK(vmax)
+DECLARE_BINARY_MASK(vmin)
+DECLARE_CBINARY_MASK(vcadd)
+DECLARE_CBINARY_MASK(vcmax)
+DECLARE_CBINARY_MASK(vcmin)
 
 DECLARE_UNARY(vabs)
 DECLARE_UNARY(vsqrt)
@@ -500,10 +599,110 @@ __aicore_inline__ void BroadcastY(bcodeptr_t pc, uint64_t head) {
 }
 
 template <vReduceOpType RED_TYPE, typename T>
-__aicore_inline__ void ReduceX(bcodeptr_t pc, uint64_t head, uint64_t tile) {}
+__aicore_inline__ void ReduceX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+  vReduceX op;
+  vReduceX::Decode(pc, head, op);
+  if (IsLastTile(tile)) {
+    op.red_size = op.red_tail;
+  }
+  __ubuf__ T *xn = (__ubuf__ T *)(op.xn);
+  __ubuf__ T *xd = (__ubuf__ T *)(op.xd);
+  uint64_t simd_width = op.simd_width;
+  uint64_t red_size = op.red_size / simd_width;  // TODO: calc by host
+  SetVectorMask(simd_width);
+  while (red_size > 1) {
+    uint64_t iter_tail = red_size & 1ul;
+    red_size >>= 1;
+    for (uint64_t i = 0; i < op.dup_size; i++) {  // TODO : for in __VEC_SCOPE__ 
+      if constexpr (RED_TYPE == V_RED_SUM) {
+        vadd_mask(xd, xn, xn + red_size * simd_width, red_size, simd_width, simd_width, simd_width);
+        if (iter_tail) {
+          vadd_mask(xd, xd, xn + red_size * 2 * simd_width, 1, simd_width, simd_width, simd_width);
+        }
+      }
+      if constexpr (RED_TYPE == V_RED_MAX) {
+        vmax_mask(xd, xn, xn + red_size * simd_width, red_size, simd_width, simd_width, simd_width);
+        if (iter_tail) {
+          vmax_mask(xd, xd, xn + red_size * 2 * simd_width, 1, simd_width, simd_width, simd_width);
+        }
+      }
+      if constexpr (RED_TYPE == V_RED_MIN) {
+        vmin_mask(xd, xn, xn + red_size * simd_width, red_size, simd_width, simd_width, simd_width);
+        if (iter_tail) {
+          vmin_mask(xd, xd, xn + red_size * 2 * simd_width, 1, simd_width, simd_width, simd_width);
+        }
+      }
+      xd += op.red_size;
+      xn += op.red_size;
+    }
+    xn = xd = (__ubuf__ T *)(op.xd);
+  }
+  vReduceX::DecodeBlock(pc, op);
+  uint64_t dst_rs = op.dup_block + op.dup_pad;
+  uint64_t src_rs = op.red_size * op.dup_block;
+  uint64_t iter_num = op.dup_size / op.dup_block;
+  while (iter_num--) {
+    if constexpr (RED_TYPE == V_RED_SUM) {
+      vcadd_mask(xd, xn, op.dup_block, 1, op.red_size);
+    }
+    if constexpr (RED_TYPE == V_RED_MAX) {
+      vcmax_mask(xd, xn, op.dup_block, 1, op.red_size);
+    }
+    if constexpr (RED_TYPE == V_RED_MIN) {
+      vcmin_mask(xd, xn, op.dup_block, 1, op.red_size);
+    }
+    xd += dst_rs;
+    xn += src_rs;
+  }
+}
 
 template <vReduceOpType RED_TYPE, typename T>
-__aicore_inline__ void ReduceY(bcodeptr_t pc, uint64_t head, uint64_t tile) {}
+__aicore_inline__ void ReduceY(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+  vReduceY op;
+  vReduceY::Decode(pc, head, op);
+  __ubuf__ T *xn = (__ubuf__ T*)(op.xn);
+  __ubuf__ T *xd = (__ubuf__ T*)(op.xd);
+  uint64_t red_size = IsLastTile(tile) ? op.red_tail : op.red_size;
+  if (red_size == 1) { // red_tail may 1
+    uint64_t lenburst = op.dup_num * op.iter_size * sizeof(T) / 32;
+    copy_ubuf_to_ubuf(xd, xn, 0, 1, lenburst, 0, 0);
+    return;
+  }
+  uint64_t simd_width = op.simd_width;
+  SetVectorMask(simd_width);
+  uint64_t iter_repeat_num = op.iter_size / simd_width;
+  while (red_size > 1) {
+    uint64_t iter_tail = red_size & 1ul;
+    red_size >>= 1;  // op.red_size /= 2
+    uint64_t dup_stride = op.iter_size * red_size;
+    for (uint64_t dup = 0; dup < op.dup_num; ++dup) { // TODO : for in __VEC_SCOPE__ 
+      if constexpr (RED_TYPE == V_RED_SUM) {
+        vadd_mask(xd, xn, xn + dup_stride, red_size * iter_repeat_num, simd_width, simd_width, simd_width);
+        if (iter_tail) {
+          vadd_mask(xd, xd, xn + dup_stride + dup_stride, iter_repeat_num, simd_width, simd_width, simd_width);
+          xn += op.iter_size;
+        }
+      }
+      if constexpr (RED_TYPE == V_RED_MAX) {
+        vmax_mask(xd, xn, xn + dup_stride, red_size * iter_repeat_num, simd_width, simd_width, simd_width);
+        if (iter_tail) {
+          vmax_mask(xd, xd, xn + dup_stride + dup_stride, iter_repeat_num, simd_width, simd_width, simd_width);
+          xn += op.iter_size;
+        }
+      }
+      if constexpr (RED_TYPE == V_RED_MIN) {
+        vmin_mask(xd, xn, xn + dup_stride, red_size * iter_repeat_num, simd_width, simd_width, simd_width);
+        if (iter_tail) {
+          vmin_mask(xd, xd, xn + dup_stride + dup_stride, iter_repeat_num, simd_width, simd_width, simd_width);
+          xn += op.iter_size;
+        }
+      }
+      xn += dup_stride * 2;
+      xd += dup_stride;
+    }  // end for dup
+    xn = xd = (__ubuf__ T *)(op.xd);
+  }  // end while iter_num
+}
 
 #define V_RED_HEAD_REPEAT_OFFSET    0
 #define V_RED_HEAD_REPEAT_MASK     0xffffffu
@@ -556,7 +755,19 @@ __aicore_inline__ void Copy(bcodeptr_t pc, uint64_t head) {
 
 template <typename T>
 __aicore_inline__ void ClearPad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
- // Todo
+  vClearPad op;
+  vClearPad::Decode(pc, head, op);
+  if (IsLastTile(tile) && op.iter_tail) {
+    op.iter_size = op.iter_tail;
+    op.iter_stride = op.iter_tail + op.simd_width - (op.iter_tail % op.simd_width);
+  }
+  if (op.iter_size == op.iter_stride) {
+    return;
+  }
+  uint64_t simd_valid = op.iter_size - (op.iter_stride - op.simd_width);
+  SetInvalidMask<T>(op.simd_width, simd_valid);
+  __ubuf__ T *fill = (__ubuf__ T *)(op.xd) + op.iter_size - simd_valid;
+  VectorDupMask<T>(fill, op.scalar, op.iter_num, op.iter_stride);
 }
 
 enum RoundCacheMode { kRoundCacheLoad, kRoundCacheStore, kRoundCacheStoreAtomic, kRoundCacheNone };
@@ -648,7 +859,25 @@ __aicore_inline__ uint64_t RoundUpTileIdxAG(uint64_t tile_idx, uint64_t round_ra
 
 template <typename T>
 __aicore_inline__ void AtomicCum(bcodeptr_t pc, uint64_t head, uint64_t tile) {
- // Todo
+  vAtomicCum op;
+  vAtomicCum::Decode(pc, head, op);
+  __ubuf__ T *xd = (__ubuf__ T *)(op.xd);
+  __ubuf__ T *xn = (__ubuf__ T *)(op.xn);
+  uint64_t tile_idx = TileIdx(tile);
+  if (op.round_rank) {
+    tile_idx = RoundUpTileIdx<kRoundCacheLoad>(tile, tile_idx, op.round_rank, pc + vAtomicCum::ROUND_OFFSET);
+    if (tile_idx == INVALID_INT) {
+      if (op.red_op == V_RED_SUM) {
+        vadd_count(xd, xd, xn, op.count);
+      } else if (op.red_op == V_RED_MAX) {
+        vmax_count(xd, xd, xn, op.count);
+      } else if (op.red_op == V_RED_MIN) {
+        vmin_count(xd, xd, xn, op.count);
+      }
+      return;
+    }
+  }
+  copy_ubuf_to_ubuf((__ubuf__ void *)op.xd, (__ubuf__ void *)op.xn, 0, 1, op.count >> BlockDataShift(T), 0, 0);
 }
 
 template <typename T>
@@ -742,7 +971,40 @@ __aicore_inline__ void CondStore(bcodeptr_t pc, uint64_t head, uint64_t tile) {
 }
 
 __aicore_inline__ void StoreAtomic(bcodeptr_t pc, uint64_t head, uint64_t tile) {
- // Todo
+  vStoreAtomic op;
+  vStoreAtomic::Decode(pc, head, op);
+  uint64_t tile_idx = TileIdx(tile);
+  if (op.cum_flag) {
+    tile_idx = RoundUpTileIdx<kRoundCacheStoreAtomic>(tile, tile_idx, op.round_rank, pc + vStoreAtomic::ROUND_OFFSET);
+    if (tile_idx == INVALID_INT) {
+      return;
+    }
+  } else {
+    tile_idx = RoundUpTileIdx<kRoundCacheNone>(tile, tile_idx, op.round_rank, pc + vStoreAtomic::ROUND_OFFSET);
+  }
+  if (IsLastTile(tile)) {
+    op.iter_num = op.iter_tail;
+  }
+  __gm__ uint8_t *gm = (__gm__ uint8_t *)op.to + op.tile_stride * tile_idx;
+  if (likely(op.red_op == V_RED_SUM)) {
+    set_atomic_f32();
+    set_atomic_add();
+  } else {
+    if (op.atmoic_type == V_ATOMIC_FP32) {
+      set_atomic_f32();
+    } else {
+      set_atomic_f16();
+    }
+    if (op.red_op == V_RED_MAX) {
+      set_atomic_max();
+    } else {
+      set_atomic_min();
+    }
+  }
+  uint32_t src_stride = ALIGN_UP(op.pad_size + op.iter_size, 32);
+  copy_ubuf_to_gm_align_v2(gm, (__ubuf__ void *)(op.xn), 0, op.iter_num, op.iter_size, 0, 0, src_stride);
+  set_atomic_none();
+  OVER_WRITE_CHECK(pc, head, op.tile_stride * tile_idx + op.iter_num * op.iter_size);
 }
 
 /******************************************************
