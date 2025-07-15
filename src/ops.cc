@@ -66,10 +66,10 @@ static const InsnIdTable binary_id_list[] = {
   // must keep consistent order with BinaryOpType
   {"Equal", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_CMP_INT32}},
   {"NotEqual", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_CMP_INT32}},
-  {"Greater", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_NONE}},
-  {"GreaterEqual", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_NONE}},
-  {"Less", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_NONE}},
-  {"LessEqual", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_NONE}},
+  {"Greater", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_CMP_INT32}},
+  {"GreaterEqual", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_CMP_INT32}},
+  {"Less", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_CMP_INT32}},
+  {"LessEqual", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_CMP_INT32}},
   {"Add", {V_NONE, V_ADD_FP16, V_NONE, V_ADD, V_ADD_INT32}},
   {"Sub", {V_NONE, V_SUB_FP16, V_NONE, V_SUB, V_SUB_INT32}},
   {"Mul", {V_NONE, V_MUL_FP16, V_NONE, V_MUL, V_MUL_INT32}},
@@ -82,12 +82,12 @@ static const InsnIdTable binary_id_list[] = {
 
 static const InsnIdTable binarys_id_list[] = {
   // must keep consistent order with BinarySOpType
-  {"Equal", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_NONE}},
-  {"NotEqual", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_NONE}},
-  {"Greater", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_NONE}},
-  {"GreaterEqual", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_NONE}},
-  {"Less", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_NONE}},
-  {"LessEqual", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_NONE}},
+  {"Equal", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_CMPS_INT32}},
+  {"NotEqual", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_CMPS_INT32}},
+  {"Greater", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_CMPS_INT32}},
+  {"GreaterEqual", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_CMPS_INT32}},
+  {"Less", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_CMPS_INT32}},
+  {"LessEqual", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_CMPS_INT32}},
   {"Add", {V_NONE, V_ADDS_FP16, V_NONE, V_ADDS, V_ADDS_INT32}},
   {"Mul", {V_NONE, V_MULS_FP16, V_NONE, V_MULS, V_MULS_INT32}},
   {"Div", {V_NONE, V_DIVS_FP16, V_NONE, V_DIVS, V_NONE}},
@@ -1188,7 +1188,8 @@ uint64_t CompareScalarOp::Emit(VectorKernel &k) {
   op.scalar = scalar_;
   op.ws = wss_[0];
   op.type = cmp_op_;
-  return vCompareS::Encode(insn_, type_id_ == kFloat32 ? V_CMPS : V_CMPS_FP16, op);
+  auto id = binarys_id_list[cmp_op_].ids[type_id_];
+  return vCompareS::Encode(insn_, id, op);
 }
 
 void CompareScalarOp::Dump(bool verbose, std::ostringstream &oss) {
