@@ -21,33 +21,19 @@ from dvm.tester import Tester
 @pytest.mark.parametrize('dim', [64, 256, 251])
 def test_reduce_x(dim):
     t = Tester()
-    a = np.full([10, dim], 0.0, np.float32)
-    val = 0.001
-    for i in range(10):
-        for j in range(dim):
-            a[i, j] = val
-        val += 0.001
+    a = np.random.normal(-0.5, 0.5, [10, dim]).astype(np.float32)
     x = t.load(a)
     y = t.reduce("sum", x, [1], True)
-    def _check(x):
-        val = 0.001
-        for i in range(10):
-            if abs(x[i, 0] - val * dim) > 0.001:
-                print(x[i, 0] , ", ", val * dim, ", ", i)
-                return False
-            val += 0.001
-        return True
-    t.store_expect(y, _check)
+    t.store_expect(y, np.sum(a, axis=(1,), keepdims=True))
     assert(t.run_check())
 
 @pytest.mark.parametrize('r_dim, s_dim', [(6, 64), (6, 60), (2, 383*16)])
 def test_reduce_y(r_dim, s_dim):
     t = Tester()
-    a = np.full([10, r_dim, s_dim], 0.01, np.float32)
+    a = np.random.normal(-0.5, 0.5, [10, r_dim, s_dim]).astype(np.float32)
     x = t.load(a)
     y = t.reduce("sum", x, [1], True)
-    expect = 0.01 * float(r_dim)
-    t.store_expect(y, expect)
+    t.store_expect(y, np.sum(a, (1,), keepdims=True))
     assert(t.run_check())
 
 @pytest.mark.parametrize('i, j', [(32, 65), (31, 89), (31, 90), (31, 93), (30, 82), (30, 83), (30, 85)])
@@ -60,18 +46,14 @@ def test_reduce_i_j(i, j) :
     t.store_expect(y, expect)
     assert(t.run_check())
 
-@pytest.mark.parametrize('dims', [[1,2,3], [1,3,5], [1, 2, 5, 6], [5,6], [0,1,2,3,4,5,6]])
+@pytest.mark.parametrize('dims', [(1,2,3), (1,3,5), (1, 2, 5, 6), (5,6), (0,1,2,3,4,5,6)])
 def test_reduce_normalize(dims):
     t = Tester()
     shape = [6, 4, 2, 5, 1, 3, 8]
-    a = np.full(shape, 0.01, np.float32)
+    a = np.random.normal(-0.5, 0.5, shape).astype(np.float32)
     x = t.load(a)
     y = t.reduce("sum", x, dims, True)
-    total = 1
-    for d in dims:
-        total *= shape[d]
-    expect = 0.01 * float(total)
-    t.store_expect(y, expect)
+    t.store_expect(y, np.sum(a, dims, keepdims=True))
     assert(t.run_check())
 
 @pytest.mark.parametrize('dim', [1001, 1024])
