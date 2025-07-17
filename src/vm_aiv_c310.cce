@@ -261,6 +261,58 @@ constexpr __aicore_inline__ DistVST DistSTValue() {
     }                                                                                                   \
   }
 
+#define DECLARE_BINARYS_EXT(builtin)                                                                    \
+  template <typename T, bool IsRhs>                                                                     \
+  __aicore_inline__ void builtin##_count(__ubuf__ T *dst, __ubuf__ T *src0, T scalar, uint32_t count) { \
+    __VEC_SCOPE__ {                                                                                     \
+      RegTensor<T> vreg0;                                                                               \
+      RegTensor<T> vreg1;                                                                               \
+      RegTensor<T> vscalar;                                                                             \
+      vector_bool stPreg;                                                                               \
+      uint32_t sregLower = BlockNum(T);                                                                 \
+      uint16_t repeat = CeilDiv(count, sregLower);                                                      \
+      vbr(vscalar, scalar);                                                                             \
+      constexpr auto distValue = std::integral_constant<DistVST, DistSTValue<T>()>();                   \
+      for (uint16_t i = 0; i < repeat; ++i) {                                                           \
+        stPreg = UpdateMask<T>(count);                                                                  \
+        vlds(vreg0, src0, i * sregLower, NORM);                                                         \
+        if constexpr (IsRhs) {                                                                          \
+          builtin(vreg1, vreg0, vscalar, stPreg, MODE_ZEROING);                                         \
+        } else {                                                                                        \
+          builtin(vreg1, vscalar, vreg0, stPreg, MODE_ZEROING);                                         \
+        }                                                                                               \
+        vsts(vreg1, dst, i * sregLower, distValue, stPreg);                                             \
+      }                                                                                                 \
+    }                                                                                                   \
+  }
+
+DECLARE_BINARY(vadd)
+DECLARE_BINARY(vsub)
+DECLARE_BINARY(vmul)
+DECLARE_BINARY(vdiv)
+DECLARE_BINARY(vmax)
+DECLARE_BINARY(vmin)
+
+DECLARE_BINARY_MASK(vadd)
+DECLARE_BINARY_MASK(vmax)
+DECLARE_BINARY_MASK(vmin)
+DECLARE_CBINARY_MASK(vcadd)
+DECLARE_CBINARY_MASK(vcmax)
+DECLARE_CBINARY_MASK(vcmin)
+
+DECLARE_UNARY(vabs)
+DECLARE_UNARY(vsqrt)
+DECLARE_UNARY(vln)
+DECLARE_UNARY(vexp)
+
+DECLARE_BINARYS(vadds)
+DECLARE_BINARYS(vmuls)
+DECLARE_BINARYS(vmaxs)
+DECLARE_BINARYS(vmins)
+
+DECLARE_BINARYS_EXT(vdiv)
+DECLARE_BINARYS_EXT(vsub)
+
 #define DECLARE_CAST(T, U, ...)                                                          \
   template <ROUND R>                                                                     \
   __aicore__ inline void CastImpl(RegTensor<T> &dst, RegTensor<U> &src, MaskReg &mask) { \
@@ -357,30 +409,6 @@ __aicore_inline__ void VectorDupMask(__ubuf__ T *dst, T scalar, uint16_t repeat,
   }
 }
 
-DECLARE_BINARY(vadd)
-DECLARE_BINARY(vsub)
-DECLARE_BINARY(vmul)
-DECLARE_BINARY(vdiv)
-DECLARE_BINARY(vmax)
-DECLARE_BINARY(vmin)
-DECLARE_BINARY_MASK(vadd)
-DECLARE_BINARY_MASK(vmax)
-DECLARE_BINARY_MASK(vmin)
-DECLARE_CBINARY_MASK(vcadd)
-DECLARE_CBINARY_MASK(vcmax)
-DECLARE_CBINARY_MASK(vcmin)
-
-DECLARE_UNARY(vabs)
-DECLARE_UNARY(vsqrt)
-DECLARE_UNARY(vln)
-DECLARE_UNARY(vexp)
-
-DECLARE_BINARYS(vadds)
-DECLARE_BINARYS(vmuls)
-DECLARE_BINARYS(vmaxs)
-DECLARE_BINARYS(vmins)
-
-
 
 #define UNARY(pc, builtin, head, tile, VTYPE)       \
   do {                                              \
@@ -420,13 +448,14 @@ __aicore_inline__ void Cast(bcodeptr_t pc, uint64_t head, uint64_t tile) {
     builtin##_count(xd, xn, val, op.count);         \
   } while (0)
 
-#define BINARYS_EXT(pc, builtin, head, VTYPE)                          \
-  do {                                                                 \
-    vBinaryS op;                                                       \
-    vBinaryS::Decode(pc, head, op);                                    \
-    __ubuf__ VTYPE *xd = (__ubuf__ VTYPE *)(op.xd);                    \
-    __ubuf__ VTYPE *xn = (__ubuf__ VTYPE *)(op.xn);                    \
-    VTYPE val = vBinaryS::GetScalar<VTYPE>(pc);                        \
+#define BINARYS_EXT(pc, builtin, head, VTYPE, IsRhs)  \
+  do {                                              \
+    vBinaryS op;                                    \
+    vBinaryS::Decode(pc, head, op);                 \
+    __ubuf__ VTYPE *xd = (__ubuf__ VTYPE *)(op.xd); \
+    __ubuf__ VTYPE *xn = (__ubuf__ VTYPE *)(op.xn); \
+    VTYPE val = vBinaryS::GetScalar<VTYPE>(pc);     \
+    builtin##_count<VTYPE,IsRhs>(xd, xn, val, op.count);         \
   } while (0)
 
 template <typename T>
@@ -903,7 +932,22 @@ __aicore_inline__ void SliceLoad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
 
 template <typename T>
 __aicore_inline__ void RemovePad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
-  // Todo
+  vRemovePad op;
+  vRemovePad::Decode(pc, head, op);
+  __ubuf__ T *xd = (__ubuf__ T *)(op.xd);
+  __ubuf__ T *xn = (__ubuf__ T *)(op.xn);
+  uint16_t repeat = op.repeat;
+  uint32_t dst_offset = op.iter_num;
+  uint32_t simd_width = op.rs << BlockDataShift(T);
+  __VEC_SCOPE__ {
+    RegTensor<T> vreg0;
+    vector_align ureg;
+    for (uint16_t i = 0; i < repeat; ++i) {
+      vlds(vreg0, xn, i * simd_width, NORM);
+      vstus(ureg, dst_offset, vreg0, xd, POST_UPDATE);
+    }
+    vstas(ureg, xd, 0, POST_UPDATE);
+  }
 }
 
 __aicore_inline__ void Load(bcodeptr_t pc, uint64_t head, uint64_t tile) {
@@ -1362,8 +1406,7 @@ DEF_DISP_SIMD(V_CAST_BF16_TO_FP32, (Cast<float, bfloat16_t>(pc, head, tile)))
 DEF_DISP_SIMD(V_CAST_BF16_TO_INT32, (Cast<int32_t, bfloat16_t, ROUND::A>(pc, head, tile)))
 DEF_DISP_SIMD(V_CAST_FP32_TO_BF16, (Cast<bfloat16_t, float, ROUND::R>(pc, head, tile)))
 
-DEF_DISP_SIMD(V_SDIV, void(0))
-DEF_DISP_SIMD(V_SDIV_FP16, void(0))
-
-DEF_DISP_SIMD(V_DIVS, BINARYS_EXT(pc, vdiv, head, float))
-DEF_DISP_SIMD(V_DIVS_FP16, BINARYS_EXT(pc, vdiv, head, half))
+DEF_DISP_SIMD(V_SDIV, BINARYS_EXT(pc, vdiv, head, float, false))
+DEF_DISP_SIMD(V_SDIV_FP16, BINARYS_EXT(pc, vdiv, head, half, false))
+DEF_DISP_SIMD(V_DIVS, BINARYS_EXT(pc, vdiv, head, float, true))
+DEF_DISP_SIMD(V_DIVS_FP16, BINARYS_EXT(pc, vdiv, head, half, true))
