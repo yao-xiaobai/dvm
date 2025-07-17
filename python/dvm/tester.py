@@ -59,6 +59,19 @@ class Tester(Kernel):
         if comm:
             self.init_comm(comm.Get_rank(), comm.Get_size(), "memory")
 
+    @staticmethod
+    def fast_random_normal(loc, scale, shape):
+        row_random = np.random.normal(loc, scale, (shape[-1], ))
+        return np.broadcast_to(row_random, shape).copy()
+
+    @staticmethod
+    def bf16_random_normal(loc, scale, shape):
+        x = np.random.normal(loc, scale, shape)
+        x_int = x.view(np.uint32)
+        x_bf16_int = x_int & 0xFFFF0000
+        x_bf32 = x_bf16_int.view(np.float32)
+        return x_bf32
+
     def load(self, shape_arr, dtype=None):
         if not isinstance(shape_arr, np.ndarray):
             # dynamic shape scenario
@@ -200,11 +213,6 @@ class Tester(Kernel):
             if not self.check(op, expect, eps, verbose):
                 return False
         return True
-
-    @staticmethod
-    def fast_random_normal(loc, scale, shape):
-        row_random = np.random.normal(loc, scale, (shape[-1], ))
-        return np.broadcast_to(row_random, shape).copy()
 
     def run_perf(self):
         self.codegen()

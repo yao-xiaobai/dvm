@@ -936,11 +936,16 @@ int KernelPy::RankSize() { return g_mpc.rank_size; }
 class DevicePy {
  public:
   static std::string Arch() {
-    static const char *soc_names[] = {"AscendC220"};
+    g_system.DoInit();
+    static const char *soc_names[] = {"AscendC220", "AscendC310"};
     return soc_names[g_system.Arch()];
   }
-  static int CoreNum() { return g_system.CoreNum(); }
+  static int CoreNum() {
+    g_system.DoInit();
+    return g_system.CoreNum();
+  }
   static std::string SocName() {
+    g_system.DoInit();
     static const char *soc_names[] = {"Ascend910B1", "Ascend910B2", "Ascend910B3", "Ascend910B4", "Unknow"};
     return soc_names[g_system.SocName()];
   }
