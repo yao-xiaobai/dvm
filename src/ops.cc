@@ -50,11 +50,11 @@ struct InsnIdTable {
 static const InsnIdTable unary_id_list[kUnaryOpEnd] = {
   // must keep consistent order with UnaryOpType
   {"Sqrt", {V_NONE, V_SQRT_FP16, V_NONE, V_SQRT, V_NONE}},
-  {"Abs", {V_NONE, V_ABS_FP16, V_NONE, V_ABS, V_NONE}},
+  {"Abs", {V_NONE, V_ABS_FP16, V_NONE, V_ABS, V_ABS_INT32}},
   {"Log", {V_NONE, V_LOG_FP16, V_NONE, V_LOG, V_NONE}},
   {"Exp", {V_NONE, V_EXP_FP16, V_NONE, V_EXP, V_NONE}},
   {"Reciprocal", {V_NONE, V_NONE, V_NONE, V_NONE, V_NONE}},
-  {"IsFinite", {V_NONE, V_ISFINITE_FP16, V_NONE, V_ISFINITE, V_NONE}},
+  {"IsFinite", {V_NONE, V_ISFINITE_FP16, V_ISFINITE_BF16, V_ISFINITE, V_NONE}},
   {"LogicalNot", {V_NONE, V_NONE, V_NONE, V_NONE, V_NONE}},
   {"Round", {V_NONE, V_NONE, V_NONE, V_ROUND, V_NONE}},
   {"Floor", {V_NONE, V_NONE, V_NONE, V_FLOOR, V_NONE}},
@@ -63,36 +63,36 @@ static const InsnIdTable unary_id_list[kUnaryOpEnd] = {
 
 static const InsnIdTable binary_id_list[] = {
   // must keep consistent order with BinaryOpType
-  {"Equal", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_CMP_INT32}},
-  {"NotEqual", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_CMP_INT32}},
-  {"Greater", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_CMP_INT32}},
-  {"GreaterEqual", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_CMP_INT32}},
-  {"Less", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_CMP_INT32}},
-  {"LessEqual", {V_NONE, V_CMP_FP16, V_NONE, V_CMP, V_CMP_INT32}},
-  {"Add", {V_NONE, V_ADD_FP16, V_NONE, V_ADD, V_ADD_INT32}},
-  {"Sub", {V_NONE, V_SUB_FP16, V_NONE, V_SUB, V_SUB_INT32}},
-  {"Mul", {V_NONE, V_MUL_FP16, V_NONE, V_MUL, V_MUL_INT32}},
+  {"Equal", {V_NONE, V_CMP_FP16, V_CMP_BF16, V_CMP, V_CMP_INT32}},
+  {"NotEqual", {V_NONE, V_CMP_FP16, V_CMP_BF16, V_CMP, V_CMP_INT32}},
+  {"Greater", {V_NONE, V_CMP_FP16, V_CMP_BF16, V_CMP, V_CMP_INT32}},
+  {"GreaterEqual", {V_NONE, V_CMP_FP16, V_CMP_BF16, V_CMP, V_CMP_INT32}},
+  {"Less", {V_NONE, V_CMP_FP16, V_CMP_BF16, V_CMP, V_CMP_INT32}},
+  {"LessEqual", {V_NONE, V_CMP_FP16, V_CMP_BF16, V_CMP, V_CMP_INT32}},
+  {"Add", {V_NONE, V_ADD_FP16, V_ADD_BF16, V_ADD, V_ADD_INT32}},
+  {"Sub", {V_NONE, V_SUB_FP16, V_SUB_BF16, V_SUB, V_SUB_INT32}},
+  {"Mul", {V_NONE, V_MUL_FP16, V_MUL_BF16, V_MUL, V_MUL_INT32}},
   {"Div", {V_NONE, V_DIV_FP16, V_NONE, V_DIV, V_NONE}},
   {"Pow", {V_NONE, V_NONE, V_NONE, V_NONE, V_NONE}},  // power: individual implement
-  {"Maximum", {V_NONE, V_MAX_FP16, V_NONE, V_MAX, V_MAX_INT32}},
-  {"Minimum", {V_NONE, V_MIN_FP16, V_NONE, V_MIN, V_MIN_INT32}},
-  {"LogicalAnd", {V_NONE, V_MIN_FP16, V_NONE, V_MIN, V_MIN_INT32}},
-  {"LogicalOr", {V_NONE, V_MAX_FP16, V_NONE, V_MAX, V_MAX_INT32}}};
+  {"Maximum", {V_NONE, V_MAX_FP16, V_MAX_BF16, V_MAX, V_MAX_INT32}},
+  {"Minimum", {V_NONE, V_MIN_FP16, V_MIN_BF16, V_MIN, V_MIN_INT32}},
+  {"LogicalAnd", {V_NONE, V_MIN_FP16, V_MAX_BF16, V_MIN, V_MIN_INT32}},
+  {"LogicalOr", {V_NONE, V_MAX_FP16, V_MIN_BF16, V_MAX, V_MAX_INT32}}};
 
 static const InsnIdTable binarys_id_list[] = {
   // must keep consistent order with BinarySOpType
-  {"Equal", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_CMPS_INT32}},
-  {"NotEqual", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_CMPS_INT32}},
-  {"Greater", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_CMPS_INT32}},
-  {"GreaterEqual", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_CMPS_INT32}},
-  {"Less", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_CMPS_INT32}},
-  {"LessEqual", {V_NONE, V_CMPS_FP16, V_NONE, V_CMPS, V_CMPS_INT32}},
-  {"Add", {V_NONE, V_ADDS_FP16, V_NONE, V_ADDS, V_ADDS_INT32}},
-  {"Mul", {V_NONE, V_MULS_FP16, V_NONE, V_MULS, V_MULS_INT32}},
+  {"Equal", {V_NONE, V_CMPS_FP16, V_CMPS_BF16, V_CMPS, V_CMPS_INT32}},
+  {"NotEqual", {V_NONE, V_CMPS_FP16, V_CMPS_BF16, V_CMPS, V_CMPS_INT32}},
+  {"Greater", {V_NONE, V_CMPS_FP16, V_CMPS_BF16, V_CMPS, V_CMPS_INT32}},
+  {"GreaterEqual", {V_NONE, V_CMPS_FP16, V_CMPS_BF16, V_CMPS, V_CMPS_INT32}},
+  {"Less", {V_NONE, V_CMPS_FP16, V_CMPS_BF16, V_CMPS, V_CMPS_INT32}},
+  {"LessEqual", {V_NONE, V_CMPS_FP16, V_CMPS_BF16, V_CMPS, V_CMPS_INT32}},
+  {"Add", {V_NONE, V_ADDS_FP16, V_ADDS_BF16, V_ADDS, V_ADDS_INT32}},
+  {"Mul", {V_NONE, V_MULS_FP16, V_MULS_BF16, V_MULS, V_MULS_INT32}},
   {"Div", {V_NONE, V_DIVS_FP16, V_NONE, V_DIVS, V_NONE}},
   {"Div", {V_NONE, V_SDIV_FP16, V_NONE, V_SDIV, V_NONE}},
-  {"Maximum", {V_NONE, V_MAXS_FP16, V_NONE, V_MAXS, V_MAXS_INT32}},
-  {"Minimum", {V_NONE, V_MINS_FP16, V_NONE, V_MINS, V_MINS_INT32}}};
+  {"Maximum", {V_NONE, V_MAXS_FP16, V_MAXS_BF16, V_MAXS, V_MAXS_INT32}},
+  {"Minimum", {V_NONE, V_MINS_FP16, V_MINS_BF16, V_MINS, V_MINS_INT32}}};
 
 static const vSimdInsnID cast_id_list[][kTypeEnd] = {
   {V_NONE, V_CAST_BOOL_TO_FP16, V_NONE, V_NONE, V_NONE},                             // V_BOOL
@@ -1410,7 +1410,7 @@ uint64_t SelectOp::Emit(VectorKernel &k) {
   vSelect op;
   op.xd = xbuf_;
   op.xn = lhs_->xbuf_;
-  const static vSimdInsnID id_list[kTypeEnd] = {V_NONE, V_SEL_FP16, V_NONE, V_SEL, V_SEL_INT32};
+  const static vSimdInsnID id_list[kTypeEnd] = {V_NONE, V_SEL_FP16, V_SEL_BF16, V_SEL, V_SEL_INT32};
   op.count = nd_.stride_back();
   op.xm = rhs_->xbuf_;
   op.cond = xhs_->xbuf_;

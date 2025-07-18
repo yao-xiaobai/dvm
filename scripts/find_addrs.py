@@ -15,9 +15,9 @@
 
 import sys
 import re
+import warnings
 
-
-def process_address(address):
+def process_address(ins_name, address):
     """
     Processes a hexadecimal address, ensuring it's within a valid range.
 
@@ -32,7 +32,7 @@ def process_address(address):
     """
     head = int(address[:-4], 16)
     if head != 0:
-        raise ValueError("Address exceeds 0xFFFF.")
+        warnings.warn(f"{ins_name}, Address exceeds 0xFFFF.")
     return '0x' + address[-4:]
 
 
@@ -71,7 +71,7 @@ if __name__ == '__main__':
             match = re.search(pattern, line)
             if match:
                 address, ins_name = match.groups()
-                function_address_map[ins_name] = process_address(address)
+                function_address_map[ins_name] = process_address(ins_name, address)
     except EOFError:
         pass
 

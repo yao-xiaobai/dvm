@@ -15,6 +15,7 @@
 
 import pytest
 import numpy as np
+import dvm
 from dvm.tester import Tester
 
 @pytest.mark.parametrize("shape",[(32, 32), (1024, 32), (1024, 2000)])
@@ -111,3 +112,16 @@ def test_cmp_s_ws_inplace():
     z = t.binary("Equal", x, 1.0)
     t.store_expect(z, np.equal(a, 1.0).astype(np.float16))
     assert(t.run_check())
+
+@pytest.mark.skipif(dvm.device.arch() == 'AscendC220', reason="c220 not support compare op")
+@pytest.mark.parametrize('op, func', [("Equal", np.equal), ("Less", np.less), ("Greater", np.greater),
+                                      ("GreaterEqual", np.greater_equal), ("LessEqual", np.less_equal), ("NotEqual", np.not_equal)])
+def test_cmp_bf16(op, func):
+    t = Tester()
+    a = np.random.randint(1024, size=[32, 256]).astype(np.float32)
+    b = np.random.randint(1024, size=[32, 256]).astype(np.float32)
+    x = t.load(a, "bfloat16")
+    y = t.load(b, "bfloat16")
+    z = t.binary(op, x, y)
+    t.store_expect(z, func(a, b))
+    assert (t.run_check())

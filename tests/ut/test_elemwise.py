@@ -280,3 +280,29 @@ def test_trunc(type, op, func, shape):
     z = t.copy(z)
     t.store_expect(z, func(a).astype(type))
     assert (t.run_check())
+
+
+@pytest.mark.skipif(dvm.device.arch() == 'AscendC220', reason="c220 not support binary op")
+@pytest.mark.parametrize('op, func', [("Add", np.add), ("Sub", np.subtract), ("Div", np.divide),
+                                      ("Mul", np.multiply), ("Maximum", np.maximum), ("Minimum", np.minimum)])
+def test_binary_bf16(op, func):
+    t = Tester()
+    a = Tester.bf16_random_normal(-1, 1, [256, 1]).astype(np.float32)
+    b = Tester.bf16_random_normal(-1, 1, [256, 1]).astype(np.float32)
+    x = t.load(a, "bfloat16")
+    y = t.load(b, "bfloat16")
+    z = t.binary(op, x, y)
+    t.store_expect(z, func(a, b), 1e-2)
+    assert (t.run_check())
+
+
+@pytest.mark.skipif(dvm.device.arch() == 'AscendC220', reason="c220 not support binarys op")
+@pytest.mark.parametrize('op, func', [("Add", np.add), ("Sub", np.subtract), ("Div", np.divide),
+                                      ("Mul", np.multiply), ("Maximum", np.maximum), ("Minimum", np.minimum)])
+def test_binarys_bf16(op, func):
+    t = Tester()
+    a = Tester.bf16_random_normal(-1, 1, [1024, 1]).astype(np.float32)
+    x = t.load(a, "bfloat16")
+    z = t.binary(op, x, 1.5)
+    t.store_expect(z, func(a, 1.5), 5e-3)
+    assert (t.run_check())

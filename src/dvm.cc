@@ -270,6 +270,21 @@ inline BFloat16 operator-(const BFloat16 &a) {
 inline bool operator>(const BFloat16 &a, const BFloat16 &b) { return static_cast<float>(a) > static_cast<float>(b); }
 inline bool operator<(const BFloat16 &a, const BFloat16 &b) { return static_cast<float>(a) < static_cast<float>(b); }
 
+NDObject *PromotePrecision(Kernel *kernel, dvm::DType promote_dtype, int op_type, NDObject *lhs, NDObject *rhs) {
+  auto orig_dtype = lhs->type_id_;
+  lhs = kernel->Cast(lhs, promote_dtype);
+  rhs = kernel->Cast(rhs, promote_dtype);
+  auto result = kernel->Binary(op_type, lhs, rhs);
+  return kernel->Cast(result, orig_dtype);
+}
+
+NDObject *PromotePrecision(Kernel *kernel, dvm::DType promote_dtype, int op_type, NDObject *lhs) {
+  auto orig_dtype = lhs->type_id_;
+  lhs = kernel->Cast(lhs, promote_dtype);
+  auto result = kernel->Unary(op_type, lhs);
+  return kernel->Cast(result, orig_dtype);
+}
+
 template <typename T, bool rhs_val>
 NDObject *GetBinaryS(Kernel *kernel, int op_type, T val, NDObject *input) {
   auto vkernel = kernel->GetImpl();
@@ -279,6 +294,16 @@ NDObject *GetBinaryS(Kernel *kernel, int op_type, T val, NDObject *input) {
     case BinaryOpType::kMaximum:
     case BinaryOpType::kMinimum: {
       auto obj = new BinaryScalarOp(binary_map[op_type], input, EncodeScalar(val, input->type_id_));
+      vkernel->Append(obj);
+      return obj;
+    }
+    case BinaryOpType::kDiv: {
+      if (input->type_id_ == kBFloat16) {
+        auto result = GetBinaryS<T, rhs_val>(kernel, op_type, val, kernel->Cast(input, kFloat32));
+        return kernel->Cast(result, input->type_id_);
+      }
+      auto obj = new BinaryScalarOp(rhs_val ? binary_map[op_type] : lhs_val_binary_map[op_type], input,
+                                    EncodeScalar(val, input->type_id_));
       vkernel->Append(obj);
       return obj;
     }
@@ -320,12 +345,6 @@ NDObject *GetBinaryS(Kernel *kernel, int op_type, T val, NDObject *input) {
         auto neg_input = GetBinaryS<T, true>(kernel, BinaryOpType::kMul, static_cast<T>(-1), input);
         return GetBinaryS<T, true>(kernel, BinaryOpType::kAdd, val, neg_input);
       }
-    }
-    case BinaryOpType::kDiv: {
-      auto obj = new BinaryScalarOp(rhs_val ? binary_map[op_type] : lhs_val_binary_map[op_type], input,
-                                    EncodeScalar(val, input->type_id_));
-      vkernel->Append(obj);
-      return obj;
     }
     default:
       return nullptr;
@@ -429,27 +448,31 @@ NDObject *Kernel::MultiLoad(void *addr, ShapeRef *shape, DType type, const Comm 
 }
 
 NDObject *Kernel::Unary(int op_type, NDObject *input) {
-  if (op_type >= UnaryOpType::kRound && op_type <= UnaryOpType::kTrunc && GetDType(input) == kFloat16) {
-    return Cast(Unary(op_type, Cast(input, kFloat32)), kFloat16);
-  }
-  if (GetDType(input) == kInt32) {
-    if (op_type == UnaryOpType::kAbs) {
-      return Binary(BinaryOpType::kMaximum, input, Binary(BinaryOpType::kMul, input, -1));
+  switch (input->type_id_) {
+    case kBool:
+      return PromotePrecision(this, DType::kFloat16, op_type, input);
+    case kBFloat16:
+      return PromotePrecision(this, DType::kFloat32, op_type, input);
+    case kFloat16: {
+      if (op_type >= UnaryOpType::kRound && op_type <= UnaryOpType::kTrunc) {
+        return PromotePrecision(this, DType::kFloat32, op_type, input);
+      }
+      break;
     }
+    case kInt32: {
+      if (op_type == UnaryOpType::kAbs && g_system.Arch() == kAiCore_C220) {
+        return Binary(BinaryOpType::kMaximum, input, Binary(BinaryOpType::kMul, input, -1));
+      }
+      break;
+    }
+    default:
+      break;
   }
   if (op_type == UnaryOpType::kLogicalNot) {
-    if (input->type_id_ == kBool) {
-      return Cast(Binary(BinaryOpType::kSub, 1.0f, Cast(input, kFloat16)), kBool);
-    } else {
-      return Binary(BinaryOpType::kSub, 1, input);
-    }
+    return Binary(BinaryOpType::kSub, 1, input);
   }
   if (op_type == UnaryOpType::kReciprocal) {
-    if (input->type_id_ == kInt32 || input->type_id_ == kBool) {
-      return Cast(Binary(BinaryOpType::kDiv, 1.0f, Cast(input, kFloat32)), input->type_id_);
-    } else {
-      return Binary(BinaryOpType::kDiv, 1.0f, input);
-    }
+    return Binary(BinaryOpType::kDiv, 1, input);
   }
   NDObject *obj = new UnaryOp(op_type, input);
   kernel_->Append(obj);
@@ -457,35 +480,43 @@ NDObject *Kernel::Unary(int op_type, NDObject *input) {
 }
 
 NDObject *Kernel::Binary(int op_type, NDObject *lhs, NDObject *rhs) {
-  if (lhs->type_id_ == DType::kBool) {
-    // Binary may introduce broadcast which is not supported in Bool. So Cast to f16.
-    auto cast1 = Cast(lhs, DType::kFloat16);
-    auto cast2 = Cast(rhs, DType::kFloat16);
-    auto bin = Binary(op_type, cast1, cast2);
-    auto cast3 = Cast(bin, DType::kBool);
-    return cast3;
-  }
-  if (g_system.Arch() == kAiCore_C220 && op_type < V_CMP_ALL && lhs->type_id_ == kInt32) {
-    switch (op_type) {
-      case kGreaterEqual:
-        return Binary(BinaryOpType::kEqual, Binary(BinaryOpType::kMaximum, lhs, rhs), lhs);
-      case kLess:
-        return Binary(BinaryOpType::kNotEqual, Binary(BinaryOpType::kMaximum, lhs, rhs), lhs);
-      case kLessEqual:
-        return Binary(BinaryOpType::kEqual, Binary(BinaryOpType::kMinimum, lhs, rhs), lhs);
-      case kGreater:
-        return Binary(BinaryOpType::kNotEqual, Binary(BinaryOpType::kMinimum, lhs, rhs), lhs);
-      default:
-        break;
+  switch (lhs->type_id_) {
+    case kBool:
+      return PromotePrecision(this, DType::kFloat16, op_type, lhs, rhs);
+    case kBFloat16: {
+      if (op_type == BinaryOpType::kPow || op_type == BinaryOpType::kDiv) {
+        return PromotePrecision(this, DType::kFloat32, op_type, lhs, rhs);
+      }
+      break;
     }
+    case kFloat16: {
+      if (op_type == BinaryOpType::kPow) {
+        return PromotePrecision(this, DType::kFloat32, op_type, lhs, rhs);
+      }
+      break;
+    }
+    case kInt32: {
+      if (g_system.Arch() == kAiCore_C220 && op_type < V_CMP_ALL) {
+        switch (op_type) {
+          case kGreaterEqual:
+            return Binary(BinaryOpType::kEqual, Binary(BinaryOpType::kMaximum, lhs, rhs), lhs);
+          case kLess:
+            return Binary(BinaryOpType::kNotEqual, Binary(BinaryOpType::kMaximum, lhs, rhs), lhs);
+          case kLessEqual:
+            return Binary(BinaryOpType::kEqual, Binary(BinaryOpType::kMinimum, lhs, rhs), lhs);
+          case kGreater:
+            return Binary(BinaryOpType::kNotEqual, Binary(BinaryOpType::kMinimum, lhs, rhs), lhs);
+          default:
+            break;
+        }
+      }
+      break;
+    }
+    default:
+      break;
   }
   NDObject *obj;
   if (op_type == BinaryOpType::kPow) {
-    if (lhs->type_id_ == kFloat16) {
-      obj = new PowerOp(Cast(lhs, kFloat32), Cast(rhs, kFloat32));
-      kernel_->Append(obj);
-      return Cast(obj, kFloat16);
-    }
     obj = new PowerOp(lhs, rhs);
   } else if (op_type < V_CMP_ALL) {
     obj = new CompareOp(op_type, lhs, rhs);
@@ -552,7 +583,7 @@ NDObject *Kernel::Cast(NDObject *input, DType type) {
   }
   auto input_obj_type = input->GetObjectType();
   if (type == kBool && input_obj_type != kCompare && input_obj_type != kCompareS) {
-    if (input->type_id_ == kBFloat16) {
+    if (input->type_id_ == kBFloat16 && g_system.Arch() == kAiCore_C220) {
       input = Cast(input, kFloat32);
     }
     input = Binary(BinaryOpType::kNotEqual, input, 0);
