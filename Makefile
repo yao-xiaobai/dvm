@@ -2,7 +2,7 @@ VPATH = ./src:./include
 OBJ = ops.o kernel.o xkernel.o ckernel.o code.o dvm.o pass.o msprof.o system.o tuning.o comm.o
 
 CFLGAS = --std=c++17 -Werror -Wall -I./include $(PYBIND11_INCLUDES) -I${ASCEND_PATH}/include -fPIC -fvisibility=hidden
-CFLGAS += -Wl,-z,relro,-z,now,-z,noexecstack -fstack-protector-all -D_FORTIFY_SOURCE=2
+CFLGAS += -Wl,-z,relro,-z,now,-z,noexecstack -fstack-protector-all
 
 CCE_FLGAS_C220 = --std=c++17 -Wno-int-to-pointer-cast\
 				 --cce-aicore-only\
@@ -35,7 +35,7 @@ CFLGAS += -g -O0 -DDEBUG
 CCE_FLGAS_C220 += -DDEBUG
 CCE_FLGAS_C310 += -DDEBUG
 else
-CFLGAS += -O2
+CFLGAS += -O2 -D_FORTIFY_SOURCE=2
 endif
 
 ifneq ($(DVM_SOC_NAME),)

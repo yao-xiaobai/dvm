@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <memory>
 #include <fstream>
+#include <securec.h>
 #include "pybind11/numpy.h"
 #include "pybind11/pybind11.h"
 #include "pybind11/stl.h"
@@ -165,7 +166,7 @@ class DevRunner : public KernelRunner {
     const uint64_t reserve_mem = 512;
     ASCEND_CALL(aclrtMalloc(&store.dev, store.size + reserve_mem, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
     if (store.clear_mem) {
-      std::memset(store.host, 0, store.size);
+      memset_s(store.host, store.size, 0, store.size);
       ASCEND_CALL(aclrtMemcpy(store.dev, store.size, store.host, store.size, ACL_MEMCPY_HOST_TO_DEVICE));
     }
     host_mem_.push_back(store.host);
@@ -216,7 +217,7 @@ class DryRunner : public KernelRunner {
   void AllocStore(StoreInfo &store) override {
     store.host = std::malloc(store.size);
     if (store.clear_mem) {
-      std::memset(store.host, 0, store.size);
+      memset_s(store.host, store.size, 0, store.size);
     }
     host_mem_.push_back(store.host);
     store.dev = store.host;
@@ -892,7 +893,7 @@ INIT_COMM:
     if (rank_id == 0) {
       HcclRootInfo root_info;
       ASCEND_CALL(HcclGetRootInfo(&root_info));
-      std::memcpy(shm_info, &root_info, sizeof(root_info));
+      memcpy_s(shm_info, sizeof(root_info), &root_info, sizeof(root_info));
     }
     Barrier();
     ASCEND_CALL(HcclCommInitRootInfo(size, shm_info, rank_id, &g_mpc.hccl));

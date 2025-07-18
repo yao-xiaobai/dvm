@@ -15,6 +15,7 @@
  */
 
 #include "ckernel.h"
+#include <securec.h>
 #include "comm.h"
 
 namespace dvm {
@@ -99,7 +100,7 @@ uint64_t ShardVector::GenRankParallel(uint64_t rank_size, uint64_t rank_stride, 
   uint64_t *summaries =  reinterpret_cast<uint64_t *>(code_.data_ + code_.HeadSize());
   uint64_t fork_offset = VKernelP::UpdateSummary(this, code_offset, child_size, summaries);
   for (uint64_t rank_id = 1; rank_id < rank_size; ++rank_id) {
-    std::memcpy(code_.data_ + fork_offset, code_begin, child_size);
+    memcpy_s(code_.data_ + fork_offset, child_size, code_begin, child_size);
     uint64_t reloc_offset = (fork_offset - code_offset) / sizeof(uint64_t);
     for (size_t i = 0; i < ios_.size(); ++i) {
       uint64_t factor, bias;
