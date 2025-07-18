@@ -56,7 +56,7 @@ class VectorKernel : public VKernel {
     MESS(min_type_, 200);
     MESS(visit_, reinterpret_cast<VisitCoder *>(100));
   }
-  ~VectorKernel() override;
+  ~VectorKernel() override = default;
 
   void Dump(std::ostringstream &oss, const std::string &indent) override;
 
