@@ -757,18 +757,19 @@ struct vReduceJoin {
 struct vCopy {
   uint64_t xd;
   uint64_t xn;
-  uint64_t config;
-  // pc[0]: c_xd(13) << 13 | c_xn(13)
-  // pc[1]: simd_width(8) << 48 | iter_stride(16) << 32 | iter_size(16) << 16 | iter_num(16)
+  uint64_t lenburst;
+  // pc[0]: xn(18)
+  // pc[1]: lenburst(16) << 32 |  xd(18)
   __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vCopy &op) {
-    op.xd = vDeCompactX(vGetBitRange(head, V_HEAD_EXT_OFFSET + V_C_X_BITS, V_C_X_BITS));
-    op.xn = vDeCompactX(vGetBitRange(head, V_HEAD_EXT_OFFSET, V_C_X_BITS));
-    op.config = pc[1];
+    op.xn = (head >> V_HEAD_EXT_OFFSET) & V_X_MASK;
+    uint64_t data = pc[1];
+    op.xd = data & V_X_MASK;
+    op.lenburst = (data >> 32) & 0xfffful;
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vCopy &op) {
     uint64_t size = 2;
-    pc[0] = vMakeHead(V_COPY, vCompactX(op.xd) << V_C_X_BITS | vCompactX(op.xn), size, V_PIPE_SIMD);
-    pc[1] = op.config;
+    pc[0] = vMakeHead(V_COPY, op.xn, size, V_PIPE_SIMD);
+    pc[1] = op.lenburst << 32 | op.xd;
     return size;
   }
 };
