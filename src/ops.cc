@@ -123,10 +123,6 @@ static const scode_t reduce_init_value[][ReduceOpType::kReduceOpEnd] = {
   {0, 0xFF800000, 0x7F800000},  // V_FLOAT32
 };
 
-inline uint64_t DMAConfig(uint64_t sid, uint64_t nBurst, uint64_t lenBurst, uint64_t srcStride, uint64_t dstStride) {
-  return dstStride << 48 | srcStride << 32 | lenBurst << 16 | nBurst << 4 | sid;
-}
-
 uint64_t EmitCopy(bcodeptr_t insn, uint64_t xd, uint64_t xn, uint64_t bytes) {
   if (xd == xn) {
     return vNop::Encode(insn);
@@ -134,7 +130,7 @@ uint64_t EmitCopy(bcodeptr_t insn, uint64_t xd, uint64_t xn, uint64_t bytes) {
   vCopy op;
   op.xd = xd;
   op.xn = xn;
-  op.config = DMAConfig(0, 1, (bytes + 31) >> 5, 0, 0);
+  op.lenburst = CeilDiv(bytes, 32UL);
   return vCopy::Encode(insn, V_COPY, op);
 }
 
@@ -1845,8 +1841,7 @@ void ReduceOp::Normalize(std::vector<NDObject *> &run_ops) {
     if (input->nd_[d] == 1) continue;
     if (d != red_ext) {
       if (lead_dim == -1) {
-        for (lead_dim = 0; lead_dim < d && input->nd_[lead_dim] == 1; lead_dim++)
-          ;
+        for (lead_dim = 0; lead_dim < d && input->nd_[lead_dim] == 1; lead_dim++);
       }
       if (red_start >= 0) {
         _ReduceOp *obj;
@@ -1872,8 +1867,7 @@ void ReduceOp::Normalize(std::vector<NDObject *> &run_ops) {
       red_start = d;
     }
     red_end = d;
-    for (red_ext = d + 1; red_ext < static_cast<int>(input->nd_.size()) && input->nd_[red_ext] == 1; red_ext++)
-      ;
+    for (red_ext = d + 1; red_ext < static_cast<int>(input->nd_.size()) && input->nd_[red_ext] == 1; red_ext++);
   }
   ndd_.dims = input->nd_.dims();
   if (red_start != -1) {
@@ -2725,9 +2719,7 @@ void ReduceScatterOp::AlignProp(NDObject *op, PropRange &range) {
   range.depth = new_depth;
 }
 
-void ReduceScatterOp::Dump(bool verbose, std::ostringstream &oss) {
-  oss << "ReduceScatter";
-}
+void ReduceScatterOp::Dump(bool verbose, std::ostringstream &oss) { oss << "ReduceScatter"; }
 
 void ReduceScatterOp::Tile(const TileParam &tp) {
   if (CollectRoundTile(ndd_.dims, tp, round_tile_) && tp.tail > 0) {
@@ -2771,7 +2763,7 @@ uint64_t ReduceScatterOp::Emit(VectorKernel &k) {
   auto store_xbuf_ = xbufs_[2];
   cp.xn = lhs_->xbuf_;
   cp.xd = store_xbuf_;
-  cp.config = DMAConfig(0, 1, GetBlocks(tile_stride), 0, 0);
+  cp.lenburst = GetBlocks(tile_stride);
   current_insn = insn_ + code_size;
   code_size += vCopy::Encode(current_insn, V_COPY, cp);
   *current_insn |= 0x1ul << V_HEAD_SET_FLAG_OFFSET | forward_event << V_HEAD_SET_EVENT_OFFSET;
@@ -3109,7 +3101,7 @@ uint64_t AllReduceOp<is_bf16>::MatmulEmit(VectorKernel &k) {
     vCopy cp;
     cp.xn = xbufs_[1];
     cp.xd = xbuf_;
-    cp.config = DMAConfig(0, 1, GetBlocks(tile_stride), 0, 0);
+    cp.lenburst = GetBlocks(tile_stride);
     current_insn = insn_ + code_size;
     code_size += vCopy::Encode(current_insn, V_COPY, cp);
     *current_insn |= 0x1ul << V_HEAD_WAIT_FLAG_OFFSET | forward_event << V_HEAD_WAIT_EVENT_OFFSET;
@@ -3249,7 +3241,7 @@ uint64_t AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
   auto store_xbuf_ = xbufs_[2];
   cp.xn = lhs_->xbuf_;
   cp.xd = store_xbuf_;
-  cp.config = DMAConfig(0, 1, GetBlocks(tile_stride), 0, 0);
+  cp.lenburst = GetBlocks(tile_stride);
   current_insn = insn_ + code_size;
   code_size += vCopy::Encode(current_insn, V_COPY, cp);
   *current_insn |= 0x1ul << V_HEAD_SET_FLAG_OFFSET | forward_event << V_HEAD_SET_EVENT_OFFSET;
@@ -3412,7 +3404,7 @@ uint64_t AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
     vCopy cp;
     cp.xn = xbufs_[1];
     cp.xd = xbuf_;
-    cp.config = DMAConfig(0, 1, GetBlocks(tile_stride), 0, 0);
+  cp.lenburst = GetBlocks(tile_stride);
     current_insn = insn_ + code_size;
     code_size += vCopy::Encode(current_insn, V_COPY, cp);
     *current_insn |= 0x1ul << V_HEAD_WAIT_FLAG_OFFSET | forward_event << V_HEAD_WAIT_EVENT_OFFSET;
@@ -3623,7 +3615,7 @@ uint64_t AllGatherOp::Emit(VectorKernel &k) {
   auto store_xbuf_ = xbufs_[0];
   cp.xn = lhs_->xbuf_;
   cp.xd = store_xbuf_;
-  cp.config = DMAConfig(0, 1, GetBlocks(tile_stride), 0, 0);
+  cp.lenburst = GetBlocks(tile_stride);
   current_insn = insn_ + code_size;
   code_size += vCopy::Encode(current_insn, V_COPY, cp);
   *current_insn |= 0x1ul << V_HEAD_SET_FLAG_OFFSET | forward_event << V_HEAD_SET_EVENT_OFFSET;
@@ -3672,7 +3664,7 @@ uint64_t AllGatherOp::Emit(VectorKernel &k) {
   *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | forward_event << V_M_HEAD_SET_EVENT_OFFSET;
   cp.xn = xbufs_[1];
   cp.xd = xbuf_;
-  cp.config = DMAConfig(0, 1, GetBlocks(tile_stride), 0, 0);
+  cp.lenburst = GetBlocks(tile_stride);
   current_insn = insn_ + code_size;
   code_size += vCopy::Encode(current_insn, V_COPY, cp);
   *current_insn |= 0x1ul << V_HEAD_WAIT_FLAG_OFFSET | forward_event << V_HEAD_WAIT_EVENT_OFFSET;
@@ -3729,7 +3721,7 @@ uint64_t AllGatherV2Op::Emit(VectorKernel &k) {
   auto store_xbuf_ = xbufs_[0];
   cp.xn = lhs_->xbuf_;
   cp.xd = store_xbuf_;
-  cp.config = DMAConfig(0, 1, GetBlocks(tile_stride), 0, 0);
+  cp.lenburst = GetBlocks(tile_stride);
   current_insn = insn_ + code_size;
   code_size += vCopy::Encode(current_insn, V_COPY, cp);
   *current_insn |= 0x1ul << V_HEAD_SET_FLAG_OFFSET | forward_event << V_HEAD_SET_EVENT_OFFSET;
@@ -3775,7 +3767,7 @@ uint64_t AllGatherV2Op::Emit(VectorKernel &k) {
 
   cp.xn = lhs_->xbuf_;
   cp.xd = xbufs_[rank_id];
-  cp.config = DMAConfig(0, 1, (tile_stride_size + 31) >> 5, 0, 0);
+  cp.lenburst = CeilDiv(tile_stride_size, 32UL);
   current_insn = insn_ + code_size;
   code_size += vCopy::Encode(current_insn, V_COPY, cp);
   *current_insn |= 0x1ul << V_HEAD_BAR_FLAG_OFFSET;

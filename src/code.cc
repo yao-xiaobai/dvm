@@ -445,8 +445,7 @@ void DumpCopy(const DumpInfo &dump_info, std::ostringstream &oss) {
   vCopy op;
   auto head = *dump_info.insn;
   vCopy::Decode(dump_info.insn, head, op);
-  auto lenburst = (op.config) >> 16 & 0xfffful;
-  oss << "32x" << lenburst;
+  oss << "32x" << op.lenburst;
   oss << " " << reinterpret_cast<void *>(op.xd) << ", " << reinterpret_cast<void *>(op.xn);
 }
 
