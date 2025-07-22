@@ -476,14 +476,14 @@ __aicore_inline__ void Cast(bcodeptr_t pc, uint64_t head, uint64_t tile) {
     builtin##_count(xd, xn, val, op.count);         \
   } while (0)
 
-#define BINARYS_EXT(pc, builtin, head, VTYPE, IsRhs)  \
-  do {                                              \
-    vBinaryS op;                                    \
-    vBinaryS::Decode(pc, head, op);                 \
-    __ubuf__ VTYPE *xd = (__ubuf__ VTYPE *)(op.xd); \
-    __ubuf__ VTYPE *xn = (__ubuf__ VTYPE *)(op.xn); \
-    VTYPE val = vBinaryS::GetScalar<VTYPE>(pc);     \
-    builtin##_count<VTYPE,IsRhs>(xd, xn, val, op.count);         \
+#define BINARYS_EXT(pc, builtin, head, VTYPE, IsRhs)      \
+  do {                                                    \
+    vBinaryS op;                                          \
+    vBinaryS::Decode(pc, head, op);                       \
+    __ubuf__ VTYPE *xd = (__ubuf__ VTYPE *)(op.xd);       \
+    __ubuf__ VTYPE *xn = (__ubuf__ VTYPE *)(op.xn);       \
+    VTYPE val = vBinaryS::GetScalar<VTYPE>(pc);           \
+    builtin##_count<VTYPE, IsRhs>(xd, xn, val, op.count); \
   } while (0)
 
 template <typename T>
@@ -769,32 +769,50 @@ __aicore_inline__ void ReduceX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   __ubuf__ T *xn = (__ubuf__ T *)(op.xn);
   __ubuf__ T *xd = (__ubuf__ T *)(op.xd);
   uint64_t simd_width = op.simd_width;
-  uint64_t red_size = op.red_size / simd_width;  // TODO: calc by host
+  uint32_t red_size = op.red_size / simd_width;  // TODO: calc by host
+  uint16_t iter = 31 - __builtin_clz(red_size);
   SetVectorMask(simd_width);
-  while (red_size > 1) {
+  for (uint16_t k = 0; k < iter; ++k) {
     uint64_t iter_tail = red_size & 1ul;
     red_size >>= 1;
-    for (uint64_t i = 0; i < op.dup_size; i++) {  // TODO : for in __VEC_SCOPE__ 
-      if constexpr (RED_TYPE == V_RED_SUM) {
-        vadd_mask(xd, xn, xn + red_size * simd_width, red_size, simd_width, simd_width, simd_width);
-        if (iter_tail) {
-          vadd_mask(xd, xd, xn + red_size * 2 * simd_width, 1, simd_width, simd_width, simd_width);
+    __VEC_SCOPE__ {
+      RegTensor<T> vreg0;
+      RegTensor<T> vreg1;
+      RegTensor<T> vreg2;
+      vector_bool stPreg = MoveMask<T>();
+      constexpr auto distValue = std::integral_constant<DistVST, DistSTValue<T>()>();
+      for (uint16_t i = 0; i < (uint16_t)op.dup_size; i++) {
+        for (uint16_t j = 0; j < (uint16_t)red_size; j++) {
+          vlds(vreg0, xn, j * simd_width + i * op.red_size, NORM);
+          vlds(vreg1, xn + red_size * simd_width, j * simd_width + i * op.red_size, NORM);
+          if constexpr (RED_TYPE == V_RED_SUM) {
+            vadd(vreg2, vreg0, vreg1, stPreg, MODE_ZEROING);
+          }
+          if constexpr (RED_TYPE == V_RED_MAX) {
+            vmax(vreg2, vreg0, vreg1, stPreg, MODE_ZEROING);
+          }
+          if constexpr (RED_TYPE == V_RED_MIN) {
+            vmin(vreg2, vreg0, vreg1, stPreg, MODE_ZEROING);
+          }
+          vsts(vreg2, xd, j * simd_width + i * op.red_size, distValue, stPreg);
         }
       }
-      if constexpr (RED_TYPE == V_RED_MAX) {
-        vmax_mask(xd, xn, xn + red_size * simd_width, red_size, simd_width, simd_width, simd_width);
-        if (iter_tail) {
-          vmax_mask(xd, xd, xn + red_size * 2 * simd_width, 1, simd_width, simd_width, simd_width);
+      if (iter_tail) {
+        for (uint16_t i = 0; i < (uint16_t)op.dup_size; i++) {
+          vlds(vreg0, xd, i * op.red_size, NORM);
+          vlds(vreg1, xn + red_size * 2 * simd_width, i * op.red_size, NORM);
+          if constexpr (RED_TYPE == V_RED_SUM) {
+            vadd(vreg2, vreg0, vreg1, stPreg, MODE_ZEROING);
+          }
+          if constexpr (RED_TYPE == V_RED_MAX) {
+            vmax(vreg2, vreg0, vreg1, stPreg, MODE_ZEROING);
+          }
+          if constexpr (RED_TYPE == V_RED_MIN) {
+            vmin(vreg2, vreg0, vreg1, stPreg, MODE_ZEROING);
+          }
+          vsts(vreg2, xd, i * op.red_size, distValue, stPreg);
         }
       }
-      if constexpr (RED_TYPE == V_RED_MIN) {
-        vmin_mask(xd, xn, xn + red_size * simd_width, red_size, simd_width, simd_width, simd_width);
-        if (iter_tail) {
-          vmin_mask(xd, xd, xn + red_size * 2 * simd_width, 1, simd_width, simd_width, simd_width);
-        }
-      }
-      xd += op.red_size;
-      xn += op.red_size;
     }
     xn = xd = (__ubuf__ T *)(op.xd);
   }

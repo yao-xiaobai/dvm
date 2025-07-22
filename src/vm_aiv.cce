@@ -247,7 +247,7 @@ __aicore_inline__ void ElementAny(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   uint64_t rs = op.simd_width >> BlockDataShift(T);
   while (op.repeat != 1) {
     if (op.repeat & 1) {
-      uint64_t offset_repeat = op.repeat & ~1;
+      uint64_t offset_repeat = (op.repeat / 2) * 2;
       vmax(xd, xd, xd + offset_repeat * simd_width, 1, 1, 1, 1, rs, rs, rs);
       pipe_barrier(PIPE_V);
     }
@@ -618,29 +618,35 @@ __aicore_inline__ void ReduceX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
     for (uint64_t i = 0; i < op.dup_size; i++) {
       if constexpr (RED_TYPE == V_RED_SUM) {
         repeat_vadd(xd, xn, xn + red_size * simd_width, red_size, 1, 1, 1, rs, rs, rs);
-        if (iter_tail) {
-          pipe_barrier(PIPE_V);
-          repeat_vadd(xd, xd, xn + red_size * 2 * simd_width, 1, 1, 1, 1, rs, rs, rs);
-        }
       }
       if constexpr (RED_TYPE == V_RED_MAX) {
         repeat_vmax(xd, xn, xn + red_size * simd_width, red_size, 1, 1, 1, rs, rs, rs);
-        if (iter_tail) {
-          pipe_barrier(PIPE_V);
-          repeat_vmax(xd, xd, xn + red_size * 2 * simd_width, 1, 1, 1, 1, rs, rs, rs);
-        }
       }
       if constexpr (RED_TYPE == V_RED_MIN) {
         repeat_vmin(xd, xn, xn + red_size * simd_width, red_size, 1, 1, 1, rs, rs, rs);
-        if (iter_tail) {
-          pipe_barrier(PIPE_V);
-          repeat_vmin(xd, xd, xn + red_size * 2 * simd_width, 1, 1, 1, 1, rs, rs, rs);
-        }
       }
       xd += op.red_size;
       xn += op.red_size;
     }
-    xn = xd = (__ubuf__ T*)(op.xd);
+    xd -= op.red_size * op.dup_size;
+    xn -= op.red_size * op.dup_size;
+    if (iter_tail) {
+      pipe_barrier(PIPE_V);
+      for (uint64_t i = 0; i < op.dup_size; i++) {
+        if constexpr (RED_TYPE == V_RED_SUM) {
+          vadd(xd, xd, xn + red_size * 2 * simd_width, 1, 1, 1, 1, 0, 0, 0);
+        }
+        if constexpr (RED_TYPE == V_RED_MAX) {
+          vmax(xd, xd, xn + red_size * 2 * simd_width, 1, 1, 1, 1, 0, 0, 0);
+        }
+        if constexpr (RED_TYPE == V_RED_MIN) {
+          vmin(xd, xd, xn + red_size * 2 * simd_width, 1, 1, 1, 1, 0, 0, 0);
+        }
+        xd += op.red_size;
+        xn += op.red_size;
+      }
+    }
+    xn = xd = (__ubuf__ T *)(op.xd);
     pipe_barrier(PIPE_V);
   }
   vReduceX::DecodeBlock(pc, op);
