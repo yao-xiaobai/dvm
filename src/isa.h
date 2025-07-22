@@ -48,6 +48,7 @@ enum vPipe {
 enum vAccInsnID {
   V_LOAD = 0,
   V_LOAD_DUMMY,
+  V_LOAD_VIEW,
   V_SLICE_LOAD,
   V_SLOAD,
   V_MULTI_LOAD,
@@ -1055,6 +1056,64 @@ struct vLoad {
       pc[vLoad::ROUND_OFFSET + i] = rounds[i];
     }
     return size;
+  }
+};
+
+struct vViewLoad {
+  enum { RELOC_OFFSET = 3 };
+  enum { VAR_OFFSET = 4 };
+  uint64_t xd;
+  uint64_t from;
+  uint64_t offset;
+  uint64_t iter_size;
+  uint64_t iter_num;
+  uint64_t src_gap;
+  uint64_t dst_gap;
+  uint64_t tail_size;
+  uint64_t loop_depth;
+  uint64_t tile_depth;
+  // pc[0]: reserved(16) << 18 | xd(18)
+  // pc[1]: dst_gap(4) << 62 | loop_depth(4) << 56 | tile_depth(4) << 52 | tail_size(18) << 34 | iter_size(18) << 16 | iter_num(16)
+  // pc[2]: src_gap(32) << 32 | offset(32)
+  // pc[3]: from(64)
+  // pc[VAR::loop_depth]: loop_size(16) << 48 | dst_stride(16) << 32 | src_stride(32)
+  // pc[VAR+loop_depth::tile_depth]: tile_space(32) << 32 | tile_stride(32)
+  __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vViewLoad &op) {
+    op.xd = (head >> V_M_HEAD_EXT_OFFSET) & V_X_MASK;
+    uint64_t data1 = pc[1];
+    op.iter_num = data1 & 0xfffful;
+    op.iter_size = vGetBitRange(data1, 16, 18);
+    op.tail_size = vGetBitRange(data1, 34, 18);
+    op.tile_depth = vGetBitRange(data1, 52, 4);
+    op.loop_depth = vGetBitRange(data1, 56, 4);
+    op.dst_gap = data1 >> 62;
+    uint64_t data2 = pc[2];
+    op.src_gap = data2 >> 32;
+    op.offset = vGetBitRange(data2, 0, 32);
+    op.from = pc[3];
+  }
+  __aicore_inline__ void DecodeLoop(uint64_t data, uint64_t &loop_size, uint64_t &dst_stride, uint64_t &src_stride) {
+    loop_size = data >> 48;
+    dst_stride = (data >> 32) & 0xfffful;
+    src_stride = vGetBitRange(data, 0, 32);
+  }
+  __aicore_inline__ void DecodeTile(uint64_t data, uint64_t &tile_space, uint64_t &tile_stride) {
+    tile_space = data >> 32;
+    tile_stride = vGetBitRange(data, 0, 32);
+  }
+  __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vViewLoad &op) {
+    uint64_t size = VAR_OFFSET + op.loop_depth + op.tile_depth;
+    pc[0] = vMakeHead(id, op.xd, size, V_PIPE_LOAD);
+    pc[1] = op.dst_gap << 62 | op.loop_depth << 56 | op.tile_depth << 52 | op.tail_size << 34 | op.iter_size << 16 | op.iter_num;
+    pc[2] = op.src_gap << 32 | op.offset;
+    pc[3] = op.from;
+    return size;
+  }
+  __aicore_inline__ uint64_t EncodeLoop(uint64_t loop_size, uint64_t dst_stride, uint64_t src_stride) {
+    return loop_size << 48 | dst_stride << 32 | src_stride;
+  }
+  __aicore_inline__ uint64_t EncodeTile(uint64_t space, uint64_t stride) {
+    return space << 32 | stride;
   }
 };
 

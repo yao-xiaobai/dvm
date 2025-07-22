@@ -428,6 +428,17 @@ NDObject *Kernel::Load(void *addr, ShapeRef *shape, DType type) {
   return obj;
 }
 
+NDObject *Kernel::Load(void *addr, ShapeRef *shape, ShapeRef *stride, const int64_t *offset, DType type) {
+  NDObject *obj;
+  if (stride) {
+    obj = new NDViewLoad(addr, shape, stride, offset, type);
+  } else {
+    obj = new NDLoad(addr, shape, type);
+  }
+  kernel_->Append(obj);
+  return obj;
+}
+
 NDObject *Kernel::SliceLoad(void *addr, ShapeRef *shape, ShapeRef *start, ShapeRef *size, DType type) {
   auto obj = new NDSliceLoad(addr, shape, start, size, type);
   kernel_->Append(obj);

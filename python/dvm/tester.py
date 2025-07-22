@@ -85,6 +85,19 @@ class Tester(Kernel):
         self.input(op, shape_arr)
         return op
 
+    def view_load(self, shape, stride, arr_dtype, offset=0, real_dtype=None):
+        if isinstance(arr_dtype, str):
+            # dynamic shape scenario
+            return Kernel.view_load(self, shape, stride, arr_dtype)
+        dtype = str(arr_dtype.dtype)
+        if real_dtype:
+            assert(real_dtype == "bfloat16")
+            arr_dtype = Kernel.convert_to_bf16(self, arr_dtype)
+            dtype = real_dtype
+        op = Kernel.view_load(self, shape, stride, offset, dtype)
+        self.input(op, arr_dtype)
+        return op
+
     def slice_load(self, shape_arr, start, size, dtype=None):
         if not isinstance(shape_arr, np.ndarray):
             # dynamic shape scenario

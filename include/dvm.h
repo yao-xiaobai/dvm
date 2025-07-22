@@ -176,6 +176,7 @@ class Kernel {
   int ParallelNext();
 
   NDObject *Load(void *addr, ShapeRef *shape, DType type);
+  NDObject *Load(void *addr, ShapeRef *shape, ShapeRef *stride, const int64_t *offset, DType type);
   NDObject *SliceLoad(void *addr, ShapeRef *shape, ShapeRef *start, ShapeRef *size, DType type);
   NDObject *StridedSliceLoad(void *addr, ShapeRef *shape, ShapeRef *start, ShapeRef *end, ShapeRef *step, DType type);
   NDObject *MultiLoad(void *addr, ShapeRef *shape, DType type, const Comm *comm);

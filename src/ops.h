@@ -31,6 +31,7 @@ enum ObjectType {
   kLoadDummy = 0,
   kMultiLoad,
   kSliceLoad,
+  kViewLoad,
   kLoad,
 
   // Store
@@ -516,6 +517,31 @@ class NDLoad : public NDAccess {
   int tail_dim_;
   int tail_size_;
   DimArray round_tile_;
+  NDSpaceData ndd_;
+};
+
+class NDViewLoad : public NDAccess {
+ public:
+  NDViewLoad(void *src, ShapeRef *shape, ShapeRef *stride, const int64_t *offset, DType dtype)
+      : NDAccess(src, nullptr, dtype, ObjectType::kViewLoad), src_stride_ref_(stride), offset_(offset) {
+    shape_ref_ = shape;
+    nd_.data = &ndd_;
+  }
+  void Normalize(std::vector<NDObject *> &run_ops) override;
+  void Tile(const TileParam &tp) override;
+  uint64_t Emit(VectorKernel &k) override;
+  void Dump(bool verbose, std::ostringstream &oss) override;
+
+  static void AlignProp(NDObject *op, PropRange &range);
+  static void FoldProp(NDObject *op, PropRange &range);
+
+ protected:
+  ShapeRef *src_stride_ref_;
+  const int64_t *offset_;
+  DimArray src_stride_;
+  DimArray tile_;
+  int tail_dim_;
+  int tail_size_;
   NDSpaceData ndd_;
 };
 

@@ -513,6 +513,21 @@ py::object KernelPy::Load(const py::object &shape, const std::string &type) {
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
+py::object KernelPy::ViewLoad(const py::object &shape, const py::object &stride, int64_t offset, const std::string &type) {
+  auto &info = loads_.emplace_back();
+  info.shape = GetVector(shape);
+  auto shape_ref = shape_.emplace_back(new ShapeRef(info.shape));
+  auto stride_ref = GetShapeRef(stride);
+  const int64_t *offset_ptr = nullptr;
+  if (offset != 0) {
+    auto &offset_vec = shape_vec_.emplace_back(1, offset);
+    offset_ptr = &offset_vec[0];
+  }
+  auto op = kernel_.Load(nullptr, shape_ref, stride_ref, offset_ptr, StringToTypeID(type));
+  info.op = op;
+  return py::cast(std::make_shared<NDObjectPy>(op));
+}
+
 py::object KernelPy::SliceLoad(const py::object &shape, const py::object &start, const py::object &size,
                                const std::string &type) {
   auto &info = loads_.emplace_back();
@@ -966,6 +981,7 @@ PYBIND11_MODULE(_dvm_py, m) {
   (void)py::class_<KernelPy, std::shared_ptr<KernelPy>>(m, "Kernel")
     .def(py::init<const std::string &, const std::string &, int>())
     .def("load", &KernelPy::Load, "load array")
+    .def("view_load", &KernelPy::ViewLoad, "load array")
     .def("slice_load", &KernelPy::SliceLoad, "load array")
     .def("stridedslice_load", &KernelPy::StridedSliceLoad, "load array")
     .def("multi_load", &KernelPy::MultiLoad, "load array(for reducescatter)")

@@ -72,6 +72,7 @@ class KernelPy {
   ~KernelPy();
 
   py::object Load(const py::object &shape, const std::string &type);
+  py::object ViewLoad(const py::object &shape, const py::object &stride, int64_t offset, const std::string &type);
   py::object SliceLoad(const py::object &shape, const py::object &start, const py::object &size,
                        const std::string &type);
   py::object StridedSliceLoad(const py::object &shape, const py::object &start, const py::object &end,

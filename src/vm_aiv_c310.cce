@@ -1498,6 +1498,7 @@ DEF_DISP_VISIT(V_VISIT_MIX, VisitMix);
 
 DEF_DISP_LOAD(V_LOAD, Load(pc, head, tile))
 DEF_DISP_LOAD(V_LOAD_DUMMY, void(0))
+DEF_DISP_LOAD(V_LOAD_VIEW, void(0))
 DEF_DISP_LOAD(V_SLICE_LOAD, SliceLoad(pc, head, tile))
 DEF_DISP_LOAD(V_SLOAD, SLoad(pc, head, tile))
 DEF_DISP_LOAD(V_MULTI_LOAD, MultiLoad(pc, head, tile))

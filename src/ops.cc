@@ -385,6 +385,7 @@ static constexpr ObjectMeta GenObjectMeta() {
     {kGenLoad, F_IP, nullptr, nullptr, nullptr},                                                     // LoadDummy
     {kGenLoad, F_IP, nullptr, nullptr, nullptr},                                                     // MultiLoad
     {kGenLoad, F_IP, nullptr, NDSliceLoad::FoldProp, NDSliceLoad::AlignProp},                        // SliceLoad
+    {kGenLoad, F_IP, nullptr, NDViewLoad::FoldProp, NDViewLoad::AlignProp},                          // ViewLoad
     {kGenLoad, F_IP, nullptr, nullptr, nullptr},                                                     // Load
     {kGenStore, F_NS | F_LD, nullptr, NDPadStore::FoldProp, NDPadStore::AlignProp},                  // PadStore
     {kGenStore, F_IP | F_NS | F_LD, NDStore::DimChanged, nullptr, nullptr},                          // Store
@@ -598,6 +599,167 @@ void NDLoad::Normalize(std::vector<NDObject *> &run_ops) {
 }
 
 void NDLoad::Dump(bool verbose, std::ostringstream &oss) { oss << "Load"; }
+
+void NDViewLoad::AlignProp(NDObject *op, PropRange &range) {
+  auto view = static_cast<NDViewLoad *>(op);
+  auto ref_stride = view->src_stride_ref_->data;
+  auto ref_shape = view->shape_ref_->data;
+  size_t ref_idx = view->shape_ref_->size - 1;
+  ASSERT(ref_stride[ref_idx] == 1);
+  auto &stride = view->src_stride_;
+  auto &dims = view->ndd_.dims;
+  size_t dim_size = dims.size();
+  view->tail_dim_ = dim_size;
+  view->tail_size_ = 0;
+  view->tile_.resize(dim_size);
+  stride.resize(dim_size);
+  int64_t acc_nd = 0;
+  int64_t acc_ref = 0;
+  for (size_t i = 0; i < dim_size; ++i) {
+    if (!acc_nd) {
+      stride[i] = ref_stride[ref_idx] * ITEM_SIZE[view->type_id_];
+      if (dims[i] != ref_shape[ref_idx]) {
+        acc_nd = dims[i];
+        acc_ref = ref_shape[ref_idx];
+      }
+      ref_idx--;
+    } else {
+      stride[i] = stride[i - 1] * dims[i - 1];
+      acc_nd *= dims[i];
+      while (acc_ref < acc_nd) {
+        acc_ref *= ref_shape[ref_idx--];
+      }
+      if (acc_nd == acc_ref) {
+        acc_nd = 0;
+      }
+    }
+  }
+  for (int d = 1; d < range.depth; ++d) {
+    if (stride[d - 1] * dims[d - 1] != stride[d]) {
+      range.depth = d;
+      break;
+    }
+  }
+}
+
+void NDViewLoad::FoldProp(NDObject *op, PropRange &range) {
+  auto &stride = static_cast<NDViewLoad *>(op)->src_stride_;
+  auto &dims = static_cast<NDViewLoad *>(op)->ndd_.dims;
+  for (int d = 1; d < range.depth; ++d) {
+    if (stride[range.base - d] * dims[range.base - d] != stride[range.base - d + 1]) {
+      range.depth = d;
+      break;
+    }
+  }
+}
+
+void NDViewLoad::Normalize(std::vector<NDObject *> &run_ops) {
+  auto dim_size = shape_ref_->size;
+  ndd_.dims.resize(dim_size);
+  for (size_t i = 0; i < dim_size; i++) {
+    ndd_.dims[i] = shape_ref_->data[dim_size - i - 1];
+  }
+}
+
+void NDViewLoad::Tile(const TileParam &tp) {
+  if (tp.num > 1) {
+    tile_[tp.start] = tp.num;
+    for (int i = tp.start + 1; i < tail_dim_; ++i) {
+      tile_[i] = 0;
+    }
+    tail_dim_ = tp.start;
+    tail_size_ = tp.tail;
+  }
+  NDObject::Tile(tp);
+}
+
+uint64_t NDViewLoad::Emit(VectorKernel &k) {
+  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+  if (int dim_size = ndd_.size(); tail_dim_ == dim_size) {
+    tail_dim_  = dim_size  - 1;
+  }
+  DimArray fold_dim, fold_stride;
+  auto lead_idx = ndd_.lead_idx();
+  fold_dim[0] = ndd_.dims[lead_idx];
+  fold_stride[0] = src_stride_[lead_idx];
+  int fold_idx = 0;
+  for (int i = lead_idx + 1; i <= tail_dim_; ++i) {
+    if (ndd_.dims[i] == 1) continue;
+    // TODO: fold optimize for ndd_.lead_stride == ndd.lead_dim
+    if (fold_idx == 0 || src_stride_[i - 1] * ndd_.dims[i - 1] != src_stride_[i]) {
+      fold_idx++;
+      fold_dim[fold_idx] = ndd_.dims[i];
+      fold_stride[fold_idx] = src_stride_[i];
+    } else {
+      fold_dim[fold_idx] *= ndd_.dims[i - 1];
+    }
+  }
+  int tile_start = fold_idx + 1;
+  if (int tile_size = static_cast<int>(tile_.size()); tail_dim_ < tile_size) {
+    fold_idx++;
+    fold_dim[fold_idx] = tile_[tail_dim_];
+    fold_stride[fold_idx] = src_stride_[tail_dim_] * ndd_.dims[tail_dim_];
+    for (int i = tail_dim_ + 1; i < tile_size; ++i) {
+      if (!tile_[i]) continue;
+      if (fold_stride[fold_idx] * fold_dim[fold_idx] != src_stride_[i]) {
+        fold_idx++;
+        fold_dim[fold_idx] = tile_[i];
+        fold_stride[fold_idx] = src_stride_[i];
+      } else {
+        fold_dim[fold_idx] *= tile_[i];
+      }
+    }
+  }
+  fold_dim.resize(fold_idx + 1);
+  fold_stride.resize(fold_idx + 1);
+  vViewLoad op;
+  uint64_t *var_insn = insn_ + vViewLoad::VAR_OFFSET;
+  op.xd = xbuf_;
+  op.from = addr_.data;
+  op.offset = offset_ ? static_cast<uint64_t>(*offset_) * ITEM_SIZE[type_id_]: 0;
+  op.iter_size = fold_dim[0] * ITEM_SIZE[type_id_];
+  // loop space
+  int loop_start;
+  uint64_t dst_stride = ndd_.lead_stride() * ITEM_SIZE[type_id_];
+  if (tile_start > 1 && fold_stride[0] * fold_dim[0] <= fold_stride[1]) {
+    op.src_gap = fold_stride[1] - fold_stride[0] * fold_dim[0];
+    op.dst_gap = (ndd_.lead_stride() * ITEM_SIZE[type_id_] - op.iter_size) >> 5;
+    op.iter_num = fold_dim[1];
+    loop_start = 2;
+    dst_stride *= fold_dim[1];
+  } else {
+    op.src_gap = 0;
+    op.dst_gap = 0;
+    op.iter_num = 1;
+    loop_start = 1;
+  }
+  op.loop_depth = tile_start - loop_start;
+  for (int i = loop_start; i < tile_start; ++i, ++var_insn) {
+    *var_insn = vViewLoad::EncodeLoop(fold_dim[i], dst_stride, fold_stride[i]);
+    dst_stride *= fold_dim[i];
+  }
+  op.tail_size = tail_size_ ? tail_size_ : fold_dim[tile_start - 1];
+  if (op.loop_depth == 0 && loop_start == 1) {
+    op.tail_size *= ITEM_SIZE[type_id_];
+  }
+  // tile space
+  op.tile_depth = fold_dim.size() - tile_start;
+  uint64_t space = 1;
+  for (size_t i = tile_start; i < fold_dim.size(); ++i, ++var_insn) {
+    *var_insn = vViewLoad::EncodeTile(space, fold_stride[i]);
+    space *= fold_dim[i];
+  }
+  addr_.Update(insn_ + vViewLoad::RELOC_OFFSET);
+  return vViewLoad::Encode(insn_, V_LOAD_VIEW, op);
+}
+
+void NDViewLoad::Dump(bool verbose, std::ostringstream &oss) {
+  oss << "ViewLoad";
+  if (verbose) {
+    int64_t offset = offset_ ? *offset_ : 0;
+    oss << "<" << offset << ", " << *src_stride_ref_ << ">";
+  }
+}
 
 void NDMultiLoad::Normalize(std::vector<NDObject *> &run_ops) {
   auto dims = shape_ref_->size;

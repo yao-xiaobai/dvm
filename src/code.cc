@@ -32,6 +32,18 @@ void DumpVal(const std::string &name, T val, std::ostringstream &oss) {
   oss << name << "(" << val << ")";
 }
 
+template <typename T>
+void DumpValues(const std::string &name, const std::vector<T> &values, std::ostringstream &oss) {
+  oss << name << "(";
+  for (size_t i = 0; i < values.size(); ++i) {
+    oss << values[i];
+    if (i + 1 < values.size()) {
+      oss << ",";
+    }
+  }
+  oss << ")";
+}
+
 struct DumpInfo {
   uint64_t *insn = nullptr;
   uint64_t ext = 0;
@@ -283,6 +295,51 @@ void DumpStoreAtomic(const DumpInfo &dump_info, std::ostringstream &oss) {
 }
 
 void DumpLoadDummy(const DumpInfo &dump_info, std::ostringstream &oss) { oss << "dummy_load.u8.0"; }
+
+void DumpLoadView(const DumpInfo &dump_info, std::ostringstream &oss) {
+  vViewLoad op;
+  vViewLoad::Decode(dump_info.insn, *dump_info.insn, op);
+  oss << "view_load.u8." << op.iter_size << "x" << op.iter_num;
+  std::vector<uint64_t> dst_strides, src_strides;
+  bcodeptr_t var_pc = dump_info.insn + vViewLoad::VAR_OFFSET;
+  if (op.loop_depth > 0) {
+    oss << ".";
+    for (uint64_t i = 0; i < op.loop_depth; ++i) {
+      uint64_t loop_size, dst_stride, src_stride;
+      vViewLoad::DecodeLoop(*var_pc++, loop_size, dst_stride, src_stride);
+      dst_strides.push_back(dst_stride);
+      src_strides.push_back(src_stride);
+      oss << loop_size;
+      if (i + 1 < op.loop_depth) {
+        oss << "x";
+      }
+    }
+  }
+  std::vector<uint64_t> tile_spaces;
+  std::vector<uint64_t> tile_strides;
+  for (uint64_t i = 0; i < op.tile_depth; ++i) {
+    uint64_t space, stride;
+    vViewLoad::DecodeTile(*var_pc++, space, stride);
+    tile_spaces.push_back(space);
+    tile_strides.push_back(stride);
+  }
+  oss << " " << reinterpret_cast<void *>(op.xd) << ", " << reinterpret_cast<void *>(op.from) << " // ";
+  DumpValues("dst_stride", dst_strides, oss);
+  oss << ", ";
+  DumpValues("src_stride", src_strides, oss);
+  oss << ", ";
+  DumpValues("tile_stride", tile_strides, oss);
+  oss << ", ";
+  DumpValues("tile_space", tile_spaces, oss);
+  oss << ", ";
+  DumpVal("src_gap", op.src_gap, oss);
+  oss << ", ";
+  DumpVal("dst_gap", op.dst_gap, oss);
+  oss << ", ";
+  DumpVal("tail_size", op.tail_size, oss);
+  oss << ", ";
+  DumpVal("offset", op.offset, oss);
+}
 
 void DumpUnary(const DumpInfo &dump_info, std::ostringstream &oss) {
   vUnary op;
@@ -562,6 +619,7 @@ using DumpFunc = void(const DumpInfo &, std::ostringstream &oss);
 std::unordered_map<uint64_t, DumpFunc *> acc_dump_func_table = {
   {V_LOAD, &DumpLoad},
   {V_LOAD_DUMMY, &DumpLoadDummy},
+  {V_LOAD_VIEW, &DumpLoadView},
   {V_SLICE_LOAD, &DumpSliceLoad},
   {V_SLOAD, &DumpSLoad},
   {V_MULTI_LOAD, &DumpMultiLoad},
