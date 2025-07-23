@@ -117,21 +117,6 @@ void DumpAtomicCum(const DumpInfo &dump_info, std::ostringstream &oss) {
   }
 }
 
-void DumpSliceLoad(const DumpInfo &dump_info, std::ostringstream &oss) {
-  vSliceSL op;
-  vSliceSL::Decode(dump_info.insn, *dump_info.insn, op);
-  oss << "slice_load " << op.type_size << "x" << op.tile_stride << " " << reinterpret_cast<void *>(op.xn) << ", "
-      << reinterpret_cast<void *>(op.gm);
-  oss << " //";
-  DumpVal("pad_size", op.pad_size, oss);
-  oss << ", ";
-  DumpVal("offset", op.offset, oss);
-  if (op.round_rank > 0) {
-    oss << ", ";
-    DumpRounds(op.round_rank, dump_info.insn + vSliceSL::ROUND_OFFSET, oss);
-  }
-}
-
 void DumpSliceStore(const DumpInfo &dump_info, std::ostringstream &oss) {
   vSliceSL op;
   vSliceSL::Decode(dump_info.insn, *dump_info.insn, op);
@@ -620,7 +605,6 @@ std::unordered_map<uint64_t, DumpFunc *> acc_dump_func_table = {
   {V_LOAD, &DumpLoad},
   {V_LOAD_DUMMY, &DumpLoadDummy},
   {V_LOAD_VIEW, &DumpLoadView},
-  {V_SLICE_LOAD, &DumpSliceLoad},
   {V_SLOAD, &DumpSLoad},
   {V_MULTI_LOAD, &DumpMultiLoad},
   {V_PINGPONG_LOAD, &DumpPingPongLoad},

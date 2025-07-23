@@ -1226,52 +1226,6 @@ __aicore_inline__ void SliceStore(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   SliceStore2D(dst, src, begin_m, end_m, begin_n, end_n, op.slice_n, op.src_n, op.pad_size, op.type_size, op.one_flag);
 }
 
-__aicore_inline__ void SliceLoad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
-  vSliceSL op;
-  vSliceSL::Decode(pc, head, op);
-  uint64_t tile_idx = TileIdx(tile);
-  if (op.round_rank > 0) {
-    tile_idx = RoundUpTileIdx<kRoundCacheLoad>(tile, tile_idx, op.round_rank, pc + vSliceSL::ROUND_OFFSET);
-    if (tile_idx == INVALID_INT) {
-      return;
-    }
-  }
-  uint64_t slice_mn = op.slice_n * op.slice_m;
-  uint64_t src_mn = op.src_n * op.src_m;
-
-  uint64_t begin_tmp = op.tile_stride * tile_idx;
-  uint64_t end_tmp = begin_tmp + op.tile_stride - 1;
-
-  uint64_t begin_k = begin_tmp / slice_mn;
-  uint64_t end_k = IsLastTile(tile) ? op.slice_k - 1 : end_tmp / slice_mn;
-  uint64_t begin_m = begin_tmp % slice_mn / op.slice_n;
-  uint64_t end_m = IsLastTile(tile) ? op.slice_m - 1 : end_tmp % slice_mn / op.slice_n;
-  uint64_t begin_n = begin_tmp % op.slice_n;
-  uint64_t end_n = IsLastTile(tile) ? op.slice_n - 1 : end_tmp % op.slice_n;
-  uint64_t offset_slice = begin_k * src_mn + begin_m * op.src_n + begin_n;
-
-  __gm__ uint8_t *src = (__gm__ uint8_t *)op.gm + op.offset + offset_slice * op.type_size;
-  __ubuf__ uint8_t *dst = (__ubuf__ uint8_t *)(op.xn);
-  if (begin_k == end_k) {
-    SliceLoad2D(dst, src, begin_m, end_m, begin_n, end_n, op.slice_n, op.src_n, op.pad_size, op.type_size);
-  } else {
-    SliceLoad2D(dst, src, begin_m, op.slice_m - 1, begin_n, op.slice_n - 1, op.slice_n, op.src_n, op.pad_size, op.type_size);
-    uint64_t pad_size_2d = (op.slice_n + op.pad_size) * op.slice_m;
-    src += (src_mn - begin_n - begin_m * op.src_n) * op.type_size;
-    if (op.pad_size) {
-      dst += (pad_size_2d - (op.slice_n + op.pad_size) * begin_m) * op.type_size;
-    } else {
-      dst += (pad_size_2d - op.slice_n * begin_m - begin_n) * op.type_size;
-    }
-    for (uint64_t i = 0; i < end_k - begin_k - 1; ++i) {
-      SliceLoad2D(dst, src, 0, op.slice_m - 1, 0, op.slice_n - 1, op.slice_n, op.src_n, op.pad_size, op.type_size);
-      src += src_mn * op.type_size;
-      dst += pad_size_2d * op.type_size;
-    }
-    SliceLoad2D(dst, src, 0, end_m, 0, end_n, op.slice_n, op.src_n, op.pad_size, op.type_size);
-  }
-}
-
 template <typename T>
 __aicore_inline__ void RemovePad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vRemovePad op;
@@ -2153,7 +2107,6 @@ DEF_DISP_VISIT(V_VISIT_MIX, VisitMix);
 DEF_DISP_LOAD(V_LOAD, Load(pc, head, tile))
 DEF_DISP_LOAD(V_LOAD_DUMMY, void(0))
 DEF_DISP_LOAD(V_LOAD_VIEW, ViewLoad(pc, head, tile))
-DEF_DISP_LOAD(V_SLICE_LOAD, SliceLoad(pc, head, tile))
 DEF_DISP_LOAD(V_SLOAD, SLoad(pc, head, tile))
 DEF_DISP_LOAD(V_MULTI_LOAD, MultiLoad(pc, head, tile))
 DEF_DISP_LOAD(V_PINGPONG_LOAD, PingPongLoad(pc, head, tile))

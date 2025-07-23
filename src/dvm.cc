@@ -350,6 +350,87 @@ NDObject *GetBinaryS(Kernel *kernel, int op_type, T val, NDObject *input) {
       return nullptr;
   }
 }
+
+class NDSliceLoad : public NDViewLoad {
+ public:
+  NDSliceLoad(void *src, ShapeRef *src_ref, ShapeRef *start_ref, ShapeRef *size_ref, DType type_id)
+      : NDViewLoad(src, size_ref, &stride_data_, &offset_data_, type_id), start_ref_(start_ref), src_ref_(src_ref) {
+    MESS(offset_data_, 10);
+  }
+  void Normalize(std::vector<NDObject *> &run_ops) {
+    stride_data_[src_ref_->size - 1] = 1;
+    for (size_t i = src_ref_->size - 1; i > 0; --i) {
+      stride_data_[i - 1] = stride_data_[i] * src_ref_->data[i];
+    }
+    offset_data_ = 0;
+    if (start_ref_) {
+      ASSERT(start_ref_->size == src_ref_->size);
+      auto get_start = [this](size_t idx) -> int64_t {
+        auto start = start_ref_->data[idx];
+        return start >= 0 ? start : start + src_ref_->data[idx];
+      };
+      offset_data_ = get_start(start_ref_->size - 1);
+      for (size_t i = src_ref_->size - 1; i > 0; --i) {
+        offset_data_ += stride_data_[i - 1] * get_start(i - 1);
+      }
+    }
+    NDViewLoad::Normalize(run_ops);
+  }
+
+ protected:
+  ShapeRef *start_ref_;
+  ShapeRef *src_ref_;
+  ShapeWithRef stride_data_;
+  int64_t offset_data_;
+};
+
+class NDStridedSliceLoad : public NDSliceLoad {
+ public:
+  NDStridedSliceLoad(void *src, ShapeRef *src_ref, ShapeRef *start_ref, ShapeRef *end_ref, ShapeRef *step_ref,
+                     DType type_id = kFloat32)
+      : NDSliceLoad(src, src_ref, start_ref, &shape_, type_id), end_ref_(end_ref), step_ref_(step_ref) {
+  }
+  void Normalize(std::vector<NDObject *> &run_ops) {
+    ASSERT(std::all_of(step_ref_->data, step_ref_->data + step_ref_->size, [](int64_t i) { return i == 1; }));
+    shape_.Resize(src_ref_->size);
+    for (size_t i = 0; i < src_ref_->size; i++) {
+      int64_t end = end_ref_->data[i] < 0 ? end_ref_->data[i] + src_ref_->data[i] : end_ref_->data[i];
+      int64_t start = start_ref_ == nullptr
+                        ? 0
+                        : (start_ref_->data[i] < 0 ? start_ref_->data[i] + src_ref_->data[i] : start_ref_->data[i]);
+      shape_[i] = std::min(end, src_ref_->data[i]) - start;
+    }
+    NDSliceLoad::Normalize(run_ops);
+  }
+
+ private:
+  ShapeWithRef shape_;
+  ShapeRef *end_ref_;
+  ShapeRef *step_ref_;
+};
+
+class ReshapeRankOp : public ReshapeOp {
+ public:
+  ReshapeRankOp(NDObject *input, const Communicator *comm)
+   : ReshapeOp(input, nullptr), comm_(comm) {
+    shape_ref_ = input->shape_ref_;
+  }
+  void Normalize(std::vector<NDObject *> &run_ops) {
+    size_t last_idx = lhs_->nd_.size() - 1;
+    for (size_t i = 0; i < last_idx; ++i) {
+      ndd_.dims[i] = lhs_->nd_[i];
+    }
+    auto last_dim = lhs_->nd_[last_idx];
+    auto rank_size = comm_->GetRankSize();
+    if (last_dim != rank_size) {
+      ndd_.dims[last_idx] = last_dim / rank_size;
+      last_idx++;
+    }
+    ndd_.dims[last_idx] = rank_size;
+    ndd_.dims.resize(last_idx + 1);
+  }
+  const Communicator *comm_;
+};
 }  // namespace
 
 Float16::Float16(const float &v) : Float16(EncoderFP16(v)) {}

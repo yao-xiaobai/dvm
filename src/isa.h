@@ -49,7 +49,6 @@ enum vAccInsnID {
   V_LOAD = 0,
   V_LOAD_DUMMY,
   V_LOAD_VIEW,
-  V_SLICE_LOAD,
   V_SLOAD,
   V_MULTI_LOAD,
   V_PINGPONG_LOAD,

@@ -30,7 +30,6 @@ enum ObjectType {
   // Load
   kLoadDummy = 0,
   kMultiLoad,
-  kSliceLoad,
   kViewLoad,
   kLoad,
 
@@ -220,7 +219,7 @@ class NDSpaceData {
   NDSpaceData() = default;
   ~NDSpaceData() = default;
 
-  void UpdateStride(const DimArray &dims, uint64_t simd_width) {
+  void UpdateStride(uint64_t simd_width) {
     strides.resize(dims.size());
     size_t i = 0;
     while (i < dims.size() - 1 && dims[i] == 1) {
@@ -534,6 +533,7 @@ class NDViewLoad : public NDAccess {
 
   static void AlignProp(NDObject *op, PropRange &range);
   static void FoldProp(NDObject *op, PropRange &range);
+  static void DimChanged(NDObject *op);
 
  protected:
   ShapeRef *src_stride_ref_;
@@ -561,43 +561,6 @@ class NDMultiLoad : public NDLoad {
   uint64_t gap_{0};
   uint32_t xbuf_size_{0};
   const Communicator *comm_;
-};
-
-class NDSliceLoad : public NDLoad {
- public:
-  NDSliceLoad(void *src, ShapeRef *src_ref, ShapeRef *start_ref, ShapeRef *size_ref, DType type_id = kFloat32)
-      : NDLoad(src, size_ref, type_id), start_ref_(start_ref), src_ref_(src_ref), size_ref_(size_ref) {
-    obj_id_ = ObjectType::kSliceLoad;
-  }
-  void Normalize(std::vector<NDObject *> &run_ops) override;
-  uint64_t Emit(VectorKernel &k) override;
-  void Dump(bool verbose, std::ostringstream &oss) override;
-
-  static void AlignProp(NDObject *op, PropRange &range);
-  static void FoldProp(NDObject *op, PropRange &range);
-
- protected:
-  int64_t CalcOffset();
-  ShapeRef *start_ref_;
-  ShapeRef *src_ref_;
-  ShapeRef *size_ref_;
-};
-
-class NDStridedSliceLoad : public NDSliceLoad {
- public:
-  NDStridedSliceLoad(void *src, ShapeRef *src_ref, ShapeRef *start_ref, ShapeRef *end_ref, ShapeRef *step_ref,
-                     DType type_id = kFloat32)
-      : NDSliceLoad(src, src_ref, start_ref, nullptr, type_id), end_ref_(end_ref), step_ref_(step_ref) {
-    shape_ref_ = &shape_;
-  }
-
-  void Normalize(std::vector<NDObject *> &run_ops) override;
-  void Dump(bool verbose, std::ostringstream &oss) override;
-
- private:
-  ShapeWithRef shape_;
-  ShapeRef *end_ref_;
-  ShapeRef *step_ref_;
 };
 
 class NDStore : public NDAccess {
@@ -1196,16 +1159,6 @@ class CommOp : public NDObject {
   uint32_t xbuf_size_{0};
   bool store_lhs_{true};
   NDSpaceData ndd_;
-};
-
-class ReshapeRankOp : public ReshapeOp {
- public:
-  ReshapeRankOp(NDObject *input, const Communicator *comm)
-   : ReshapeOp(input, nullptr), comm_(comm) {
-    shape_ref_ = input->shape_ref_;
-  }
-  void Normalize(std::vector<NDObject *> &run_ops) override;
-  const Communicator *comm_;
 };
 
 // Not Support (rank_size, 1)

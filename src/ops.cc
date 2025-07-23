@@ -384,8 +384,7 @@ static constexpr ObjectMeta GenObjectMeta() {
   BaseData data[] = {
     {kGenLoad, F_IP, nullptr, nullptr, nullptr},                                                     // LoadDummy
     {kGenLoad, F_IP, nullptr, nullptr, nullptr},                                                     // MultiLoad
-    {kGenLoad, F_IP, nullptr, NDSliceLoad::FoldProp, NDSliceLoad::AlignProp},                        // SliceLoad
-    {kGenLoad, F_IP, nullptr, NDViewLoad::FoldProp, NDViewLoad::AlignProp},                          // ViewLoad
+    {kGenLoad, F_IP, NDViewLoad::DimChanged, NDViewLoad::FoldProp, NDViewLoad::AlignProp},           // ViewLoad
     {kGenLoad, F_IP, nullptr, nullptr, nullptr},                                                     // Load
     {kGenStore, F_NS | F_LD, nullptr, NDPadStore::FoldProp, NDPadStore::AlignProp},                  // PadStore
     {kGenStore, F_IP | F_NS | F_LD, NDStore::DimChanged, nullptr, nullptr},                          // Store
@@ -495,7 +494,7 @@ void NDObject::Shard(const ShardParam &sp) {
 void NDObject::Dump(bool verbose, std::ostringstream &oss) { oss << "NDObject"; }
 
 uint64_t NDLoadDummy::Emit(VectorKernel &k) {
-  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+  ndd_.UpdateStride(k.LeadAlign());
   *insn_ = vMakeHead(V_LOAD_DUMMY, 0, 1, V_PIPE_LOAD);
   return 1;
 }
@@ -530,7 +529,7 @@ void NDLoad::Tile(const TileParam &tp) {
 }
 
 uint64_t NDLoad::Emit(VectorKernel &k) {
-  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+  ndd_.UpdateStride(k.LeadAlign());
   uint64_t rounds[2];
   if (!round_tile_.empty()) {
     BuildDimRounds(round_tile_, rounds);
@@ -600,17 +599,14 @@ void NDLoad::Normalize(std::vector<NDObject *> &run_ops) {
 
 void NDLoad::Dump(bool verbose, std::ostringstream &oss) { oss << "Load"; }
 
-void NDViewLoad::AlignProp(NDObject *op, PropRange &range) {
+void NDViewLoad::DimChanged(NDObject *op) {
   auto view = static_cast<NDViewLoad *>(op);
   auto ref_stride = view->src_stride_ref_->data;
   auto ref_shape = view->shape_ref_->data;
   size_t ref_idx = view->shape_ref_->size - 1;
-  ASSERT(ref_stride[ref_idx] == 1);
   auto &stride = view->src_stride_;
   auto &dims = view->ndd_.dims;
   size_t dim_size = dims.size();
-  view->tail_dim_ = dim_size;
-  view->tail_size_ = 0;
   view->tile_.resize(dim_size);
   stride.resize(dim_size);
   int64_t acc_nd = 0;
@@ -634,6 +630,12 @@ void NDViewLoad::AlignProp(NDObject *op, PropRange &range) {
       }
     }
   }
+}
+
+void NDViewLoad::AlignProp(NDObject *op, PropRange &range) {
+  auto view = static_cast<NDViewLoad *>(op);
+  auto &stride = view->src_stride_;
+  auto &dims = view->ndd_.dims;
   for (int d = 1; d < range.depth; ++d) {
     if (stride[d - 1] * dims[d - 1] != stride[d]) {
       range.depth = d;
@@ -656,16 +658,27 @@ void NDViewLoad::FoldProp(NDObject *op, PropRange &range) {
 void NDViewLoad::Normalize(std::vector<NDObject *> &run_ops) {
   auto dim_size = shape_ref_->size;
   ndd_.dims.resize(dim_size);
+  src_stride_.resize(dim_size);
+  tile_.resize(dim_size);
+  ASSERT(src_stride_ref_->data[dim_size - 1] == 1);
   for (size_t i = 0; i < dim_size; i++) {
     ndd_.dims[i] = shape_ref_->data[dim_size - i - 1];
+    src_stride_[i] = src_stride_ref_->data[dim_size - i - 1] * ITEM_SIZE[type_id_];
   }
+  tail_dim_ = dim_size;
+  tail_size_ = 0;
 }
 
 void NDViewLoad::Tile(const TileParam &tp) {
   if (tp.num > 1) {
     tile_[tp.start] = tp.num;
+    bool pointwise = ndd_.dims[tp.start] > 1;
     for (int i = tp.start + 1; i < tail_dim_; ++i) {
       tile_[i] = 0;
+      pointwise = pointwise || ndd_.dims[i] > 1;
+    }
+    if (!pointwise) {
+      src_stride_[tp.start] = 0;
     }
     tail_dim_ = tp.start;
     tail_size_ = tp.tail;
@@ -674,7 +687,7 @@ void NDViewLoad::Tile(const TileParam &tp) {
 }
 
 uint64_t NDViewLoad::Emit(VectorKernel &k) {
-  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+  ndd_.UpdateStride(k.LeadAlign());
   if (int dim_size = ndd_.size(); tail_dim_ == dim_size) {
     tail_dim_  = dim_size  - 1;
   }
@@ -777,7 +790,7 @@ void NDMultiLoad::Normalize(std::vector<NDObject *> &run_ops) {
 }
 
 uint64_t NDMultiLoad::Emit(VectorKernel &k) {
-  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+  ndd_.UpdateStride(k.LeadAlign());
   int64_t lead_align = ndd_.lead_stride();
   uint64_t src_tile_stride_ = ndd_.stride_back() / lead_align * ndd_.lead_dim();
   vMultiLoad op;
@@ -851,87 +864,6 @@ uint64_t NDPadStore::Emit(VectorKernel &k) {
 }
 
 void NDPadStore::Dump(bool verbose, std::ostringstream &oss) { oss << "PadStore"; }
-
-void NDSliceLoad::Normalize(std::vector<NDObject *> &run_ops) { NDLoad::Normalize(run_ops); }
-
-void NDSliceLoad::AlignProp(NDObject *op, PropRange &range) { range.depth = 1; }
-
-void NDSliceLoad::FoldProp(NDObject *op, PropRange &range) { range.depth = 1; }
-
-int64_t NDSliceLoad::CalcOffset() {
-  uint64_t src_offset = 0;
-  std::vector<int64_t> start(src_ref_->size);
-  for (size_t i = 0; i < src_ref_->size; i++) {
-    start[i] = start_ref_ == nullptr
-                 ? 0
-                 : (start_ref_->data[i] < 0 ? start_ref_->data[i] + src_ref_->data[i] : start_ref_->data[i]);
-  }
-  if (src_ref_->size == 1) {
-    src_offset = start[0];
-  } else if (src_ref_->size == 2) {
-    src_offset = start[0] * src_ref_->data[1] + start[1];
-  } else {
-    src_offset = start[0] * src_ref_->data[1] * src_ref_->data[2] + start[1] * src_ref_->data[2] + start[2];
-  }
-  src_offset *= ITEM_SIZE[type_id_];
-  return src_offset;
-}
-
-uint64_t NDSliceLoad::Emit(VectorKernel &k) {
-  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
-  uint64_t rounds[2];
-  if (!round_tile_.empty()) {
-    BuildDimRounds(round_tile_, rounds);
-  }
-  auto reloc_offset = CalcOffset();
-  uint64_t lead_align = ndd_.lead_stride();
-  uint64_t src_tile_stride_ = ndd_.stride_back() / lead_align * ndd_.lead_dim();
-  vSliceSL op;
-  auto size = size_ref_->size;
-  op.gm = addr_.gm;
-  op.xn = xbuf_;
-  op.tile_stride = src_tile_stride_;
-  op.pad_size = lead_align - ndd_.lead_dim();
-  op.slice_k = 1;
-  if (ndd_.size() == 1) {
-    op.slice_m = 1;
-    op.slice_n = size_ref_->data[0];
-    op.src_m = 1;
-    op.src_n = src_ref_->data[0];
-  } else {
-    op.slice_m = size_ref_->data[size - 2];
-    op.slice_n = size_ref_->data[size - 1];
-    op.src_m = src_ref_->data[size - 2];
-    op.src_n = src_ref_->data[size - 1];
-    for (size_t i = 0; i + 2 < size; i++) {
-      op.slice_k *= size_ref_->data[i];
-    }
-  }
-  op.round_rank = round_tile_.size();
-  op.type_size = ITEM_SIZE[type_id_];
-  op.offset = reloc_offset;
-  op.one_flag = 0;
-  addr_.Update(insn_ + vSliceSL::RELOC_OFFSET);
-  return vSliceSL::Encode(insn_, vAccInsnID::V_SLICE_LOAD, V_PIPE_LOAD, op, rounds);
-}
-
-void NDSliceLoad::Dump(bool verbose, std::ostringstream &oss) { oss << "SliceLoad"; }
-
-void NDStridedSliceLoad::Normalize(std::vector<NDObject *> &run_ops) {
-  ASSERT(std::all_of(step_ref_->data, step_ref_->data + step_ref_->size, [](int64_t i) { return i == 1; }));
-  shape_.Resize(src_ref_->size);
-  for (size_t i = 0; i < src_ref_->size; i++) {
-    int64_t end = end_ref_->data[i] < 0 ? end_ref_->data[i] + src_ref_->data[i] : end_ref_->data[i];
-    int64_t start = start_ref_ == nullptr
-                      ? 0
-                      : (start_ref_->data[i] < 0 ? start_ref_->data[i] + src_ref_->data[i] : start_ref_->data[i]);
-    shape_[i] = std::min(end, src_ref_->data[i]) - start;
-  }
-  size_ref_ = shape_ref_;
-  NDSliceLoad::Normalize(run_ops);
-}
-
-void NDStridedSliceLoad::Dump(bool verbose, std::ostringstream &oss) { oss << "StridedSliceLoad"; }
 
 void NDStore::Normalize(std::vector<NDObject *> &run_ops) {
   nd_ = lhs_->nd_;
@@ -1172,7 +1104,7 @@ void ReshapeOp::Normalize(std::vector<NDObject *> &run_ops) {
 }
 
 uint64_t ReshapeOp::Emit(VectorKernel &k) {
-  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+  ndd_.UpdateStride(k.LeadAlign());
   ASSERT(lhs_->nd_.lead_dim() == ndd_.lead_dim());
   return EmitCopy(insn_, xbuf_, lhs_->xbuf_, ndd_.stride_back() * ITEM_SIZE[type_id_]);
 }
@@ -1269,7 +1201,7 @@ void ElementAnyOp::Tile(const TileParam &tp) {
 }
 
 uint64_t ElementAnyOp::Emit(VectorKernel &k) {
-  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+  ndd_.UpdateStride(k.LeadAlign());
   uint64_t clr_tail = 0;
   vElementAny op;
   op.xn = lhs_->xbuf_;
@@ -1639,7 +1571,7 @@ void _BroadcastOp::AlignProp(NDObject *op, PropRange &range) {
 }
 
 uint64_t _BroadcastOp::Emit(VectorKernel &k) {
-  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+  ndd_.UpdateStride(k.LeadAlign());
   int start_dim = -1;
   int end_dim = -1;
   for (size_t i = ndd_.lead_idx(); i < ndd_.size(); ++i) {
@@ -1742,7 +1674,7 @@ void BroadcastScalarOp::Normalize(std::vector<NDObject *> &run_ops) {
 }
 
 uint64_t BroadcastScalarOp::Emit(VectorKernel &k) {
-  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+  ndd_.UpdateStride(k.LeadAlign());
   vBroadcastS op;
   op.scalar = scalar_;
   op.xd = xbuf_;
@@ -1822,7 +1754,7 @@ void _ReduceOp::Tile(const TileParam &tp) {
 
 uint64_t _ReduceOp::Emit(VectorKernel &k) {
   if (ndd_.strides.empty()) {
-    ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+    ndd_.UpdateStride(k.LeadAlign());
   }
   ASSERT(red_op_ < ReduceOpType::kReduceOpEnd);
   if (ndd_.lead_dim() == lhs_->nd_.lead_dim() && ndd_.stride_back() == lhs_->nd_.stride_back()) {
@@ -2054,7 +1986,7 @@ void ReduceOp::Tile(const TileParam &tp) {
 }
 
 uint64_t ReduceOp::Emit(VectorKernel &k) {
-  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+  ndd_.UpdateStride(k.LeadAlign());
   if (ws_num_ == 2) {
     return EmitDeterm(k);
   }
@@ -2138,7 +2070,7 @@ void OneHotOp::Tile(const TileParam &tp) {
 }
 
 uint64_t OneHotOp::Emit(VectorKernel &k) {
-  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+  ndd_.UpdateStride(k.LeadAlign());
   vOneHot op;
   op.xn = lhs_->xbuf_;
   op.xd = xbuf_;
@@ -2772,21 +2704,6 @@ int CommIdWrap::LaunchWrap(void *workspace, void *stream) {
   return next_->LaunchWrap(workspace, stream);
 }
 
-void ReshapeRankOp::Normalize(std::vector<NDObject *> &run_ops) {
-  size_t last_idx = lhs_->nd_.size() - 1;
-  for (size_t i = 0; i < last_idx; ++i) {
-    ndd_.dims[i] = lhs_->nd_[i];
-  }
-  auto last_dim = lhs_->nd_[last_idx];
-  auto rank_size = comm_->GetRankSize();
-  if (last_dim != rank_size) {
-    ndd_.dims[last_idx] = last_dim / rank_size;
-    last_idx++;
-  }
-  ndd_.dims[last_idx] = rank_size;
-  ndd_.dims.resize(last_idx + 1);
-}
-
 ReduceScatterOp::ReduceScatterOp(NDObject *input, const Communicator *comm)
     : CommOp(input, comm, ObjectType::kReduceScatter) {
   add_id_ = binary_id_list[kAdd].ids[type_id_];
@@ -2893,7 +2810,7 @@ void ReduceScatterOp::Tile(const TileParam &tp) {
 }
 
 uint64_t ReduceScatterOp::Emit(VectorKernel &k) {
-  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+  ndd_.UpdateStride(k.LeadAlign());
   ReserveCommEvent(k);
   k.code_.InsertWrap(&id_wrap_);
   if (multi_load_) {
@@ -3377,7 +3294,7 @@ uint64_t AllReduceOp<is_bf16>::MatmulEmit(VectorKernel &k) {
 
 template <bool is_bf16>
 uint64_t AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
-  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+  ndd_.UpdateStride(k.LeadAlign());
   ReserveCommEvent(k);
   k.code_.InsertWrap(&id_wrap_);
   if (cube_op_ != nullptr) {
@@ -3747,7 +3664,7 @@ void AllGatherOp::AlignProp(NDObject *op, PropRange &range) {
 }
 
 uint64_t AllGatherOp::Emit(VectorKernel &k) {
-  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+  ndd_.UpdateStride(k.LeadAlign());
   ReserveCommEvent(k);
   k.code_.InsertWrap(&id_wrap_);
   uint64_t tile_stride = ndd_.stride_back();
@@ -3862,7 +3779,7 @@ void AllGatherV2Op::Normalize(std::vector<NDObject *> &run_ops) {
 }
 
 uint64_t AllGatherV2Op::Emit(VectorKernel &k) {
-  ndd_.UpdateStride(ndd_.dims, k.LeadAlign());
+  ndd_.UpdateStride(k.LeadAlign());
   ReserveCommEvent(k);
   k.code_.InsertWrap(&id_wrap_);
   uint64_t tile_stride = ndd_.stride_back();

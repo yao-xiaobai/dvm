@@ -144,3 +144,20 @@ def test_split(shape, split_dim, split_num, split_idx):
     t.store_expect(y, np.split(a, split_num, split_dim)[split_idx] + 0.1)
     assert(t.run_check())
 
+def test_broadcast_tiling():
+    t = Tester()
+    shape, sshape, bshape = [1,10,1,20,8,32], [1,6,1,18,7,32], [4,6,8,18,7,32]
+    a = np.random.normal(0, 1, shape).astype(np.float32)
+    b = np.random.normal(0, 1, bshape).astype(np.float32)
+    stride =[1] * len(shape)
+    for i in range(len(shape) - 1, 0, -1):
+        stride[i - 1] = stride[i] * shape[i]
+    x = t.view_load(sshape, stride, a)
+    y = t.load(b)
+    z = t.binary("Add", x, y)
+    t.store_expect(z, a[:,:6,:,:18,:7,:] + b)
+    t.tile(5, 5, 4)
+    t.tile(4, 4, 6)
+    t.tile(3, 3, 8)
+    t.tile(2, 2, 9)
+    assert(t.run_check())

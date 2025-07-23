@@ -1115,10 +1115,6 @@ __aicore_inline__ void SliceStore(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   // Todo
 }
 
-__aicore_inline__ void SliceLoad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
-  // Todo
-}
-
 template <typename T>
 __aicore_inline__ void RemovePad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vRemovePad op;
@@ -1499,7 +1495,6 @@ DEF_DISP_VISIT(V_VISIT_MIX, VisitMix);
 DEF_DISP_LOAD(V_LOAD, Load(pc, head, tile))
 DEF_DISP_LOAD(V_LOAD_DUMMY, void(0))
 DEF_DISP_LOAD(V_LOAD_VIEW, void(0))
-DEF_DISP_LOAD(V_SLICE_LOAD, SliceLoad(pc, head, tile))
 DEF_DISP_LOAD(V_SLOAD, SLoad(pc, head, tile))
 DEF_DISP_LOAD(V_MULTI_LOAD, MultiLoad(pc, head, tile))
 DEF_DISP_LOAD(V_PINGPONG_LOAD, PingPongLoad(pc, head, tile))
