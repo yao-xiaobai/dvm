@@ -1134,6 +1134,8 @@ void Code::Alloc(size_t size) {
     if (data_) {
       std::free(data_);
     }
+    constexpr size_t MEM_ALGIN = 1024ul;
+    size = RoundUp(size, MEM_ALGIN);
     data_ = static_cast<unsigned char *>(std::malloc(size));
   } else {
     if (data_) {

@@ -33,8 +33,8 @@ namespace dvm {
 #define ASSERT(cond)                                                                                            \
   do {                                                                                                          \
     if (!(cond)) {                                                                                              \
-      std::cout << "[ASSERT ERROR]" << __FILE__ << ":" << __LINE__ << ": ASSERT(" << #cond << ")" << std::endl; \
-      exit(0);                                                                                                  \
+      std::cerr << "[ASSERT ERROR]" << __FILE__ << ":" << __LINE__ << ": ASSERT(" << #cond << ")" << std::endl; \
+      DvmException("assert");                                                                                   \
     }                                                                                                           \
   } while (0)
 

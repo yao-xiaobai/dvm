@@ -22,15 +22,6 @@
 #include "ops.h"
 
 namespace dvm {
-#define ASCEND_CALL(func)                                                                               \
-  do {                                                                                                  \
-    auto err = (func);                                                                                  \
-    if (err != 0) {                                                                                     \
-      std::cerr << "Ascend error in function " << #func << " : " << static_cast<int>(err) << std::endl; \
-      exit(0);                                                                                          \
-    }                                                                                                   \
-  } while (0)
-
 constexpr uint32_t FP32_SIZE = 4;
 constexpr uint32_t BLOCK_SIZE = 16;
 constexpr uint32_t CUBE_BLOCK_SIZE = 256;
@@ -59,9 +50,9 @@ void OnlineCubeTuner::GenTile(CubeOp *op, vCubeOp *code) {
   TuningInfo &best_tuning = tuning_table[GenKey(op, code)];
   if (best_tuning.swizzle == 0) {
     void *dev_M_, *dev_N_, *dev_O_;
-    ASCEND_CALL(aclrtMalloc(&dev_M_, op->lhs_->Size() + 512, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
-    ASCEND_CALL(aclrtMalloc(&dev_N_, op->rhs_->Size() + 512, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
-    ASCEND_CALL(aclrtMalloc(&dev_O_, op->Size() + 512, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+    ERROR_CHECK(aclrtMalloc(&dev_M_, op->lhs_->Size() + 512, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+    ERROR_CHECK(aclrtMalloc(&dev_N_, op->rhs_->Size() + 512, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+    ERROR_CHECK(aclrtMalloc(&dev_O_, op->Size() + 512, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
     TuneData td;
     td.kernel.Reset(kStaticMix);
     auto m_input = td.kernel.Load(dev_M_, op->lhs_->shape_ref_, DType::kFloat16);
@@ -165,16 +156,16 @@ void OnlineCubeTuner::Tuning(TuneData &td, const TuningInfo &parameter) {
   float max_us = 0.0f;
   float total_us = 0.0f;
   aclrtEvent start, end;
-  ASCEND_CALL(aclrtCreateEvent(&start));
-  ASCEND_CALL(aclrtCreateEvent(&end));
+  ERROR_CHECK(aclrtCreateEvent(&start));
+  ERROR_CHECK(aclrtCreateEvent(&end));
   uint32_t test_num = 10;
   for (uint32_t i = 0; i < test_num; i++) {
-    ASCEND_CALL(aclrtRecordEvent(start, nullptr));
-    ASCEND_CALL(td.kernel.Launch(nullptr, nullptr));
-    ASCEND_CALL(aclrtRecordEvent(end, nullptr));
-    ASCEND_CALL(aclrtSynchronizeStream(nullptr));
+    ERROR_CHECK(aclrtRecordEvent(start, nullptr));
+    ERROR_CHECK(td.kernel.Launch(nullptr, nullptr));
+    ERROR_CHECK(aclrtRecordEvent(end, nullptr));
+    ERROR_CHECK(aclrtSynchronizeStream(nullptr));
     float time_us = 0.0f;
-    ASCEND_CALL(aclrtEventElapsedTime(&time_us, start, end));
+    ERROR_CHECK(aclrtEventElapsedTime(&time_us, start, end));
     time_us *= 1000.0;
     if (time_us < min_us) {
       min_us = time_us;
@@ -184,8 +175,8 @@ void OnlineCubeTuner::Tuning(TuneData &td, const TuningInfo &parameter) {
     }
     total_us += time_us;
   }
-  ASCEND_CALL(aclrtDestroyEvent(start));
-  ASCEND_CALL(aclrtDestroyEvent(end));
+  ERROR_CHECK(aclrtDestroyEvent(start));
+  ERROR_CHECK(aclrtDestroyEvent(end));
   auto mean_time = (total_us - min_us - max_us) / (test_num - 2);
   if (mean_time < td.best_time) {
     td.best_time = mean_time;

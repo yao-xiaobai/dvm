@@ -29,15 +29,6 @@
 #include "kernel.h"
 #include "pybind_api.h"
 
-#define ASCEND_CALL(func)                                                                               \
-  do {                                                                                                  \
-    auto err = (func);                                                                                  \
-    if (err != 0) {                                                                                     \
-      std::cerr << "Ascend error in function " << #func << " : " << static_cast<int>(err) << std::endl; \
-      exit(0);                                                                                          \
-    }                                                                                                   \
-  } while (0)
-
 namespace dvm {
 namespace {
 inline void F32ToBF16(float *input, uint16_t *output, uint32_t size) {
@@ -143,9 +134,9 @@ class DevRunner : public KernelRunner {
  public:
   DevRunner(int dev_id) {
     uint32_t dev_count = 0;
-    ASCEND_CALL(aclrtGetDeviceCount(&dev_count));
+    ERROR_CHECK(aclrtGetDeviceCount(&dev_count));
     ASSERT(static_cast<uint32_t>(dev_id) < dev_count);
-    ASCEND_CALL(aclrtSetDevice(dev_id));
+    ERROR_CHECK(aclrtSetDevice(dev_id));
     dev_id_ = dev_id;
   }
 
@@ -156,18 +147,18 @@ class DevRunner : public KernelRunner {
 
   void AllocLoad(const py::buffer_info &buf, LoadInfo &load) override {
     size_t size = buf.itemsize * buf.size;
-    ASCEND_CALL(aclrtMalloc(&load.dev, size, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
-    ASCEND_CALL(aclrtMemcpy(load.dev, size, buf.ptr, size, ACL_MEMCPY_HOST_TO_DEVICE));
+    ERROR_CHECK(aclrtMalloc(&load.dev, size, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+    ERROR_CHECK(aclrtMemcpy(load.dev, size, buf.ptr, size, ACL_MEMCPY_HOST_TO_DEVICE));
     dev_mem_.push_back(load.dev);
   }
 
   void AllocStore(StoreInfo &store) override {
     store.host = std::malloc(store.size);
     const uint64_t reserve_mem = 512;
-    ASCEND_CALL(aclrtMalloc(&store.dev, store.size + reserve_mem, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+    ERROR_CHECK(aclrtMalloc(&store.dev, store.size + reserve_mem, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
     if (store.clear_mem) {
       memset_s(store.host, store.size, 0, store.size);
-      ASCEND_CALL(aclrtMemcpy(store.dev, store.size, store.host, store.size, ACL_MEMCPY_HOST_TO_DEVICE));
+      ERROR_CHECK(aclrtMemcpy(store.dev, store.size, store.host, store.size, ACL_MEMCPY_HOST_TO_DEVICE));
     }
     host_mem_.push_back(store.host);
     dev_mem_.push_back(store.dev);
@@ -176,7 +167,7 @@ class DevRunner : public KernelRunner {
   void *AllocWS(uint64_t size) override {
     void *ws = nullptr;
     if (size > 0) {
-      ASCEND_CALL(aclrtMalloc(&ws, size, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
+      ERROR_CHECK(aclrtMalloc(&ws, size, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
       dev_mem_.push_back(ws);
     }
     return ws;
@@ -186,7 +177,7 @@ class DevRunner : public KernelRunner {
     if (kernel.GetImpl()->KType() == kEager) {
       kernel.EagerLaunch(nullptr);
     } else {
-      ASCEND_CALL(kernel.Launch(workspace, nullptr));
+      ERROR_CHECK(kernel.Launch(workspace, nullptr));
     }
     return sync ? aclrtSynchronizeStream(nullptr) : 0;
   }
@@ -197,7 +188,7 @@ class DevRunner : public KernelRunner {
     }
     host_mem_.clear();
     for (auto mem : dev_mem_) {
-      ASCEND_CALL(aclrtFree(mem));
+      ERROR_CHECK(aclrtFree(mem));
     }
     dev_mem_.clear();
   }
@@ -246,7 +237,7 @@ class DryRunner : public KernelRunner {
     if (kernel.GetImpl()->KType() == kEager) {
       kernel.EagerLaunch(nullptr);
     } else {
-      ASCEND_CALL(kernel.Launch(workspace, nullptr));
+      ERROR_CHECK(kernel.Launch(workspace, nullptr));
     }
     DryRunExit();
   }
@@ -784,18 +775,18 @@ py::object KernelPy::Perf() {
   float max_us = 0.0f;
   float total_us = 0.0f;
   aclrtEvent start, end;
-  ASCEND_CALL(aclrtCreateEvent(&start));
-  ASCEND_CALL(aclrtCreateEvent(&end));
+  ERROR_CHECK(aclrtCreateEvent(&start));
+  ERROR_CHECK(aclrtCreateEvent(&end));
   for (int i = 0; i < TEST_NUM; i++) {
     for (auto &info : stores_) {
-      ASCEND_CALL(aclrtMemcpy(info.dev, info.size, info.host, info.size, ACL_MEMCPY_HOST_TO_DEVICE));
+      ERROR_CHECK(aclrtMemcpy(info.dev, info.size, info.host, info.size, ACL_MEMCPY_HOST_TO_DEVICE));
     }
-    ASCEND_CALL(aclrtRecordEvent(start, nullptr));
+    ERROR_CHECK(aclrtRecordEvent(start, nullptr));
     runner_->Run(kernel_, workspace_, false);
-    ASCEND_CALL(aclrtRecordEvent(end, nullptr));
-    ASCEND_CALL(aclrtSynchronizeStream(nullptr));
+    ERROR_CHECK(aclrtRecordEvent(end, nullptr));
+    ERROR_CHECK(aclrtSynchronizeStream(nullptr));
     float time_us = 0.0f;
-    ASCEND_CALL(aclrtEventElapsedTime(&time_us, start, end));
+    ERROR_CHECK(aclrtEventElapsedTime(&time_us, start, end));
     time_us *= 1000.0;
     if (time_us < min_us) {
       min_us = time_us;
@@ -805,8 +796,8 @@ py::object KernelPy::Perf() {
     }
     total_us += time_us;
   }
-  ASCEND_CALL(aclrtDestroyEvent(start));
-  ASCEND_CALL(aclrtDestroyEvent(end));
+  ERROR_CHECK(aclrtDestroyEvent(start));
+  ERROR_CHECK(aclrtDestroyEvent(end));
   return py::make_tuple(py::float_(min_us), py::float_(max_us), py::float_(total_us / float(TEST_NUM)));
 }
 
@@ -843,7 +834,7 @@ py::object KernelPy::Output(const py::object &store) {
     }
     strides.push_back(stride);
   }
-  ASCEND_CALL(aclrtMemcpy(info.host, size, info.dev, size, ACL_MEMCPY_DEVICE_TO_HOST));
+  ERROR_CHECK(aclrtMemcpy(info.host, size, info.dev, size, ACL_MEMCPY_DEVICE_TO_HOST));
   py::buffer_info buf(info.host, itemsize, GetBufferFormat(op->type_id_), ndim, shape, strides);
   return py::array(py::dtype(buf), buf.shape, buf.strides, buf.ptr, store);
 }
@@ -902,16 +893,16 @@ INIT_COMM:
   int rank_id = g_mpc.rank_id;
   g_mpc.bars = (int64_t *)shmat(g_mpc.shmid, nullptr, 0);
   g_mpc.bars[rank_id] = 0;
-  ASCEND_CALL(aclrtSetDevice(rank_id));
+  ERROR_CHECK(aclrtSetDevice(rank_id));
   if (comm_type == "hccl") {
     auto shm_info = (HcclRootInfo *)(g_mpc.bars + size);
     if (rank_id == 0) {
       HcclRootInfo root_info;
-      ASCEND_CALL(HcclGetRootInfo(&root_info));
+      ERROR_CHECK(HcclGetRootInfo(&root_info));
       memcpy_s(shm_info, sizeof(root_info), &root_info, sizeof(root_info));
     }
     Barrier();
-    ASCEND_CALL(HcclCommInitRootInfo(size, shm_info, rank_id, &g_mpc.hccl));
+    ERROR_CHECK(HcclCommInitRootInfo(size, shm_info, rank_id, &g_mpc.hccl));
     g_mpc.comm.Init(g_mpc.hccl);
   } else {
     g_mpc.comm.Init(rank_id, size);
@@ -921,7 +912,7 @@ INIT_COMM:
 void KernelPy::Join() {
   // TODO: free g_mpc.comm
   if (g_mpc.hccl) {
-    ASCEND_CALL(HcclCommDestroy(g_mpc.hccl));
+    ERROR_CHECK(HcclCommDestroy(g_mpc.hccl));
   }
   ::shmdt((void *)(g_mpc.bars));
   if (g_mpc.rank_id > 0) {

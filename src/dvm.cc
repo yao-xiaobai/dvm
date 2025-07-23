@@ -17,7 +17,6 @@
 #include <unordered_map>
 #include <cmath>
 #include <vector>
-#include <securec.h>
 #include "dvm.h"
 #include "kernel.h"
 #include "xkernel.h"
@@ -157,10 +156,11 @@ uint16_t EncoderFP16(float f32) {
 }
 
 float ToFloat32(const BFloat16 &bf16) {
-  float f32 = 0;
-  uint32_t f32_tmp = bf16.int_value();
-  f32_tmp <<= 16;
-  memcpy_s(&f32, sizeof(f32_tmp), &f32_tmp, sizeof(f32_tmp));
+  union {
+    float f32;
+    uint32_t u32;
+  };
+  u32 = static_cast<uint32_t>(bf16.int_value()) << 16;
   return f32;
 }
 

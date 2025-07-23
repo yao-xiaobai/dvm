@@ -16,7 +16,6 @@
 
 #include <map>
 #include <algorithm>
-#include <securec.h>
 #include <dlfcn.h>
 #include <unistd.h>
 #include <sys/syscall.h>
@@ -111,13 +110,10 @@ void MsProfHelper::BuildSingleTensorInfo(const uint64_t opName_hash_id, const si
       tensor_index < info_.input_size ? MSPROF_GE_TENSOR_TYPE_INPUT : MSPROF_GE_TENSOR_TYPE_OUTPUT;
     prof_tensor_data->tensorData[k].format = FormatMs::ND_;
     prof_tensor_data->tensorData[k].dataType = info_.data_types[tensor_index];
-    auto shape_size =
-      std::min(static_cast<uint64_t>(MSPROF_GE_TENSOR_DATA_SHAPE_LEN), info_.shapes[tensor_index]->size);
-    auto sz = sizeof(prof_tensor_data->tensorData[k].shape);
-    memset_s(prof_tensor_data->tensorData[k].shape, sz, 0, sz);
-    (void)std::transform(info_.shapes[tensor_index]->data, info_.shapes[tensor_index]->data + shape_size,
-                         prof_tensor_data->tensorData[k].shape,
-                         [](uint64_t value) { return static_cast<uint32_t>(value); });
+    uint64_t shape_size = info_.shapes[tensor_index]->size;
+    for (uint64_t i = 0; i < MSPROF_GE_TENSOR_DATA_SHAPE_LEN; ++i) {
+      prof_tensor_data->tensorData[k].shape[i] = i < shape_size ? info_.shapes[tensor_index]->data[i] : 0;
+    }
   }
 }
 
@@ -126,13 +122,10 @@ void MsProfHelper::UpdateTensorShape(const size_t index_begin, const size_t inde
   auto prof_tensor_data = reinterpret_cast<MsprofTensorInfo *>(tensor_info_wrapper->tensor_info.data);
   for (size_t tensor_index = index_begin; tensor_index < index_end; tensor_index++) {
     size_t k = tensor_index - index_begin;
-    auto shape_size =
-      std::min(static_cast<uint64_t>(MSPROF_GE_TENSOR_DATA_SHAPE_LEN), info_.shapes[tensor_index]->size);
-    auto sz = sizeof(prof_tensor_data->tensorData[k].shape);
-    memset_s(prof_tensor_data->tensorData[k].shape, sz, 0, sz);
-    (void)std::transform(info_.shapes[tensor_index]->data, info_.shapes[tensor_index]->data + shape_size,
-                         prof_tensor_data->tensorData[k].shape,
-                         [](uint64_t value) { return static_cast<uint32_t>(value); });
+    uint64_t shape_size = info_.shapes[tensor_index]->size;
+    for (uint64_t i = 0; i < MSPROF_GE_TENSOR_DATA_SHAPE_LEN; ++i) {
+      prof_tensor_data->tensorData[k].shape[i] = i < shape_size ? info_.shapes[tensor_index]->data[i] : 0;
+    }
   }
 }
 
@@ -145,16 +138,13 @@ void MsProfHelper::InitReportNode() {
   prof_node_basic_info.opName = opName_hash_id;
   prof_node_basic_info.blockDim = info_.block_dim;
   prof_node_basic_info.opType = GetMsprofHashId(info_.op_name);
-  MsprofContextIdInfo ctx_id;
-  ctx_id.opName = prof_node_basic_info.opName;
-  ctx_id.ctxIdNum = 1;
-  for (uint32_t i = 0; i < 1; i++) {
-    ctx_id.ctxIds[i] = i;
-  }
   MsprofAdditionalInfo &context_id_info = addition_info_.context_id_info;
   context_id_info.level = MSPROF_REPORT_NODE_LEVEL;
   context_id_info.type = MSPROF_REPORT_NODE_CONTEXT_ID_INFO_TYPE;
-  memcpy_s(context_id_info.data, sizeof(MsprofContextIdInfo), &ctx_id, sizeof(MsprofContextIdInfo));
+  auto ctx_id = reinterpret_cast<MsprofContextIdInfo *>(context_id_info.data);
+  ctx_id->opName = prof_node_basic_info.opName;
+  ctx_id->ctxIdNum = 1;
+  ctx_id->ctxIds[0] = 0;
   size_t total_size = info_.input_size + info_.output_size;
   for (size_t i = 0U; i < total_size; i += MSPROF_GE_TENSOR_DATA_NUM) {
     TensorInfoWrapper tensor_info_wrapper;
