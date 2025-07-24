@@ -127,7 +127,6 @@ template <typename T>
 using RegTensor = typename TypeGet<T>::T;
 
 using MaskReg = vector_bool;
-using AddrReg = vector_address;
 
 template <size_t N>
 struct SizeToUint;
@@ -140,39 +139,6 @@ struct SizeToUint<2> { using type = uint16_t; };
 
 template <typename T>
 using UintFor = typename SizeToUint<sizeof(T)>::type;
-
-template <typename T>
-__aicore__ inline AddrReg CreateAddrRegImpl(uint32_t stride0) {
-  if constexpr (sizeof(T) == 1) {
-    return vag_b8(stride0);
-  } else if constexpr (sizeof(T) == 2) {
-    return vag_b16(stride0);
-  } else {
-    return vag_b32(stride0 * 2);
-  }
-}
-
-template <typename T>
-__aicore__ inline AddrReg CreateAddrRegImpl(uint32_t stride0, uint32_t stride1) {
-  if constexpr (sizeof(T) == 1) {
-    return vag_b8(stride0, stride1);
-  } else if constexpr (sizeof(T) == 2) {
-    return vag_b16(stride0, stride1);
-  } else  {
-    return vag_b32(stride0 , stride1 );
-  }
-}
-
-template <typename T>
-__aicore__ inline AddrReg CreateAddrRegImpl(uint32_t stride0, uint32_t stride1, uint32_t stride2) {
-  if constexpr (sizeof(T) == 1) {
-    return vag_b8(stride0, stride1, stride2);
-  } else if constexpr (sizeof(T) == 2) {
-    return vag_b16(stride0, stride1, stride2);
-  } else {
-    return vag_b32(stride0, stride1, stride2);
-  }
-}
 
 template <typename T>
 __aicore__ inline MaskReg UpdateMask(uint32_t &scalar) {
@@ -761,20 +727,19 @@ __aicore_inline__ void BroadcastX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
     constexpr auto distValue = std::integral_constant<DistVST, DistSTValue<T>()>();
     for (uint16_t k = 0; k < (uint16_t)op.iter_num; k++) {
       for (uint16_t i = 0; i < (uint16_t)op.lead_num; i++) {
-        AddrReg xn_offset = CreateAddrRegImpl<T>(op.lead_num + op.lead_pad, 1);
+        uint32_t xn_offset = k * (op.lead_num + op.lead_pad) + i;
         if constexpr (sizeof(T) == 4) {
-          vld(vreg0, xn, xn_offset, BRC_B32);
+          vlds(vreg0, xn, xn_offset, BRC_B32);
         } else if constexpr (sizeof(T) == 2) {
-          vld(vreg0, xn, xn_offset, BRC_B16);
+          vlds(vreg0, xn, xn_offset, BRC_B16);
         } else {
-          vld(vreg0, xn, xn_offset, BRC_B8);
+          vlds(vreg0, xn, xn_offset, BRC_B8);
         }
         uint32_t count = op.count;
         uint16_t repeat = CeilDiv(count, sregLower);
         for (uint16_t j = 0; j < repeat; j++) {
           stPreg = UpdateMask<T>(count);
-          AddrReg xd_offset = CreateAddrRegImpl<T>(0, op.count, sregLower);
-          vst(vreg0, xd, xd_offset, distValue, stPreg);
+          vsts(vreg0, xd, i * op.count + j * sregLower, distValue, stPreg);
         }
       }
     }
@@ -816,9 +781,9 @@ __aicore_inline__ void ReduceX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
       constexpr auto distValue = std::integral_constant<DistVST, DistSTValue<T>()>();
       for (uint16_t i = 0; i < (uint16_t)op.dup_size; i++) {
         for (uint16_t j = 0; j < (uint16_t)red_size; j++) {
-          AddrReg offset = CreateAddrRegImpl<T>(op.red_size, simd_width);
-          vld(vreg0, xn, offset, NORM);
-          vld(vreg1, xn + red_size * simd_width, offset, NORM);
+          uint32_t offset = i * op.red_size + j * simd_width;
+          vlds(vreg0, xn, offset, NORM);
+          vlds(vreg1, xn + red_size * simd_width, offset, NORM);
           if constexpr (RED_TYPE == V_RED_SUM) {
             vadd(vreg2, vreg0, vreg1, stPreg, MODE_ZEROING);
           }
@@ -828,7 +793,7 @@ __aicore_inline__ void ReduceX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
           if constexpr (RED_TYPE == V_RED_MIN) {
             vmin(vreg2, vreg0, vreg1, stPreg, MODE_ZEROING);
           }
-          vst(vreg2, xd, offset, distValue, stPreg);
+          vsts(vreg2, xd, offset, distValue, stPreg);
         }
       }
       if (iter_tail) {
@@ -900,10 +865,10 @@ __aicore_inline__ void ReduceY(bcodeptr_t pc, uint64_t head, uint64_t tile) {
       uint32_t offset_tail = iter_tail ? dup_stride * 2 + op.iter_size : dup_stride * 2;
       for (uint16_t k = 0; k < (uint16_t)op.dup_num; ++k) {  // TODO : for in __VEC_SCOPE__
         for (uint16_t j = 0; j < (uint16_t)repeat; j++) {
-          AddrReg xn_offset = CreateAddrRegImpl<T>(offset_tail, simd_width);
-          AddrReg xd_offset = CreateAddrRegImpl<T>(dup_stride, simd_width);
-          vld(vreg0, xn, xn_offset, NORM);
-          vld(vreg1, xn + dup_stride, xn_offset, NORM);
+          uint32_t xn_offset = k * offset_tail + j * simd_width;
+          uint32_t xd_offset = k * dup_stride + j * simd_width;
+          vlds(vreg0, xn, xn_offset, NORM);
+          vlds(vreg1, xn + dup_stride, xn_offset, NORM);
           if constexpr (RED_TYPE == V_RED_SUM) {
             vadd(vreg2, vreg0, vreg1, stPreg, MODE_ZEROING);
           }
@@ -913,13 +878,13 @@ __aicore_inline__ void ReduceY(bcodeptr_t pc, uint64_t head, uint64_t tile) {
           if constexpr (RED_TYPE == V_RED_MIN) {
             vmin(vreg2, vreg0, vreg1, stPreg, MODE_ZEROING);
           }
-          vst(vreg2, xd, xd_offset, distValue, stPreg);
+          vsts(vreg2, xd, xd_offset, distValue, stPreg);
         }
         for (uint16_t j = 0; j < (uint16_t)repeat_tail; j++) {
-          AddrReg xn_offset = CreateAddrRegImpl<T>(offset_tail, simd_width);
-          AddrReg xd_offset = CreateAddrRegImpl<T>(dup_stride, simd_width);
-          vld(vreg0, xd, xd_offset, NORM);
-          vld(vreg1, xn + dup_stride + dup_stride, xn_offset, NORM);
+          uint32_t xn_offset = k * offset_tail + j * simd_width;
+          uint32_t xd_offset = k * dup_stride + j * simd_width;
+          vlds(vreg0, xd, xd_offset, NORM);
+          vlds(vreg1, xn + dup_stride + dup_stride, xn_offset, NORM);
           if constexpr (RED_TYPE == V_RED_SUM) {
             vadd(vreg2, vreg0, vreg1, stPreg, MODE_ZEROING);
           }
@@ -929,7 +894,7 @@ __aicore_inline__ void ReduceY(bcodeptr_t pc, uint64_t head, uint64_t tile) {
           if constexpr (RED_TYPE == V_RED_MIN) {
             vmin(vreg2, vreg0, vreg1, stPreg, MODE_ZEROING);
           }
-          vst(vreg2, xd, xd_offset, distValue, stPreg);
+          vsts(vreg2, xd, xd_offset, distValue, stPreg);
         }
       }  // end for dup
     }    // end while iter_num
