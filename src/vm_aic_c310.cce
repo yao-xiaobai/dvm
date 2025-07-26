@@ -106,13 +106,13 @@ class MatMul {
       copy_gm_to_cbuf_multi_nd2nz(
         dst,
         src + offset_a,
-        0,                                                                         // sid
+        0,                                                                    // sid
         loop1_src_stride,
-        cache_mode,                                                                // cache mode TODO: figure out the meaning of this field, import for further optimization
-        n_value,                                                                   // nValue
-        d_value,                                                                   // dValue
+        cache_mode,                                                           // cache mode TODO: figure out the meaning of this field, important for further optimization
+        n_value,                                                              // n value
+        d_value,                                                              // d value
         loop4_src_stride,
-        false                                                                      // enable small c0 // TODO: figure out the meaning of this field, what is small c0? D < 4?
+        false                                                                 // enable small c0 // TODO: figure out the meaning of this field, what is small c0? D < 4?
       );
     }
   }
@@ -141,13 +141,13 @@ class MatMul {
     copy_gm_to_cbuf_multi_nd2nz(
       dst,
       src + offset_b,
-      0,                                                                           // sid
+      0,                                                                      // sid
       loop1_src_stride,
-      cache_mode,                                                                  // cache mode TODO: figure out the meaning of this field, import for further optimization
-      n_value,                                                                     // nValue
-      d_value,                                                                     // dValue
+      cache_mode,                                                             // cache mode TODO: figure out the meaning of this field, important for further optimization
+      n_value,                                                                // n value
+      d_value,                                                                // d value
       loop4_src_stride,
-      false                                                                        // enable small c0 // TODO: figure out the meaning of this field, what is small c0?
+      false                                                                   // enable small c0 // TODO: figure out the meaning of this field, what is small c0?
     );
   }
 
@@ -212,7 +212,7 @@ class MatMul {
         n_round / BLOCK_SIZE,                            // m step (num of fractal along m-axis)
         k0_round / BLOCK_SIZE,                           // k step (num of fractal along k-axis)
         n_round / BLOCK_SIZE,                            // src stride
-        1,                                               // dst stride
+        k0_round / BLOCK_SIZE,                           // dst stride
         false                                            // transpose
       );
     } else {
