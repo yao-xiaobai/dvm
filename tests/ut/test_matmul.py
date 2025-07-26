@@ -2,6 +2,31 @@ import numpy as np
 import pytest
 from dvm.tester import Tester
 
+# basic test for matmul functionality
+@pytest.mark.mix
+def test_matmul_basic():
+    np.random.seed(1)
+    t = Tester("mix")
+    m = 128
+    k = 128
+    n = 128
+    trans_a = True
+    trans_b = False
+    g0 = np.random.random((m, k)).astype(np.float16)
+    # g0 = np.ones((m, k)).astype(np.float16)
+    # g0 = np.eye(m, k).astype(np.float16)
+
+    g1 = np.random.random((k, n)).astype(np.float16)
+    # g1 = np.eye(k, n).astype(np.float16)
+    # g1 = np.ones((k, n)).astype(np.float16)
+    expect = np.matmul((g0 if not trans_a else g0.T).astype(np.float32),
+                       (g1 if not trans_b else g1.T).astype(np.float32)).astype(np.float16)
+    a = t.load(g0)
+    b = t.load(g1)
+    c = t.matmul(a, b, trans_a, trans_b)
+    t.store_expect(c, expect)
+    assert (t.run_check(True))
+
 
 @pytest.mark.mix
 @pytest.mark.parametrize('trans', [[False, False], [False, True], [True, False], [True, True]])
