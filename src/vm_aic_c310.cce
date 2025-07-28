@@ -173,7 +173,7 @@ class MatMul {
           k0_round / BLOCK_SIZE,                          // m step (num of fractal along m-axis)
           m_round / BLOCK_SIZE,                           // k step (num of fractal along k-axis)
           k_round / BLOCK_SIZE,                           // src stride
-          k0_round / BLOCK_SIZE,                           // dst stride
+          m_round / BLOCK_SIZE,                           // dst stride
           true                                            // transpose
         );
       } else {
@@ -212,7 +212,7 @@ class MatMul {
         n_round / BLOCK_SIZE,                            // m step (num of fractal along m-axis)
         k0_round / BLOCK_SIZE,                           // k step (num of fractal along k-axis)
         n_round / BLOCK_SIZE,                            // src stride
-        k0_round / BLOCK_SIZE,                           // dst stride
+        n_round / BLOCK_SIZE,                            // dst stride
         false                                            // transpose
       );
     } else {
