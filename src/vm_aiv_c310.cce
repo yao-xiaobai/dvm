@@ -1156,10 +1156,6 @@ __aicore_inline__ void SStore(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   // Todo
 }
 
-__aicore_inline__ void SliceStore(bcodeptr_t pc, uint64_t head, uint64_t tile) {
-  // Todo
-}
-
 template <typename T>
 __aicore_inline__ void RemovePad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vRemovePad op;
@@ -1199,7 +1195,7 @@ __aicore_inline__ void Load(bcodeptr_t pc, uint64_t head, uint64_t tile) {
     }
   }
   __ubuf__ uint8_t *dst = (__ubuf__ uint8_t *)(op.xn);
-  uint32_t dst_stride = ALIGN_UP(op.pad_size + op.iter_size, 32);
+  uint32_t dst_stride = op.pad_size + op.iter_size;
   uint32_t src_stride = op.iter_size;
   copy_gm_to_ubuf_align_v2(dst, src, 0, op.body_iter, op.iter_size, 0, 0, false, 0, src_stride, dst_stride);
   OVER_WRITE_CHECK(pc, head, op.tile_stride * tile_idx + op.body_iter * op.iter_size);
@@ -1235,7 +1231,7 @@ __aicore_inline__ void Store(bcodeptr_t pc, uint64_t head, uint64_t tile) {
     }
   }
   uint32_t dst_stride = iter_size;
-  uint32_t src_stride = ALIGN_UP(op.pad_size + op.iter_size, 32);
+  uint32_t src_stride = op.pad_size + op.iter_size;
   copy_ubuf_to_gm_align_v2(dst, (__ubuf__ uint8_t *)(op.xn), 0, iter_num, iter_size, 0, dst_stride, src_stride);
   OVER_WRITE_CHECK(pc, head, op.tile_stride * tile_idx + iter_num * iter_size);
 }
@@ -1258,7 +1254,7 @@ __aicore_inline__ void CondStore(bcodeptr_t pc, uint64_t head, uint64_t tile) {
       uint64_t src_offset = op.iter_offset * (op.iter_size + op.pad_size);
       uint64_t dst_offset = op.iter_offset * op.iter_size;
       uint32_t dst_stride = op.iter_size;
-      uint32_t src_stride = ALIGN_UP(op.pad_size + op.iter_size, 32);
+      uint32_t src_stride = op.pad_size + op.iter_size;
       copy_ubuf_to_gm_align_v2(dst + dst_offset, (__ubuf__ uint8_t *)(op.xn + src_offset), 0, op.iter_range,
                                op.iter_size, 0, dst_stride, src_stride);
       OVER_WRITE_CHECK(pc, head, op.tile_stride * tile_idx + dst_offset + op.iter_range * op.iter_size);
@@ -1297,11 +1293,43 @@ __aicore_inline__ void StoreAtomic(bcodeptr_t pc, uint64_t head, uint64_t tile) 
       set_atomic_min();
     }
   }
-  uint32_t src_stride = ALIGN_UP(op.pad_size + op.iter_size, 32);
+  uint32_t src_stride = op.pad_size + op.iter_size;
   copy_ubuf_to_gm_align_v2(gm, (__ubuf__ void *)(op.xn), 0, op.iter_num, op.iter_size, 0, 0, src_stride);
   set_atomic_none();
   OVER_WRITE_CHECK(pc, head, op.tile_stride * tile_idx + op.iter_num * op.iter_size);
 }
+
+__aicore_inline__ void SliceStore2D(__gm__ uint8_t *dst, __ubuf__ uint8_t *src, uint64_t begin_m, uint64_t end_m,
+                                    uint64_t begin_n, uint64_t end_n, uint64_t slice_n, uint64_t src_n,
+                                    uint64_t pad_size, uint64_t type_size) {
+  if (begin_m == end_m && begin_n <= end_n) {
+    copy_ubuf_to_gm_align_v2(dst, src, 0, 1, (end_n - begin_n + 1) * type_size, 0, 0, 0);
+  } else if (begin_m < end_m) {
+    uint64_t num = end_m - begin_m + 1;
+    copy_ubuf_to_gm_align_v2(dst, src, 0, num, slice_n * type_size, 0, src_n * type_size,
+                             (pad_size + slice_n) * type_size);
+  }
+}
+
+__aicore_inline__ void SliceStore(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+  vSliceSL op;
+  vSliceSL::Decode(pc, head, op);
+  uint64_t tile_idx = TileIdx(tile);
+
+  uint64_t begin_tmp = op.tile_stride * tile_idx;
+  uint64_t end_tmp = begin_tmp + op.tile_stride - 1;
+
+  uint64_t begin_m = begin_tmp / op.slice_n;
+  uint64_t end_m = IsLastTile(tile) ? op.src_m - 1 : end_tmp / op.slice_n;
+  uint64_t begin_n = begin_tmp - begin_m * op.slice_n;
+  uint64_t end_n = IsLastTile(tile) ? op.slice_n - 1 : end_tmp - end_m * op.slice_n;
+  uint64_t offset_slice = begin_m * op.src_n + begin_n;
+
+  __gm__ uint8_t *dst = (__gm__ uint8_t *)op.gm + offset_slice * op.type_size;
+  __ubuf__ uint8_t *src = (__ubuf__ uint8_t *)(op.xn);
+  SliceStore2D(dst, src, begin_m, end_m, begin_n, end_n, op.slice_n, op.src_n, op.pad_size, op.type_size);
+}
+
 
 /******************************************************
  * Collective Communication Operations
