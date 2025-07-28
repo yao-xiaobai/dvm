@@ -771,7 +771,7 @@ __aicore_inline__ void ReduceX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   uint16_t iter = 31 - __builtin_clz(red_size);
   SetVectorMask(simd_width);
   for (uint16_t k = 0; k < iter; ++k) {
-    uint64_t iter_tail = red_size & 1ul;
+    uint16_t iter_tail = red_size & 1ul;
     red_size >>= 1;
     __VEC_SCOPE__ {
       RegTensor<T> vreg0;
@@ -796,7 +796,7 @@ __aicore_inline__ void ReduceX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
           vsts(vreg2, xd, offset, distValue, stPreg);
         }
       }
-      if (iter_tail) {
+      for (uint16_t j = 0; j < iter_tail; j++) {
         for (uint16_t i = 0; i < (uint16_t)op.dup_size; i++) {
           vlds(vreg0, xd, i * op.red_size, NORM);
           vlds(vreg1, xn + red_size * 2 * simd_width, i * op.red_size, NORM);
@@ -816,21 +816,29 @@ __aicore_inline__ void ReduceX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
     xn = xd = (__ubuf__ T *)(op.xd);
   }
   vReduceX::DecodeBlock(pc, op);
-  uint64_t dst_rs = op.dup_block + op.dup_pad;
   uint64_t src_rs = op.red_size * op.dup_block;
   uint64_t iter_num = op.dup_size / op.dup_block;
-  while (iter_num--) {
-    if constexpr (RED_TYPE == V_RED_SUM) {
-      vcadd_mask(xd, xn, op.dup_block, 1, op.red_size);
+  __VEC_SCOPE__ {
+    RegTensor<T> vreg0;
+    RegTensor<T> vreg1;
+    vector_align ureg;
+    vector_bool exPreg = MoveMask<T>();
+    for (uint16_t k = 0; k < (uint16_t)op.dup_block; ++k) {
+      for (uint16_t i = 0; i < (uint16_t)op.dup_block; ++i) {
+        vlds(vreg0, xn, i * op.red_size + k * src_rs, NORM);
+        if constexpr (RED_TYPE == V_RED_SUM) {
+          vcadd(vreg1, vreg0, exPreg, MODE_ZEROING);
+        }
+        if constexpr (RED_TYPE == V_RED_MAX) {
+          vcmax(vreg1, vreg0, exPreg, MODE_ZEROING);
+        }
+        if constexpr (RED_TYPE == V_RED_MIN) {
+          vcmin(vreg1, vreg0, exPreg, MODE_ZEROING);
+        }
+        vstus(ureg, 1, vreg1, xd, POST_UPDATE);
+      }
+      vstas(ureg, xd, op.dup_pad, POST_UPDATE);
     }
-    if constexpr (RED_TYPE == V_RED_MAX) {
-      vcmax_mask(xd, xn, op.dup_block, 1, op.red_size);
-    }
-    if constexpr (RED_TYPE == V_RED_MIN) {
-      vcmin_mask(xd, xn, op.dup_block, 1, op.red_size);
-    }
-    xd += dst_rs;
-    xn += src_rs;
   }
 }
 
@@ -852,18 +860,18 @@ __aicore_inline__ void ReduceY(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   uint16_t iter = 31 - __builtin_clz(red_size);
   for (uint16_t k = 0; k < iter; ++k) {
     uint64_t iter_tail = red_size & 1ul;
-    red_size >>= 1;  // op.red_size /= 2
+    red_size >>= 1;
+    uint64_t dup_stride = op.iter_size * red_size;
+    uint16_t repeat = red_size * iter_repeat_num;
+    uint32_t repeat_tail = iter_tail ? iter_repeat_num : 0;
+    uint32_t offset_tail = iter_tail ? dup_stride * 2 + op.iter_size : dup_stride * 2;
     __VEC_SCOPE__ {
       RegTensor<T> vreg0;
       RegTensor<T> vreg1;
       RegTensor<T> vreg2;
       vector_bool stPreg = MoveMask<T>();
       constexpr auto distValue = std::integral_constant<DistVST, DistSTValue<T>()>();
-      uint64_t dup_stride = op.iter_size * red_size;
-      uint16_t repeat = red_size * iter_repeat_num;
-      uint32_t repeat_tail = iter_tail ? iter_repeat_num : 0;
-      uint32_t offset_tail = iter_tail ? dup_stride * 2 + op.iter_size : dup_stride * 2;
-      for (uint16_t k = 0; k < (uint16_t)op.dup_num; ++k) {  // TODO : for in __VEC_SCOPE__
+      for (uint16_t k = 0; k < (uint16_t)op.dup_num; ++k) { 
         for (uint16_t j = 0; j < (uint16_t)repeat; j++) {
           uint32_t xn_offset = k * offset_tail + j * simd_width;
           uint32_t xd_offset = k * dup_stride + j * simd_width;
