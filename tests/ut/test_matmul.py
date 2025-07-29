@@ -8,17 +8,19 @@ def test_matmul_basic():
     np.random.seed(1)
     t = Tester("mix")
     m = 128
-    k = 128
-    n = 128
-    trans_a = True
+    k = 64
+    n = 32
+    trans_a = False
     trans_b = False
-    g0 = np.random.random((m, k)).astype(np.float16)
-    # g0 = np.ones((m, k)).astype(np.float16)
-    # g0 = np.eye(m, k).astype(np.float16)
+    shape_a = (k, m) if trans_a else (m, k)
+    shape_b = (n, k) if trans_b else (k, n)
+    g0 = np.random.random(shape_a).astype(np.float16)
+    # g0 = np.eye(*shape_a).astype(np.float16)
+    # g0 = np.ones(shape_a).astype(np.float16)
 
-    g1 = np.random.random((k, n)).astype(np.float16)
-    # g1 = np.eye(k, n).astype(np.float16)
-    # g1 = np.ones((k, n)).astype(np.float16)
+    g1 = np.random.random(shape_b).astype(np.float16)
+    # g1 = np.eye(*shape_b).astype(np.float16)
+    # g1 = np.ones(shape_b).astype(np.float16)
     expect = np.matmul((g0 if not trans_a else g0.T).astype(np.float32),
                        (g1 if not trans_b else g1.T).astype(np.float32)).astype(np.float16)
     a = t.load(g0)
