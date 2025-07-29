@@ -248,6 +248,12 @@ enum vAtomicType {
 #define V_M_HEAD_EXT_MASK 0x3fffffffful
 #define V_M_HEAD_SIZE_MASK 0xful
 
+#define V_FFTS_GM_MIX_FORWARD_FLAG 0
+#define V_FFTS_GM_MIX_BACKWARD_FLAG 1
+#define V_INTRA_UB_MIX_FORWARD_FLAG 2
+#define V_INTRA_UB_MIX_BACKWARD_FLAG 3
+#define V_INTRA_BLOCK_AIV_OFFSET 16
+
 // Comm related
 #define PEERMEM_FLAG_OFFSET (200 * 1024 * 1024)          // 200MB
 #define PEERMEM_TWOSHOT_OFFSET (100 * 1024 * 1024)       // 100MB
@@ -1595,9 +1601,12 @@ struct vCubeOp {
   }
 
   __aicore_inline__ void IndexCompute(uint64_t tile_idx, uint64_t swizzle, uint64_t m_loop, uint64_t n_loop,
-                                      uint64_t &midx, uint64_t &nidx) {
+                                      uint64_t &midx, uint64_t &nidx, uint64_t &cidx) {
+    uint64_t core_loop = m_loop * n_loop;
     uint64_t swiz_cnt = swizzle & 0xffff;
     uint64_t swiz_type = swizzle >> 16;
+    cidx = tile_idx / core_loop;
+    tile_idx -= cidx * core_loop;
     if ((swiz_type == V_CUBE_SWIZ_VISIT_DIAGONAL_Z || V_CUBE_SWIZ_VISIT_DIAGONAL_N) &&
         (m_loop < V_CUBE_DIAGONAL_MIN_DIM || n_loop < V_CUBE_DIAGONAL_MIN_DIM)) {
       swiz_type = m_loop < n_loop ? V_CUBE_SWIZ_VISIT_zN : V_CUBE_SWIZ_VISIT_nZ;

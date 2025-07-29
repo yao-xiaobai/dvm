@@ -37,19 +37,6 @@ constexpr uint64_t BLOCK_SIZE = 16;
 #define V_PINGPONG_FLAG_STORE  0x2ul
 #define V_PINGPONG_FLAG_GROUP_MSG 0x4ul
 
-template <typename S>
-struct QuantPRE {};
-
-template <>
-struct QuantPRE<half> {
-  static constexpr QuantMode_t type = F322F16;
-};
-
-template <>
-struct QuantPRE<bfloat16_t> {
-  static constexpr QuantMode_t type = F322BF16;
-};
-
 template <typename T>
 class MatMul {
  public:
@@ -327,49 +314,22 @@ class MatMul {
     // }
   }
 
-  __force_inline__ __aicore__ void StoreC_Fp32(__gm__ float *__restrict__ dst,
-                                               __cc__ float *__restrict__ c,
-                                               uint64_t midx,
-                                               uint64_t nidx,
-                                               uint8_t unit_flag,
-                                               uint64_t m_actual,
-                                               uint64_t n_actual) {
-    copy_matrix_cc_to_gm(
-      dst + midx * m0 * n_real + nidx * n0,        // dst
-      c,                                      // src
-      0,                                      // sid
-      n_actual,                               // NSize
-      m_actual,                               // MSize
-      n_real,                                 // dstStride_dst_D
-      RoundUp(m_actual, BLOCK_SIZE),          // srcStride
-      0,
-      0,
-      unit_flag,                              // UnitFlagMode
-      NoQuant,                                // QuantPRE
-      0,                                      // ReLUPRE
-      false,                                  // channelSplit
-      true,                                   // NZ2ND_EN
-      0,
-      0,
-      false,
-      false,
-      0,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false
-    );
-  }
-
-  __force_inline__ __aicore__ void StoreC(__gm__ T *__restrict__ dst,
+  template <typename G>
+  __force_inline__ __aicore__ void StoreC(__gm__ G *__restrict__ dst,
                                           __cc__ float *__restrict__ c,
                                           uint64_t midx,
                                           uint64_t nidx,
                                           uint8_t unit_flag,
                                           uint64_t m_actual,
                                           uint64_t n_actual) {
+    QuantMode_t type;
+    if constexpr (std::is_same<G, float>::value) {
+      type = NoQuant;
+    } else if constexpr (std::is_same<G, half>::value) {
+      type = F322F16;
+    } else if constexpr (std::is_same<G, bfloat16_t>::value) {
+      type = F322BF16;
+    }
     copy_matrix_cc_to_gm(
       dst + midx * m0 * n_real + nidx * n0,        // dst
       c,                                      // src
@@ -381,7 +341,7 @@ class MatMul {
       0,
       0,
       unit_flag,                              // UnitFlagMode
-      (QuantMode_t)QuantPRE<T>::type,         // QuantPRE
+      type,                                    // QuantPRE
       0,                                      // ReLUPRE
       false,                                  // channelSplit
       true,                                   // NZ2ND_EN
@@ -500,19 +460,12 @@ class TileVisitor {
 
   __force_inline__ __aicore__ bool Forward(M &m) {
     if ((m.flags & V_CUBE_FLAG_GROUP_SET) && pos_ != INVALID_TILE_POS) {
-      uint64_t pos = pos_;
-      if (m.flags & V_CUBE_FLAG_GROUPED_LIST) { // NOTICE: only for splik-k mode
-        pos += (BlockIdxOffset() / (m.m_loop * m.n_loop)) << V_MM_POS_C_OFFSET;
-      }
-      gm_msg_->pos[m.flags & V_PINGPONG_FLAG_GROUP_MSG ? 1 : 0] = pos;
-      m.flags ^= V_PINGPONG_FLAG_GROUP_MSG;
-      dcci(gm_msg_, 0);
-      set_flag(PIPE_S, PIPE_FIX, EVENT_ID0);
-      wait_flag(PIPE_S, PIPE_FIX, EVENT_ID0);
-      ffts_cross_core_sync(PIPE_FIX, vFftsSyncConfig(2, 0));
+      set_intra_block(PIPE_FIX, V_INTRA_UB_MIX_FORWARD_FLAG);
+      set_intra_block(PIPE_FIX, V_INTRA_UB_MIX_FORWARD_FLAG + V_INTRA_BLOCK_AIV_OFFSET);
       uint64_t tile_idx = vGetBitRange(tile_loop_, 0, 32);
       if (tile_idx > block_idx + block_num) {
-        // wait_flag_dev(1);
+        wait_intra_block(PIPE_FIX, V_INTRA_UB_MIX_BACKWARD_FLAG);
+        wait_intra_block(PIPE_FIX, V_INTRA_UB_MIX_BACKWARD_FLAG + V_INTRA_BLOCK_AIV_OFFSET);
       }
     }
     while (GroupListSize() > 0 && !HasNext()) {
@@ -534,11 +487,8 @@ class TileVisitor {
     uint64_t tile_num = vGetBitRange(tile_loop_, 32, 32);
     if (tile_idx < tile_num) {
       tile_idx -= BlockIdxOffset();
-      uint64_t core_loop = m.m_loop * m.n_loop;
-      uint64_t cidx = tile_idx / core_loop;
-      tile_idx -= cidx * core_loop;
-      uint64_t midx, nidx;
-      vCubeOp::IndexCompute(tile_idx, swizzle_, m.m_loop, m.n_loop, midx, nidx);
+      uint64_t midx, nidx, cidx;
+      vCubeOp::IndexCompute(tile_idx, swizzle_, m.m_loop, m.n_loop, midx, nidx, cidx);
       pos_next_ = cidx << V_MM_POS_C_OFFSET | midx << V_MM_POS_M_OFFSET | nidx << V_MM_POS_N_OFFSET;
     } else {
       pos_next_ = INVALID_TILE_POS;
@@ -735,7 +685,7 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
     if (mat.flags & V_CUBE_FLAG_PINGPONG_STORE) {
       // TODO: Epilogue fusion
     } else if (mat.flags & V_CUBE_FLAG_OUT_FP32) {
-      mat.StoreC_Fp32((__gm__ float *__restrict__)mat.gm_c + batch_offset, l0c, midx, nidx, unit_flag, m_actual,
+      mat.StoreC((__gm__ float *__restrict__)mat.gm_c + batch_offset, l0c, midx, nidx, unit_flag, m_actual,
                       n_actual);
     } else {
       mat.StoreC(mat.gm_c + batch_offset, l0c, midx, nidx, unit_flag, m_actual, n_actual);
@@ -759,7 +709,7 @@ extern "C"  __global__ __aicore__ void dvm_mix_aic(uint64_t ffts_addr, uint64_t 
   }
   if (entry & V_ENTRY_FLAG_CUBE_MIX) {
     // Notice: l0c -> ub directly, ffts is not necessary.
-    // set_ffts_base_addr(ffts_addr);
+    set_ffts_base_addr(ffts_addr);
     __gm__ vCubeOp *__restrict__ op = reinterpret_cast<__gm__ vCubeOp*>(body_addr);
     uint64_t flags = op->flags;
     uint64_t tile_num = op->group_num;
