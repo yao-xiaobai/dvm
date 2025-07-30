@@ -135,6 +135,7 @@ const SocConfig soc_configs[] = {
 };
 
 void System::DoInit() {
+  inited_ = true;
   const SocConfig *config = nullptr;
   auto soc_name = GetSocName();
   for (const SocConfig &c : soc_configs) {
@@ -222,7 +223,6 @@ void System::DoInit() {
 #else
   rt_get_c2c_addr_ = reinterpret_cast<rtError_t (*)(uint64_t *, uint32_t *)>(dlsym(rt_handle_, "rtGetC2cCtrlAddr"));
 #endif
-  inited_ = true;
 }
 
 System::~System() {
