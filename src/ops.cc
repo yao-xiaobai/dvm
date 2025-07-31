@@ -90,7 +90,7 @@ static const InsnIdTable binarys_id_list[] = {
   {"Add", {V_NONE, V_ADDS_FP16, V_ADDS_BF16, V_ADDS, V_ADDS_INT32}},
   {"Mul", {V_NONE, V_MULS_FP16, V_MULS_BF16, V_MULS, V_MULS_INT32}},
   {"Div", {V_NONE, V_DIVS_FP16, V_NONE, V_DIVS, V_NONE}},
-  {"Div", {V_NONE, V_SDIV_FP16, V_NONE, V_SDIV, V_NONE}},
+  {"ScalarDiv", {V_NONE, V_SDIV_FP16, V_NONE, V_SDIV, V_NONE}},
   {"Maximum", {V_NONE, V_MAXS_FP16, V_MAXS_BF16, V_MAXS, V_MAXS_INT32}},
   {"Minimum", {V_NONE, V_MINS_FP16, V_MINS_BF16, V_MINS, V_MINS_INT32}}};
 

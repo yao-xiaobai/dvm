@@ -1227,7 +1227,7 @@ bool VKernelE::AppendOp(EagerVector *kernel, NDObject *op) {
     if (!(op->flags_ & OBJ_FLAG_EAGER)) {
       objects_.push_back(op);
     }
-  } else if (auto store = GetStore(op)) {
+  } else if (auto store = GetStore(op); store && store->addr_.gm) {
     ASSERT(store->SharedNdd());
     store->nd_.data = op->nd_.data;
     kernel->EagerVector::Append(store);
