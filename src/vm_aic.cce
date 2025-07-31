@@ -538,11 +538,8 @@ class TileVisitor {
     uint64_t tile_num = vGetBitRange(tile_loop_, 32, 32);
     if (tile_idx < tile_num) {
       tile_idx -= BlockIdxOffset();
-      uint64_t core_loop = m.m_loop * m.n_loop;
-      uint64_t cidx = tile_idx / core_loop;
-      tile_idx -= cidx * core_loop;
-      uint64_t midx, nidx;
-      vCubeOp::IndexCompute(tile_idx, swizzle_, m.m_loop, m.n_loop, midx, nidx);
+      uint64_t midx, nidx, cidx;
+      vCubeOp::IndexCompute(tile_idx, swizzle_, m.m_loop, m.n_loop, midx, nidx, cidx);
       pos_next_ = cidx << V_MM_POS_C_OFFSET | midx << V_MM_POS_M_OFFSET | nidx << V_MM_POS_N_OFFSET;
     } else {
       pos_next_ = INVALID_TILE_POS;
