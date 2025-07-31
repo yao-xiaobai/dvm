@@ -118,8 +118,8 @@ def test_cmp_s_ws_inplace():
                                       ("GreaterEqual", np.greater_equal), ("LessEqual", np.less_equal), ("NotEqual", np.not_equal)])
 def test_cmp_bf16(op, func):
     t = Tester()
-    a = np.random.randint(1024, size=[32, 256]).astype(np.float32)
-    b = np.random.randint(1024, size=[32, 256]).astype(np.float32)
+    a = Tester.bf16_random_normal(-1, 1, [1024, 1]).astype(np.float32)
+    b = Tester.bf16_random_normal(-1, 1, [1024, 1]).astype(np.float32)
     x = t.load(a, "bfloat16")
     y = t.load(b, "bfloat16")
     z = t.binary(op, x, y)
