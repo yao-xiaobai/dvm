@@ -569,6 +569,11 @@ py::object KernelPy::PadStore(const py::object &obj, int64_t pad_size) {
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
+void KernelPy::SetStoreInplace(const py::object &obj) {
+  auto store = obj.cast<NDOpPyPtr>()->Get();
+  kernel_.SetStoreInplace(store);
+}
+
 py::object KernelPy::ElementAny(const py::object &input) {
   auto in_obj = input.cast<NDOpPyPtr>()->Get();
   auto op = kernel_.ElemAny(in_obj);
@@ -978,6 +983,7 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("multi_load", &KernelPy::MultiLoad, "load array(for reducescatter)")
     .def("store", &KernelPy::Store, "store array")
     .def("pad_store", &KernelPy::PadStore, "pad store array")
+    .def("set_store_inplace", &KernelPy::SetStoreInplace, "store inplace")
     .def("unary", &KernelPy::Unary, "emit unary op")
     .def("cast", &KernelPy::Cast, "emit cast op")
     .def("element_any", &KernelPy::ElementAny, "emit element_any op")

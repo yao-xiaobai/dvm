@@ -419,6 +419,17 @@ def parse_and_generate_code(block, idx, occurrence_count):
             code_lines.append('    ' + line)
             numpy_expr = f"np.full({shape_ref}, {scalar_value}, dtype=np.{var_type})"
             numpy_steps[var_name] = numpy_expr
+        elif operation == 'ScalarDiv':
+            operator_count += 1
+            param_var_name, _, _ = parse_variable_def(
+                params_list[0], allow_extra=True)
+            param_var_name = resolve_variable(param_var_name, skip_variables)
+            param_code_var = variable_mapping.get(param_var_name)
+            param_numpy_expr = numpy_steps.get(param_var_name)
+            line = f"{code_var_name} = t.binary(\"Div\", {scalar_value}, {param_code_var})"
+            code_lines.append('    ' + line)
+            numpy_expr = f"np.divide({scalar_value}, {param_numpy_expr})"
+            numpy_steps[var_name] = numpy_expr
         elif operation in ['Abs', 'Neg', 'Exp', 'Log', 'Sqrt', 'Reciprocal', 'IsFinite', 'LogicalNot']:
             operator_count += 1  # 增加算子计数
             if len(params_list) < 1:

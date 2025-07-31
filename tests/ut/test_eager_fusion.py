@@ -496,3 +496,19 @@ def test_skip_output():
     x5 = t.reduce("sum", x4, (0, 2, 3), False)
     x6 = t.binary("Add", x5, 0.02)
     assert(t.run_check())
+
+def test_store_inplace():
+    t = Tester("eager")
+    a = np.random.normal(0, 0.1, [64, 128]).astype(np.float32)
+    x0 = t.load(a)
+    x1 = t.reduce("sum", x0, (1,), True)
+    x2 = t.binary("Mul", x1, 0.5)
+    x3 = t.binary("Add", x2, x2)
+    x4 = t.store_expect(x3, np.sum(a, axis=(1,), keepdims=True) * 0.5 * 2)
+    t.set_store_inplace(x4)
+    assert(t.run_check())
+    addrs = set()
+    for line in t.das().split("\n"):
+        if "store.u8" in line:
+            addrs.add(line.strip().split(" ")[2])
+    assert(len(addrs) == 2)

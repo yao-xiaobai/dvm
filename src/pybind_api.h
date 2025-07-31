@@ -80,6 +80,7 @@ class KernelPy {
   py::object MultiLoad(const py::object &shape, const std::string &type);
   py::object Store(const py::object &obj);
   py::object PadStore(const py::object &obj, int64_t pad_shape);
+  void SetStoreInplace(const py::object &store);
   py::object Unary(const std::string &op_name, const py::object &input);
   py::object Binary(const std::string &op_name, const py::object &lhs, const py::object &rhs);
   py::object Broadcast(const py::object &input, const py::object &shape, const std::string &dtype, bool dummy_load);
