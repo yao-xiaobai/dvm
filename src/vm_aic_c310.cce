@@ -66,6 +66,10 @@ class MatMul {
     k_actual = (shuffle_k == k_loop - 1) ? (k_real - shuffle_k * k0) : k0;
   }
 
+  __force_inline__ __aicore__ uint64_t GmOffset(uint64_t cidx, uint64_t midx, uint64_t nidx) {
+    return cidx * m_real * n_real + midx * m0 * n_real + nidx * n0;
+  }
+
   __force_inline__ __aicore__ void LoadA(__cbuf__ T *__restrict__ dst,
                                          __gm__ T *__restrict__ src,
                                          uint64_t midx,
@@ -79,7 +83,9 @@ class MatMul {
     uint16_t loop3_dst_stride = transpose_a ? RoundUp(k_actual, BLOCK_SIZE) : RoundUp(m_actual, BLOCK_SIZE);
     uint16_t loop4_dst_stride = 0;
     // loop4_dst_stride | loop3_dst_stride | loop2_dst_stride | num of nd matrix
-    uint64_t mte2_nz_para = (static_cast<uint64_t>(loop4_dst_stride) << 48) | (static_cast<uint64_t>(loop3_dst_stride) << 32) | (static_cast<uint64_t>(loop2_dst_stride) << 16) | 1ul;
+    uint64_t mte2_nz_para = (static_cast<uint64_t>(loop4_dst_stride) << 48) |
+                            (static_cast<uint64_t>(loop3_dst_stride) << 32) |
+                            (static_cast<uint64_t>(loop2_dst_stride) << 16) | 1ul;
     uint16_t loop1_src_stride = (transpose_a ? m_align : k_align) * sizeof(T);
     uint16_t loop4_src_stride = 0;
     uint8_t cache_mode = false;
@@ -125,14 +131,15 @@ class MatMul {
                                          uint64_t nidx,
                                          uint64_t k_actual,
                                          uint64_t n_actual) {
-
     bool transpose_b = flags & V_CUBE_FLAG_TRANS_B;
     uint64_t offset_b = transpose_b ? (nidx * n0 * k_align + kidx * k0) : (kidx * k0 * n_align + nidx * n0);
     uint16_t loop2_dst_stride = 1;
     uint16_t loop3_dst_stride = transpose_b ? RoundUp(n_actual, BLOCK_SIZE) : RoundUp(k_actual, BLOCK_SIZE);
     uint16_t loop4_dst_stride = 0;
     // loop4_dst_stride | loop3_dst_stride | loop2_dst_stride | num of nd matrix
-    uint64_t mte2_nz_para = (static_cast<uint64_t>(loop4_dst_stride) << 48) | (static_cast<uint64_t>(loop3_dst_stride) << 32) | (static_cast<uint64_t>(loop2_dst_stride) << 16) | 1ul;
+    uint64_t mte2_nz_para = (static_cast<uint64_t>(loop4_dst_stride) << 48) |
+                            (static_cast<uint64_t>(loop3_dst_stride) << 32) |
+                            (static_cast<uint64_t>(loop2_dst_stride) << 16) | 1ul;
     uint16_t loop1_src_stride = (transpose_b ? k_align : n_align) * sizeof(T);
     uint16_t loop4_src_stride = 0;
     uint8_t cache_mode = false;
@@ -309,19 +316,19 @@ class MatMul {
       1,                                      // cmatrixSource
       0                                       // cmatrixInitVal
     );
-    // if ((m_actual / BLOCK_SIZE) * (n_actual / BLOCK_SIZE) < 10) {
-    //   pipe_barrier(PIPE_M);
-    // }
+    if ((m_actual / BLOCK_SIZE) * (n_actual / BLOCK_SIZE) < 10) {
+      pipe_barrier(PIPE_M);
+    }
   }
 
   template <typename G>
   __force_inline__ __aicore__ void StoreC(__gm__ G *__restrict__ dst,
-                                          __cc__ float *__restrict__ c,
-                                          uint64_t midx,
-                                          uint64_t nidx,
+                                          __cc__ float *__restrict__ src,
                                           uint8_t unit_flag,
                                           uint64_t m_actual,
-                                          uint64_t n_actual) {
+                                          uint64_t n_actual,
+                                          uint64_t dstStride,
+                                          uint64_t srcStride) {
     QuantMode_t type;
     if constexpr (std::is_same<G, float>::value) {
       type = NoQuant;
@@ -330,33 +337,20 @@ class MatMul {
     } else if constexpr (std::is_same<G, bfloat16_t>::value) {
       type = F322BF16;
     }
-    copy_matrix_cc_to_gm(
-      dst + midx * m0 * n_real + nidx * n0,        // dst
-      c,                                      // src
-      0,                                      // sid
-      n_actual,                               // NSize
-      m_actual,                               // MSize
-      n_real,                                 // dstStride_dst_D
-      RoundUp(m_actual, BLOCK_SIZE),          // srcStride
-      0,
-      0,
-      unit_flag,                              // UnitFlagMode
-      type,                                    // QuantPRE
-      0,                                      // ReLUPRE
-      false,                                  // channelSplit
-      true,                                   // NZ2ND_EN
-      0,
-      0,
-      false,
-      false,
-      0,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false
-    );
+    copy_matrix_cc_to_gm(dst,        // dst
+                         src,        // src
+                         0,          // sid
+                         n_actual,   // NSize
+                         m_actual,   // MSize
+                         dstStride,  // dstStride_dst_D
+                         srcStride,  // srcStride
+                         0, 0,
+                         unit_flag,  // UnitFlag
+                         type,       // QuantPRE
+                         0,          // ReLUPRE
+                         false,      // channelSplit
+                         true,       // NZ2ND_EN
+                         0, 0, false, false, 0, false, false, false, false, false, false);
   }
 
   __force_inline__ __aicore__ uint64_t BiasTypeSize() {
@@ -564,7 +558,6 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
     uint64_t cidx = visit.CurC();
     uint64_t midx = visit.CurM();
     uint64_t nidx = visit.CurN();
-    uint64_t batch_offset = cidx * mat.m_real * mat.n_real;
     uint64_t offset_a, offset_b;
     mat.ComputeOffset(cidx, offset_a, offset_b);
     uint64_t m_actual = (midx == (mat.m_loop - 1)) ? (mat.m_real - midx * mat.m0) : mat.m0;
@@ -682,13 +675,16 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
       Swap(l1b, n_l1b);
     }
     uint8_t unit_flag = 0b11;
+    uint64_t src_stride = RoundUp(m_actual, BLOCK_SIZE);
     if (mat.flags & V_CUBE_FLAG_PINGPONG_STORE) {
-      // TODO: Epilogue fusion
+      uint64_t pingpong_offset = mat.flags & V_PINGPONG_FLAG_STORE ? block_num + block_idx : block_idx;
+      mat.flags ^= V_PINGPONG_FLAG_STORE;
+      mat.StoreC(mat.gm_c + mat.m0 * mat.n0 * pingpong_offset, l0c, unit_flag, m_actual, n_actual, mat.n0, src_stride);
     } else if (mat.flags & V_CUBE_FLAG_OUT_FP32) {
-      mat.StoreC((__gm__ float *__restrict__)mat.gm_c + batch_offset, l0c, midx, nidx, unit_flag, m_actual,
-                      n_actual);
+      mat.StoreC((__gm__ float *__restrict__)mat.gm_c + mat.GmOffset(cidx, midx, nidx), l0c, unit_flag, m_actual,
+                 n_actual, mat.n_real, src_stride);
     } else {
-      mat.StoreC(mat.gm_c + batch_offset, l0c, midx, nidx, unit_flag, m_actual, n_actual);
+      mat.StoreC(mat.gm_c + mat.GmOffset(cidx, midx, nidx), l0c, unit_flag, m_actual, n_actual, mat.n_real, src_stride);
     }
   }
   wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
