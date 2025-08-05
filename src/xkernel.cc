@@ -346,6 +346,7 @@ uint64_t MixKernel::AlignCodeGen() {
   uint64_t ws_size = sizeof(vMixGroupMsg) * code_.block_dim_;
   gm_pos_.reloc_ = &cube_code->gm_pos;
   code_.BindWorkspace(gm_pos_, 0);
+  bool enable_cc_ub_sync = false;
   if (auto comm = post_fusion_->comm_op_; comm != nullptr && comm->lhs_ == sload_) {
     cube_op_->pingpong_store_ = true;
     static_cast<NDLoad *>(sload_)->flags_ |= OBJ_FLAG_LOAD_PINGPONG;
@@ -356,7 +357,10 @@ uint64_t MixKernel::AlignCodeGen() {
     cube_code->gm_c = reinterpret_cast<uint64_t>(comm->comm_->GetPeerMemPtr(comm->comm_->GetRankId()));
     code_.BindOpFast(sload_->addr_, cube_op_->output_->addr_);
   } else if (cube_op_->output_->CheckFlag(OBJ_FLAG_STAGE_IO)) {
-    if (auto inplace_store = post_fusion_->FindInplaceStore(sload_, nullptr)) {
+    enable_cc_ub_sync = g_system.GetEnableCcUbSync() & !(cube_code->flags & V_CUBE_FLAG_OUT_FP32);
+    if (enable_cc_ub_sync) {
+      static_cast<NDLoad *>(sload_)->flags_ |= OBJ_FLAG_LOAD_FROM_CC;
+    } else if (auto inplace_store = post_fusion_->FindInplaceStore(sload_, nullptr)) {
       code_.BindOpFast(cube_op_->output_->addr_, inplace_store->addr_);
       code_.BindOpFast(sload_->addr_, inplace_store->addr_);
     } else {
@@ -385,11 +389,19 @@ uint64_t MixKernel::AlignCodeGen() {
   MixVisitCoder visit;
   post_fusion_->AddVisitor(&visit);
   auto code_end = post_fusion_->DoCodeGen(2, code_.data_ + head_reserve, post_reserve);
-  uint64_t subtile_0 = (post_fusion_->tile_num_ + 1) / 2;
-  uint64_t subtile_1 = post_fusion_->tile_num_ - subtile_0;
-  cube_code->flags |= V_CUBE_FLAG_GROUP_SET;
+  uint64_t subtile0 = (post_fusion_->tile_num_ + 1) / 2;
+  uint64_t subtile1 = post_fusion_->tile_num_ - subtile0;
+  if (enable_cc_ub_sync) {
+    if (CeilDiv(cube_op_->m0_, post_fusion_->tile_num_) % CubeOp::BLOCK_SIZE) {
+      cube_code->flags |= V_CUBE_FLAG_DIS_UNITFLAG;
+    }
+    cube_code->flags |= V_CUBE_FLAG_STORE_UB;
+    cube_code->ub_c = vCubeOp::UbInfoEncode(sload_->xbuf_, subtile0, subtile1);
+  } else {
+    cube_code->flags |= V_CUBE_FLAG_GROUP_SET;
+  }
   code_.data_size_ = code_end - code_.data_;
-  code_.UpdateMix(&visit, shard.tile, shard.tail, shard.stride, subtile_0, subtile_1);
+  code_.UpdateMix(&visit, shard.tile, shard.tail, shard.stride, subtile0, subtile1);
   code_.Combine(post_fusion_->code_, 0);
   return ws_size;
 }
@@ -821,12 +833,12 @@ class EagerVector : public VectorKernel {
     AddVisitor(&visit);
     auto code_end = DoCodeGen(2, code_.data_ + head_reserve, post_reserve);
     ClearShard();
-    uint64_t subtile_0 = (tile_num_ + 1) / 2;
-    uint64_t subtile_1 = tile_num_ - subtile_0;
+    uint64_t subtile0 = (tile_num_ + 1) / 2;
+    uint64_t subtile1 = tile_num_ - subtile0;
     cube_code->flags |= V_CUBE_FLAG_GROUP_SET;
     code_.data_size_ = code_end - code_.data_;
     code_.block_dim_ = mm->block_dim_;
-    code_.UpdateMix(&visit, shard.tile, shard.tail, shard.stride, subtile_0, subtile_1);
+    code_.UpdateMix(&visit, shard.tile, shard.tail, shard.stride, subtile0, subtile1);
     mm_ = mm;
     return cube_code;
   }
@@ -1001,7 +1013,7 @@ NDObject *VKernelE::Exchange(NDObject *input, int to_aid) {
     InitStoreInfo(store, GetArea(input));
     SetStore(input, store);
     objects_.push_back(store);
-    ASSERT(GetRecentLoad(store) == nullptr); // construct to nullptr
+    ASSERT(GetRecentLoad(store) == nullptr);  // construct to nullptr
   } else if (auto recent = GetRecentLoad(store); recent != nullptr && GetArea(recent) == to_aid) {
     return recent;
   }
@@ -1049,7 +1061,7 @@ NDObject *VKernelE::SplitPush(EagerArea *area, NDObject *input) {
       auto ac = static_cast<NDAccess *>(input);
       auto load = new NDLoad(ac->addr_.gm, ac->shape_ref_, ac->type_id_);
       if (input->CheckFlag(OBJ_FLAG_EAGER)) {
-        SetStore(load, input); // TRICK: force load entry wss alloc as swap load to update its gm
+        SetStore(load, input);  // TRICK: force load entry wss alloc as swap load to update its gm
       } else {
         auto store = GetStore(input);
         ASSERT(store != nullptr && store->IsStore());

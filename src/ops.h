@@ -365,6 +365,7 @@ class VectorKernel;
 #define OBJ_FLAG_REUSE_RHS 8
 #define OBJ_FLAG_DEAD 16
 
+#define OBJ_FLAG_LOAD_FROM_CC (1u << 12)
 #define OBJ_FLAG_FLEX_RREE_XHS (1u << 14)
 #define OBJ_FLAG_FLEX_REUSE_WS (1u << 15)
 #define OBJ_FLAG_LOAD_SHARD_BCAST0 (1u << 13)
@@ -673,7 +674,7 @@ class ReshapeOp : public CopyOp {
 class UnaryOp : public NDObject {
  public:
   UnaryOp(int op_type, NDObject *input)
-    : NDObject(input, nullptr, input->type_id_, ObjectType::kUnary), op_type_(op_type) {
+      : NDObject(input, nullptr, input->type_id_, ObjectType::kUnary), op_type_(op_type) {
     shape_ref_ = input->shape_ref_;
   }
   void Normalize(std::vector<NDObject *> &run_ops) override { nd_ = lhs_->nd_; }
@@ -750,7 +751,7 @@ enum BinarySOpType {
 class BinaryScalarOp : public NDObject {
  public:
   BinaryScalarOp(int op_type, NDObject *input, scode_t scalar)
-    : NDObject(input, nullptr, input->type_id_, ObjectType::kBinaryS), op_type_(op_type), scalar_(scalar) {
+      : NDObject(input, nullptr, input->type_id_, ObjectType::kBinaryS), op_type_(op_type), scalar_(scalar) {
     shape_ref_ = input->shape_ref_;
   }
   void Normalize(std::vector<NDObject *> &run_ops) override { nd_ = lhs_->nd_; }
@@ -765,7 +766,7 @@ class BinaryScalarOp : public NDObject {
 class CompareScalarOp : public FlexOp {
  public:
   CompareScalarOp(int op_type, NDObject *input, scode_t scalar)
-    : FlexOp(input, nullptr, input->type_id_, ObjectType::kCompareS), scalar_(scalar) {
+      : FlexOp(input, nullptr, input->type_id_, ObjectType::kCompareS), scalar_(scalar) {
     ws_num_ = 1;
     flags_ |= OBJ_FLAG_FLEX_INPL_WS;
     cmp_op_ = op_type;
@@ -793,7 +794,7 @@ class _BinaryNormalizer {
 class BinaryOp : public NDObject {
  public:
   BinaryOp(int op_type, NDObject *lhs, NDObject *rhs)
-    : NDObject(lhs, rhs, lhs->type_id_, ObjectType::kBinary), op_type_(op_type) {
+      : NDObject(lhs, rhs, lhs->type_id_, ObjectType::kBinary), op_type_(op_type) {
     shape_ref_ = &norm_.shape_;
   }
   void Normalize(std::vector<NDObject *> &run_ops) override { norm_.Normalize(this, run_ops); }
@@ -823,8 +824,7 @@ class PowerOp : public FlexOp {
 
 class CompareOp : public FlexOp {
  public:
-  CompareOp(int op_type, NDObject *lhs, NDObject *rhs)
-    : FlexOp(lhs, rhs, lhs->type_id_, ObjectType::kCompare) {
+  CompareOp(int op_type, NDObject *lhs, NDObject *rhs) : FlexOp(lhs, rhs, lhs->type_id_, ObjectType::kCompare) {
     ws_num_ = 1;
     flags_ |= OBJ_FLAG_FLEX_INPL_WS;
     cmp_op_ = op_type;
@@ -1021,6 +1021,18 @@ class OneHotOp : public NDObject {
 class CubeTuner;
 class CubeOp : public NDObject {
  public:
+  static constexpr uint32_t BLOCK_SIZE = 16;
+  static constexpr uint32_t CUBE_BLOCK_SIZE = 256;
+  static constexpr uint32_t MAX_BIAS_SIZE = 1024;
+  static constexpr uint32_t AXES_ALIGN_SIZE = 512;
+  static constexpr uint32_t CONST_512 = 512;
+  static constexpr uint32_t DEFAULT_SWIZZLE_COUNT = 7;
+  static constexpr uint32_t DEFAULT_DIAGONAL_SWIZZLE_COUNT = 8;
+  static constexpr int64_t MAX_SPLIT_K = 20480;
+  static constexpr int64_t MIN_SPLIT_K = 4096;
+  static constexpr int64_t ALIGN_256 = 128;
+  static constexpr int64_t ALIGN_128 = 128;
+  static constexpr int64_t ALIGN_32 = 32;
   struct Tactics {
     bool enable_splitk{false};
     bool enable_pad{false};

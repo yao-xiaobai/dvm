@@ -50,6 +50,7 @@ enum vAccInsnID {
   V_LOAD_DUMMY,
   V_LOAD_VIEW,
   V_SLOAD,
+  V_LOAD_CC,
   V_MULTI_LOAD,
   V_PINGPONG_LOAD,
   V_PINGPONG_PEER_LOAD,
@@ -248,10 +249,12 @@ enum vAtomicType {
 #define V_M_HEAD_EXT_MASK 0x3fffffffful
 #define V_M_HEAD_SIZE_MASK 0xful
 
-#define V_FFTS_GM_MIX_FORWARD_FLAG 0
-#define V_FFTS_GM_MIX_BACKWARD_FLAG 1
-#define V_INTRA_UB_MIX_FORWARD_FLAG 2
-#define V_INTRA_UB_MIX_BACKWARD_FLAG 3
+#define V_FFTS_GM_MIX_FORWARD_ID 0
+#define V_FFTS_GM_MIX_BACKWARD_ID 1
+#define V_INTRA_GM_MIX_FORWARD_ID 2
+#define V_INTRA_GM_MIX_BACKWARD_ID 3
+#define V_INTRA_UB_MIX_FORWARD_ID 4
+#define V_INTRA_UB_MIX_BACKWARD_ID 5
 #define V_INTRA_BLOCK_AIV_OFFSET 16
 
 // Comm related
@@ -926,6 +929,19 @@ struct vReshape {
   }
 };
 
+struct vccload {
+  uint64_t xn;
+  // pc[0]: xn(18)
+  __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vccload &op) {
+    op.xn = (head >> V_M_HEAD_EXT_OFFSET) & V_X_MASK;
+  }
+  __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vccload &op) {
+    uint64_t size = 1;
+    pc[0] = vMakeHead(id, op.xn, size, V_PIPE_LOAD);
+    return size;
+  }
+};
+
 struct vSLoad {
   enum { SHARD_OFFSET = 1 };
   enum { RELOC_OFFSET = 2 };
@@ -1078,11 +1094,10 @@ struct vViewLoad {
   uint64_t loop_depth;
   uint64_t tile_depth;
   // pc[0]: reserved(16) << 18 | xd(18)
-  // pc[1]: dst_gap(4) << 62 | loop_depth(4) << 56 | tile_depth(4) << 52 | tail_size(18) << 34 | iter_size(18) << 16 | iter_num(16)
-  // pc[2]: src_gap(32) << 32 | offset(32)
-  // pc[3]: from(64)
-  // pc[VAR::loop_depth]: loop_size(16) << 48 | dst_stride(16) << 32 | src_stride(32)
-  // pc[VAR+loop_depth::tile_depth]: tile_space(32) << 32 | tile_stride(32)
+  // pc[1]: dst_gap(4) << 62 | loop_depth(4) << 56 | tile_depth(4) << 52 | tail_size(18) << 34 | iter_size(18) << 16 |
+  // iter_num(16)
+  // pc[2]: src_gap(32) << 32 | offset(32) pc[3]: from(64) pc[VAR::loop_depth]: loop_size(16) << 48 |
+  // dst_stride(16) << 32 | src_stride(32) pc[VAR+loop_depth::tile_depth]: tile_space(32) << 32 | tile_stride(32)
   __aicore_inline__ void Decode(bcodeptr_t pc, uint64_t head, vViewLoad &op) {
     op.xd = (head >> V_M_HEAD_EXT_OFFSET) & V_X_MASK;
     uint64_t data1 = pc[1];
@@ -1109,7 +1124,8 @@ struct vViewLoad {
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vViewLoad &op) {
     uint64_t size = VAR_OFFSET + op.loop_depth + op.tile_depth;
     pc[0] = vMakeHead(id, op.xd, size, V_PIPE_LOAD);
-    pc[1] = op.dst_gap << 62 | op.loop_depth << 56 | op.tile_depth << 52 | op.tail_size << 34 | op.iter_size << 16 | op.iter_num;
+    pc[1] = op.dst_gap << 62 | op.loop_depth << 56 | op.tile_depth << 52 | op.tail_size << 34 | op.iter_size << 16 |
+            op.iter_num;
     pc[2] = op.src_gap << 32 | op.offset;
     pc[3] = op.from;
     return size;
@@ -1117,9 +1133,7 @@ struct vViewLoad {
   __aicore_inline__ uint64_t EncodeLoop(uint64_t loop_size, uint64_t dst_stride, uint64_t src_stride) {
     return loop_size << 48 | dst_stride << 32 | src_stride;
   }
-  __aicore_inline__ uint64_t EncodeTile(uint64_t space, uint64_t stride) {
-    return space << 32 | stride;
-  }
+  __aicore_inline__ uint64_t EncodeTile(uint64_t space, uint64_t stride) { return space << 32 | stride; }
 };
 
 struct vMultiLoad {
@@ -1524,6 +1538,8 @@ struct vStoreAG {
 #define V_CUBE_FLAG_PEER_STORE (1ul << 12)
 #define V_CUBE_FLAG_GROUPED_LIST (1ul << 13)
 #define V_CUBE_FLAG_GROUP_K (1ul << 14)
+#define V_CUBE_FLAG_STORE_UB (1ul << 15)
+#define V_CUBE_FLAG_DIS_UNITFLAG (1ul << 16)
 #define V_CUBE_FLAG_DTYPE_OFFSET 30  // [30, 31]
 
 #define V_CUBE_SWIZ_VISIT_nZ 0
@@ -1541,11 +1557,13 @@ struct vStoreAG {
 
 struct vCubeOp {
   enum { FP16, BF16 };
-
+  union {
+    uint64_t gm_c;
+    uint64_t ub_c;
+  };
   uint64_t group_num;
   uint64_t gm_a;
   uint64_t gm_b;
-  uint64_t gm_c;
   uint64_t gm_bias;
   uint64_t gm_group_list;
 
@@ -1568,6 +1586,16 @@ struct vCubeOp {
   uint64_t gm_pos;
   uint32_t unique_id;
   uint32_t rank_size;
+
+  __aicore_inline__ uint64_t UbInfoEncode(uint64_t xbuf, uint64_t subtile0, uint64_t subtile1) {
+    return xbuf << 32 | subtile0 << 16 | subtile1;
+  }
+
+  __aicore_inline__ void UbInfoDecode(uint64_t data, uint64_t &xbuf, uint64_t &subtile0, uint64_t &subtile1) {
+    subtile1 = data & 0xfffful;
+    subtile0 = (data >> 16) & 0xfffful;
+    xbuf = data >> 32;
+  }
 
   __aicore_inline__ uint32_t SwizzleEncode(uint32_t visit_type, uint32_t data) { return visit_type << 16 | data; }
 
