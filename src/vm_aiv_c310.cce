@@ -957,6 +957,15 @@ __aicore_inline__ void Copy(bcodeptr_t pc, uint64_t head) {
   copy_ubuf_to_ubuf((__ubuf__ void *)op.xd, (__ubuf__ void *)op.xn, 0, 1, op.lenburst, 0, 0);
 }
 
+__aicore_inline__ void CopyCubeTile(bcodeptr_t pc, uint64_t head, uint64_t tile) {
+  vCopy op;
+  vCopy::Decode(pc, head, op);
+  uint64_t tile_idx = TileIdx(tile);
+  uint64_t src = op.xn + tile_idx * (op.lenburst << 5);
+  uint64_t lenburst = min(op.lenburst, (WORKSPACE - src) >> 5);
+  copy_ubuf_to_ubuf((__ubuf__ uint8_t *)op.xd, (__ubuf__ void *)src, 0, 1, lenburst, 0, 0);
+}
+
 template <typename T>
 __aicore_inline__ void ClearPad(bcodeptr_t pc, uint64_t head, uint64_t tile) {
   vClearPad op;
@@ -1549,6 +1558,9 @@ __aicore_inline__ uint64_t VisitMix(bcodeptr_t pc) {
       set_intra_block(PIPE_MTE3, V_INTRA_GM_MIX_BACKWARD_ID);
     }
     wait_intra_block(PIPE_MTE2, V_INTRA_GM_MIX_FORWARD_ID);
+  } else if (cube->flags & V_CUBE_FLAG_STORE_UB_ONCE) {
+    set_intra_block(PIPE_V, V_INTRA_UB_MIX_BACKWARD_ID);
+    wait_intra_block(PIPE_V, V_INTRA_UB_MIX_FORWARD_ID);
   }
   uint64_t tile;
   if (get_subblockid() == 0) {
@@ -1878,3 +1890,4 @@ DEF_DISP_SIMD(V_MAX_BF16, BINARY(pc, vmax, head, tile, bfloat16_t))
 DEF_DISP_SIMD(V_ISFINITE_BF16, IsFinite<bfloat16_t>(pc, head, tile))
 DEF_DISP_SIMD(V_SEL_BF16, Select<bfloat16_t>(pc, head, tile))
 DEF_DISP_LOAD(V_LOAD_CC, cLoad())
+DEF_DISP_SIMD(V_COPY_CUBE_TILE, CopyCubeTile(pc, head, tile))

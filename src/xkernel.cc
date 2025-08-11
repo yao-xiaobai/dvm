@@ -346,7 +346,6 @@ uint64_t MixKernel::AlignCodeGen() {
   uint64_t ws_size = sizeof(vMixGroupMsg) * code_.block_dim_;
   gm_pos_.reloc_ = &cube_code->gm_pos;
   code_.BindWorkspace(gm_pos_, 0);
-  bool enable_cc_ub_sync = false;
   if (auto comm = post_fusion_->comm_op_; comm != nullptr && comm->lhs_ == sload_) {
     cube_op_->pingpong_store_ = true;
     static_cast<NDLoad *>(sload_)->flags_ |= OBJ_FLAG_LOAD_PINGPONG;
@@ -357,9 +356,13 @@ uint64_t MixKernel::AlignCodeGen() {
     cube_code->gm_c = reinterpret_cast<uint64_t>(comm->comm_->GetPeerMemPtr(comm->comm_->GetRankId()));
     code_.BindOpFast(sload_->addr_, cube_op_->output_->addr_);
   } else if (cube_op_->output_->CheckFlag(OBJ_FLAG_STAGE_IO)) {
-    enable_cc_ub_sync = g_system.GetEnableCcUbSync() & !(cube_code->flags & V_CUBE_FLAG_OUT_FP32);
-    if (enable_cc_ub_sync) {
+    CubeStoreType sync_type = (cube_code->flags & V_CUBE_FLAG_OUT_FP32) ? kCubeStoreGM : g_system.GetCubeStoreType();
+    if (sync_type == kCubeStoreUBOnce) {
+      static_cast<NDLoad *>(sload_)->flags_ |= OBJ_FLAG_LOAD_FROM_CC_ONCE;
+      cube_code->flags |= V_CUBE_FLAG_STORE_UB_ONCE;
+    } else if (sync_type == kCubeStoreUB) {
       static_cast<NDLoad *>(sload_)->flags_ |= OBJ_FLAG_LOAD_FROM_CC;
+      cube_code->flags |= V_CUBE_FLAG_STORE_UB;
     } else if (auto inplace_store = post_fusion_->FindInplaceStore(sload_, nullptr)) {
       code_.BindOpFast(cube_op_->output_->addr_, inplace_store->addr_);
       code_.BindOpFast(sload_->addr_, inplace_store->addr_);
@@ -388,15 +391,23 @@ uint64_t MixKernel::AlignCodeGen() {
   post_fusion_->PrepareTiling();
   MixVisitCoder visit;
   post_fusion_->AddVisitor(&visit);
-  auto code_end = post_fusion_->DoCodeGen(2, code_.data_ + head_reserve, post_reserve);
+  uint8_t *code_end;
+  if (cube_code->flags & V_CUBE_FLAG_STORE_UB_ONCE) {
+    g_system.SetLocalMemSize(g_system.LocalMemSize() - cube_op_->BaseSize());
+    code_end = post_fusion_->DoCodeGen(2, code_.data_ + head_reserve, post_reserve);
+    g_system.SetLocalMemSize(g_system.LocalMemSize() + cube_op_->BaseSize());
+  } else {
+    code_end = post_fusion_->DoCodeGen(2, code_.data_ + head_reserve, post_reserve);
+  }
   uint64_t subtile0 = (post_fusion_->tile_num_ + 1) / 2;
   uint64_t subtile1 = post_fusion_->tile_num_ - subtile0;
-  if (enable_cc_ub_sync) {
+  if (cube_code->flags & V_CUBE_FLAG_STORE_UB) {
     if (CeilDiv(cube_op_->m0_, post_fusion_->tile_num_) % CubeOp::BLOCK_SIZE) {
       cube_code->flags |= V_CUBE_FLAG_DIS_UNITFLAG;
     }
-    cube_code->flags |= V_CUBE_FLAG_STORE_UB;
     cube_code->ub_c = vCubeOp::UbInfoEncode(sload_->xbuf_, subtile0, subtile1);
+  } else if (cube_code->flags & V_CUBE_FLAG_STORE_UB_ONCE) {
+    cube_code->ub_c = vCubeOp::UbInfoEncode(g_system.LocalMemSize() - cube_op_->BaseSize(), subtile0, subtile1);
   } else {
     cube_code->flags |= V_CUBE_FLAG_GROUP_SET;
   }

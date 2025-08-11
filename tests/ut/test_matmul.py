@@ -519,7 +519,7 @@ def test_batch_fold_broadcast():
 ])
 def test_matmul_post_fusion_cc_ub_sync_0(shape_a, shape_b):
     t = Tester("mix")
-    Tester.set_cc_ub_sync(True)
+    Tester.set_cube_store_type(1)
     ax = np.random.normal(0, 0.1, shape_a).astype(np.float16)
     bx = np.random.normal(0, 0.1, shape_b).astype(np.float16)
     np_c = np.matmul(ax.astype(np.float32), bx.astype(np.float32))
@@ -544,7 +544,7 @@ def test_matmul_post_fusion_cc_ub_sync_0(shape_a, shape_b):
 ])
 def test_matmul_post_fusion_cc_ub_sync_1(shape_a, shape_b):
     t = Tester("mix")
-    Tester.set_cc_ub_sync(True)
+    Tester.set_cube_store_type(1)
     ax = np.random.normal(0, 0.1, shape_a).astype(np.float16)
     bx = np.random.normal(0, 0.1, shape_b).astype(np.float16)
     np_c = np.matmul(ax.astype(np.float32), bx.astype(np.float32))
@@ -560,3 +560,29 @@ def test_matmul_post_fusion_cc_ub_sync_1(shape_a, shape_b):
     t.store_expect(e, expect, 2e-3)
     assert (t.run_check())
     assert (t.das().count("cload") > 0)
+    
+@pytest.mark.skipif(dvm.device.arch() != 'AscendC310', reason="c310 support L0C->UB")
+@pytest.mark.mix
+@pytest.mark.parametrize('shape_a, shape_b', [
+    [[256, 256], [256, 256]],
+    [[1024, 128], [128, 1024]],
+    [[301, 256], [256, 401]],
+])
+def test_matmul_post_fusion_cc_ub_sync_2(shape_a, shape_b):
+    t = Tester("mix")
+    Tester.set_cube_store_type(2)
+    ax = np.random.normal(0, 0.1, shape_a).astype(np.float16)
+    bx = np.random.normal(0, 0.1, shape_b).astype(np.float16)
+    np_c = np.matmul(ax.astype(np.float32), bx.astype(np.float32))
+    zx = np.random.normal(0, 0.1, np_c.shape).astype(np.float32)
+    a = t.load(ax)
+    b = t.load(bx)
+    c = t.matmul(a, b, False, False)
+    z = t.load(zx)
+    c = t.cast(c, "float32")
+    d = t.binary("Add", c, z)
+    e = t.unary("Abs", d)
+    expect = np.abs(np_c + zx)
+    t.store_expect(e, expect, 2e-3)
+    assert (t.run_check())
+    assert (t.das().count("CopyCubeTile") > 0)
