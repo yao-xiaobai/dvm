@@ -113,7 +113,7 @@ def test_cmp_s_ws_inplace():
     t.store_expect(z, np.equal(a, 1.0).astype(np.float16))
     assert(t.run_check())
 
-@pytest.mark.skipif(dvm.device.arch() == 'AscendC220', reason="c220 not support compare op")
+@pytest.mark.skipif(dvm.device.arch() != 'AscendC310', reason="c310 support bfloat16 compare op")
 @pytest.mark.parametrize('op, func', [("Equal", np.equal), ("Less", np.less), ("Greater", np.greater),
                                       ("GreaterEqual", np.greater_equal), ("LessEqual", np.less_equal), ("NotEqual", np.not_equal)])
 def test_cmp_bf16(op, func):

@@ -282,7 +282,7 @@ def test_trunc(type, op, func, shape):
     assert (t.run_check())
 
 
-@pytest.mark.skipif(dvm.device.arch() == 'AscendC220', reason="c220 not support binary op")
+@pytest.mark.skipif(dvm.device.arch() != 'AscendC310', reason="c310 support bfloat16 op")
 @pytest.mark.parametrize('op, func', [("Add", np.add), ("Sub", np.subtract), ("Div", np.divide),
                                       ("Mul", np.multiply), ("Maximum", np.maximum), ("Minimum", np.minimum)])
 def test_binary_bf16(op, func):
@@ -296,7 +296,7 @@ def test_binary_bf16(op, func):
     assert (t.run_check())
 
 
-@pytest.mark.skipif(dvm.device.arch() == 'AscendC220', reason="c220 not support binarys op")
+@pytest.mark.skipif(dvm.device.arch() != 'AscendC310', reason="c310 support bfloat16 op")
 @pytest.mark.parametrize('op, func', [("Add", np.add), ("Sub", np.subtract), ("Div", np.divide),
                                       ("Mul", np.multiply), ("Maximum", np.maximum), ("Minimum", np.minimum)])
 def test_binarys_bf16(op, func):

@@ -27,21 +27,6 @@
 
 namespace dvm {
 namespace {
-constexpr uint32_t FP32_SIZE = 4;
-constexpr uint32_t BLOCK_SIZE = 16;
-constexpr uint32_t AXES_ALIGN_SIZE = 512;
-constexpr uint32_t CUBE_BLOCK_SIZE = 256;
-constexpr uint32_t CONST_512 = 512;
-constexpr uint32_t DEFAULT_SWIZZLE_COUNT = 7;
-constexpr uint32_t DEFAULT_DIAGONAL_SWIZZLE_COUNT = 8;
-constexpr uint32_t MAX_BIAS_SIZE = 1024;
-constexpr int64_t MAX_SPLIT_K = 20480;
-constexpr int64_t MIN_SPLIT_K = 4096;
-constexpr int64_t ALIGN_256 = 256;
-constexpr int64_t ALIGN_128 = 128;
-constexpr int64_t ALIGN_32 = 32;
-const size_t MAX_SLICE_DIM = 3;
-
 struct InsnIdTable {
   const char *name;
   vSimdInsnID ids[kTypeEnd];
@@ -540,7 +525,11 @@ uint64_t NDLoad::Emit(VectorKernel &k) {
   if (auto shard = k.shard_) {
     constexpr int SHARD_M = 1;
     constexpr int SHARD_N = 0;
-    if (flags_ & OBJ_FLAG_LOAD_PINGPONG) {
+    if (flags_ & OBJ_FLAG_LOAD_FROM_CC) {
+      vccload op;
+      op.xn = xbuf_;
+      return vccload::Encode(insn_, vAccInsnID::V_LOAD_CC, op);
+    } else if (flags_ & OBJ_FLAG_LOAD_PINGPONG) {
       vPingPongLoad op;
       op.from = addr_.gm;
       op.xn = xbuf_;
@@ -1933,7 +1922,8 @@ void ReduceOp::Normalize(std::vector<NDObject *> &run_ops) {
     if (input->nd_[d] == 1) continue;
     if (d != red_ext) {
       if (lead_dim == -1) {
-        for (lead_dim = 0; lead_dim < d && input->nd_[lead_dim] == 1; lead_dim++);
+        for (lead_dim = 0; lead_dim < d && input->nd_[lead_dim] == 1; lead_dim++)
+          ;
       }
       if (red_start >= 0) {
         _ReduceOp *obj;
@@ -1959,7 +1949,8 @@ void ReduceOp::Normalize(std::vector<NDObject *> &run_ops) {
       red_start = d;
     }
     red_end = d;
-    for (red_ext = d + 1; red_ext < static_cast<int>(input->nd_.size()) && input->nd_[red_ext] == 1; red_ext++);
+    for (red_ext = d + 1; red_ext < static_cast<int>(input->nd_.size()) && input->nd_[red_ext] == 1; red_ext++)
+      ;
   }
   ndd_.dims = input->nd_.dims();
   if (red_start != -1) {
@@ -2340,7 +2331,7 @@ void CubeOp::Tile(vCubeOp *op) {
   auto axis_max = AXES_ALIGN_SIZE / ITEM_SIZE[lhs_->type_id_];
   auto pri_axis0_max = pri_axis < axis_max ? pri_axis : axis_max;
   auto axis0_max = axis < axis_max ? axis : axis_max;
-  auto l0c_num = g_system.L0CSize() / FP32_SIZE;
+  auto l0c_num = g_system.L0CSize() / sizeof(float);
   uint32_t pri_axis0_init = BLOCK_SIZE;
   uint32_t axis0_init = BLOCK_SIZE;
   // The maximum value can be returned by cost function.
@@ -2467,7 +2458,7 @@ static uint32_t GetSwizzle(uint64_t major, uint64_t minor, uint64_t major_loop, 
 }
 
 void CubeOp::TileV2(vCubeOp *op, uint32_t swizzle_type) {
-  auto l0c_max = g_system.L0CSize() / FP32_SIZE;
+  auto l0c_max = g_system.L0CSize() / sizeof(float);
   auto bias_size = bias_ ? MAX_BIAS_SIZE : 0;
   auto l1_max = (g_system.L1Size() / 2 - bias_size) / ITEM_SIZE[lhs_->type_id_];
   float mincost = std::numeric_limits<float>::max();

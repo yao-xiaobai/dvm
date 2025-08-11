@@ -114,8 +114,9 @@ class System {
   }
   uint64_t EventNum() const { return event_num_; }
   SocType SocName() const { return soc_name_; }
+  void SetCcUbSync(bool enable) { enable_cc_ub_sync_ = enable; }
+  bool GetEnableCcUbSync() { return Arch() == kAiCore_C310 && enable_cc_ub_sync_; }
 
-  void *comm_stream_{nullptr};
   void *CommStream() {
     if (comm_stream_ == nullptr) {
       comm_stream_ = CreateStream();
@@ -145,6 +146,7 @@ class System {
  private:
   void DoInit();
   bool inited_{false};
+  bool enable_cc_ub_sync_{false};
 
   AiCoreArch arch_;
   uint64_t local_mem_size_;
@@ -158,6 +160,7 @@ class System {
   SocType soc_name_{kSocUnknow};
 
   void *rt_handle_;
+  void *comm_stream_{nullptr};
   rtError_t (*rt_get_c2c_addr_)(uint64_t *addr, uint32_t *len){nullptr};
 };
 

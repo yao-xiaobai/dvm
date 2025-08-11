@@ -124,6 +124,7 @@ class KernelPy {
 
   static void SetDeterm(bool enable) { SetDeterministic(enable); }
   static void SetTuning(bool enable) { SetOnlineTuning(enable); }
+  static void SetCcUbSync(bool enable) { g_system.SetCcUbSync(enable); }
 
   static void InitComm(int rank_id, int rank_size, const std::string &comm_type);
   static void Fork(int size, const std::string &comm_type);

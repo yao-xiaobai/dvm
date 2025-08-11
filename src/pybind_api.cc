@@ -1024,6 +1024,7 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def_static("init_comm", &KernelPy::InitComm, "init communicatior")
     .def_static("set_determ", &KernelPy::SetDeterm, "set deterministic")
     .def_static("set_online_tuning", &KernelPy::SetTuning, "set online tuning")
+    .def_static("set_cc_ub_sync", &KernelPy::SetCcUbSync, "set loc ub sync")
     .def_static("fork", &KernelPy::Fork, "fork process", py::arg("size"), py::arg("comm_type") = "")
     .def_static("join", &KernelPy::Join, "join process")
     .def_static("barrier", &KernelPy::Barrier, "barrier process")

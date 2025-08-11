@@ -84,6 +84,12 @@ void DumpSLoad(const DumpInfo &dump_info, std::ostringstream &oss) {
   }
 }
 
+void DumpCLoad(const DumpInfo &dump_info, std::ostringstream &oss) {
+  vccload op;
+  vccload::Decode(dump_info.insn, *dump_info.insn, op);
+  oss << "cload " << reinterpret_cast<void *>(op.xn);
+}
+
 void DumpSStore(const DumpInfo &dump_info, std::ostringstream &oss) {
   vSStore op;
   vSStore::Decode(dump_info.insn, *dump_info.insn, op);
@@ -606,6 +612,7 @@ std::unordered_map<uint64_t, DumpFunc *> acc_dump_func_table = {
   {V_LOAD_DUMMY, &DumpLoadDummy},
   {V_LOAD_VIEW, &DumpLoadView},
   {V_SLOAD, &DumpSLoad},
+  {V_LOAD_CC, &DumpCLoad},
   {V_MULTI_LOAD, &DumpMultiLoad},
   {V_PINGPONG_LOAD, &DumpPingPongLoad},
   {V_PINGPONG_PEER_LOAD, &DumpPingpongPeerLoad},
@@ -972,8 +979,13 @@ class DisAssembler {
     oss << indent << "mix() {" << std::endl;
     auto sub_indent = indent + "  ";
     vCubeOp *cube = reinterpret_cast<vCubeOp *>(bcode);
-    ASSERT(cube->flags & V_CUBE_FLAG_GROUP_SET);
-    oss << sub_indent << "aic(group_set=1";
+    if (cube->flags & V_CUBE_FLAG_GROUP_SET) {
+      oss << sub_indent << "aic(group_set=1";
+    } else if (cube->flags & V_CUBE_FLAG_STORE_UB) {
+      oss << sub_indent << "aic(cc_ub_set=1";
+    } else {
+      ASSERT(false);
+    }
     if (cube->flags & V_CUBE_FLAG_PINGPONG_STORE) {
       oss << ", pingpong_store=1";
     }

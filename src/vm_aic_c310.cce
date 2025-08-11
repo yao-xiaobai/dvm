@@ -23,6 +23,18 @@ __aicore_inline__ void Swap(T &x, T &y) {
   y = t;
 }
 
+template <typename T>
+__aicore_inline__ QuantMode_t GetQuantMode() {
+  QuantMode_t type;
+  if constexpr (std::is_same<T, float>::value) {
+    type = NoQuant;
+  } else if constexpr (std::is_same<T, half>::value) {
+    type = F322F16;
+  } else if constexpr (std::is_same<T, bfloat16_t>::value) {
+    type = F322BF16;
+  }
+  return type;
+}
 
 #define __force_inline__ inline __attribute__((always_inline))
 
@@ -43,7 +55,7 @@ class MatMul {
   __aicore__ MatMul(__gm__ vCubeOp *__restrict__ op) {
     gm_a = reinterpret_cast<__gm__ T *>(op->gm_a) + op->offset_a;
     gm_b = reinterpret_cast<__gm__ T *>(op->gm_b) + op->offset_b;
-    gm_c = reinterpret_cast<__gm__ T *>(op->gm_c);
+    gm_c = op->gm_c;
     gm_bias = reinterpret_cast<__gm__ uint8_t*>(op->gm_bias);
     m_real = op->m_real;
     n_real = op->n_real;
@@ -325,18 +337,11 @@ class MatMul {
   __force_inline__ __aicore__ void StoreC(__gm__ G *__restrict__ dst,
                                           __cc__ float *__restrict__ src,
                                           uint8_t unit_flag,
+                                          QuantMode_t type,
                                           uint64_t m_actual,
                                           uint64_t n_actual,
                                           uint64_t dstStride,
                                           uint64_t srcStride) {
-    QuantMode_t type;
-    if constexpr (std::is_same<G, float>::value) {
-      type = NoQuant;
-    } else if constexpr (std::is_same<G, half>::value) {
-      type = F322F16;
-    } else if constexpr (std::is_same<G, bfloat16_t>::value) {
-      type = F322BF16;
-    }
     copy_matrix_cc_to_gm(dst,        // dst
                          src,        // src
                          0,          // sid
@@ -346,6 +351,32 @@ class MatMul {
                          srcStride,  // srcStride
                          0, 0,
                          unit_flag,  // UnitFlag
+                         type,       // QuantPRE
+                         0,          // ReLUPRE
+                         false,      // channelSplit
+                         true,       // NZ2ND_EN
+                         0, 0, false, false, 0, false, false, false, false, false, false);
+  }
+
+  template <typename G>
+  __force_inline__ __aicore__ void StoreC(__ubuf__ G *__restrict__ dst,
+                                          __cc__ float *__restrict__ c,
+                                          uint8_t unit_flag,
+                                          QuantMode_t type,
+                                          uint64_t m_actual,
+                                          uint64_t n_actual,
+                                          uint64_t dstStride, 
+                                          uint64_t srcStride, 
+                                          uint64_t subblock_id) {
+    copy_matrix_cc_to_ub(dst,        // dst
+                         c,          // src
+                         0,          // sid
+                         n_actual,   // NSize
+                         m_actual,   // MSize
+                         dstStride,  // dstStride_dst_D
+                         srcStride,  // srcStride
+                         0, subblock_id, 0,
+                         unit_flag,  // UnitFlagMode
                          type,       // QuantPRE
                          0,          // ReLUPRE
                          false,      // channelSplit
@@ -375,10 +406,12 @@ class MatMul {
     offset_a = a_idx * m_align * ka_align;
     offset_b = b_idx * n_align * kb_align;
   }
-
+  union {
+    uint64_t gm_c;
+    uint64_t ub_c;
+  };
   __gm__ T *__restrict__ gm_a;
   __gm__ T *__restrict__ gm_b;
-  __gm__ T *__restrict__ gm_c;
   __gm__ uint8_t *__restrict__ gm_bias;
   uint64_t n_loop, m_loop, k_loop;
   uint64_t k0_part_len;
@@ -431,7 +464,7 @@ class TileVisitor {
         m.gm_bias += m.n_real * m.BiasTypeSize();
       }
       if (!(m.flags & V_CUBE_FLAG_PINGPONG_STORE)) {
-        m.gm_c += m.m_real * m.n_real * (m.flags & V_CUBE_FLAG_OUT_FP32 ? 2 : 1);
+        m.gm_c += m.m_real * m.n_real * sizeof(M) * (m.flags & V_CUBE_FLAG_OUT_FP32 ? 2 : 1);
       }
       group_info_ += (m.m_loop * m.n_loop) << V_GMM_BLOCK_OFF_OFFSET;
     }
@@ -454,12 +487,12 @@ class TileVisitor {
 
   __force_inline__ __aicore__ bool Forward(M &m) {
     if ((m.flags & V_CUBE_FLAG_GROUP_SET) && pos_ != INVALID_TILE_POS) {
-      set_intra_block(PIPE_FIX, V_INTRA_UB_MIX_FORWARD_FLAG);
-      set_intra_block(PIPE_FIX, V_INTRA_UB_MIX_FORWARD_FLAG + V_INTRA_BLOCK_AIV_OFFSET);
+      set_intra_block(PIPE_FIX, V_INTRA_GM_MIX_FORWARD_ID);
+      set_intra_block(PIPE_FIX, V_INTRA_GM_MIX_FORWARD_ID + V_INTRA_BLOCK_AIV_OFFSET);
       uint64_t tile_idx = vGetBitRange(tile_loop_, 0, 32);
       if (tile_idx > block_idx + block_num) {
-        wait_intra_block(PIPE_FIX, V_INTRA_UB_MIX_BACKWARD_FLAG);
-        wait_intra_block(PIPE_FIX, V_INTRA_UB_MIX_BACKWARD_FLAG + V_INTRA_BLOCK_AIV_OFFSET);
+        wait_intra_block(PIPE_FIX, V_INTRA_GM_MIX_BACKWARD_ID);
+        wait_intra_block(PIPE_FIX, V_INTRA_GM_MIX_BACKWARD_ID + V_INTRA_BLOCK_AIV_OFFSET);
       }
     }
     while (GroupListSize() > 0 && !HasNext()) {
@@ -656,6 +689,9 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
         if (k == mat.k_loop - 1 && k_part_idx == k_part_loop - 1) {
           unit_flag = 0b11;  // allow reading from L0C
         }
+        if (mat.flags & V_CUBE_FLAG_DIS_UNITFLAG) {
+          unit_flag = 0b00;
+        }
         if ((mat.flags & V_CUBE_FLAG_WITH_BIAS) && init_c) {
           wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID5);
           if (nidx != visit.LastN()) {
@@ -675,16 +711,47 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
       Swap(l1b, n_l1b);
     }
     uint8_t unit_flag = 0b11;
+
     uint64_t src_stride = RoundUp(m_actual, BLOCK_SIZE);
-    if (mat.flags & V_CUBE_FLAG_PINGPONG_STORE) {
+    QuantMode_t type = GetQuantMode<T>();
+    if (mat.flags & V_CUBE_FLAG_STORE_UB) {
+      if (mat.flags & V_CUBE_FLAG_DIS_UNITFLAG) {
+        set_flag(PIPE_M, PIPE_FIX, EVENT_ID0);
+        wait_flag(PIPE_M, PIPE_FIX, EVENT_ID0);
+        unit_flag = 0b00;
+      }
+      uint64_t subtile0, subtile1, dst;
+      vCubeOp::UbInfoDecode(mat.ub_c, dst, subtile0, subtile1);
+      uint64_t tile_num = subtile0 + subtile1;
+      uint64_t aiv_m = CeilDiv(mat.m0, tile_num);
+      uint64_t n_size = RoundUp(n_actual, BLOCK_SIZE);
+      for (uint64_t i = 0; i < tile_num; i++) {
+        uint64_t subblock_id = i & 1;
+        uint64_t aiv_tile_idx = (i >> 1) + subblock_id * subtile0;
+        uint64_t offset = aiv_tile_idx * aiv_m;
+        wait_intra_block(PIPE_FIX, V_INTRA_UB_MIX_BACKWARD_ID + subblock_id * V_INTRA_BLOCK_AIV_OFFSET);
+        if (m_actual > offset) {
+          uint64_t real_aiv_m = min(aiv_m, m_actual - offset);
+          mat.StoreC((__ubuf__ T *)dst, l0c + offset * BLOCK_SIZE, unit_flag, type, real_aiv_m, n_size, mat.n0,
+                     src_stride, subblock_id);
+        }
+        set_intra_block(PIPE_FIX, V_INTRA_UB_MIX_FORWARD_ID + subblock_id * V_INTRA_BLOCK_AIV_OFFSET);
+      }
+      if (mat.flags & V_CUBE_FLAG_DIS_UNITFLAG) {
+        set_flag(PIPE_FIX, PIPE_M, EVENT_ID0);
+        wait_flag(PIPE_FIX, PIPE_M, EVENT_ID0);
+      }
+    } else if (mat.flags & V_CUBE_FLAG_PINGPONG_STORE) {
       uint64_t pingpong_offset = mat.flags & V_PINGPONG_FLAG_STORE ? block_num + block_idx : block_idx;
       mat.flags ^= V_PINGPONG_FLAG_STORE;
-      mat.StoreC(mat.gm_c + mat.m0 * mat.n0 * pingpong_offset, l0c, unit_flag, m_actual, n_actual, mat.n0, src_stride);
+      mat.StoreC((__gm__ T *)mat.gm_c + mat.m0 * mat.n0 * pingpong_offset, l0c, unit_flag, type, m_actual, n_actual,
+                 mat.n0, src_stride);
     } else if (mat.flags & V_CUBE_FLAG_OUT_FP32) {
-      mat.StoreC((__gm__ float *__restrict__)mat.gm_c + mat.GmOffset(cidx, midx, nidx), l0c, unit_flag, m_actual,
-                 n_actual, mat.n_real, src_stride);
+      mat.StoreC((__gm__ float *)mat.gm_c + mat.GmOffset(cidx, midx, nidx), l0c, unit_flag, GetQuantMode<float>(),
+                 m_actual, n_actual, mat.n_real, src_stride);
     } else {
-      mat.StoreC(mat.gm_c + mat.GmOffset(cidx, midx, nidx), l0c, unit_flag, m_actual, n_actual, mat.n_real, src_stride);
+      mat.StoreC((__gm__ T *)mat.gm_c + mat.GmOffset(cidx, midx, nidx), l0c, unit_flag, type, m_actual, n_actual,
+                 mat.n_real, src_stride);
     }
   }
   wait_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID0);
