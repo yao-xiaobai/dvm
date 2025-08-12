@@ -16,7 +16,7 @@
 #define _CCE_KERNEL_
 #include "isa.h"
 
-constexpr uint64_t UB_WORKSPACE_SIZE = 512;
+constexpr uint64_t UB_WORKSPACE_SIZE = 256;
 constexpr uint64_t WORKSPACE = 256ul * 1024ul - UB_WORKSPACE_SIZE;
 
 #define PC_BASE 0
