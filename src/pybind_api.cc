@@ -92,7 +92,7 @@ static std::unordered_map<std::string, ReduceOpType> reduce_map = {
 std::unordered_map<std::string, KernelType> kernel_type_map = {
   {"", kStaticShape},   {"static", kStaticShape},      {"dyn", kDynShape},        {"mix", kStaticMix},
   {"dyn_mix", kDynMix}, {"parallel", kStaticParallel}, {"stages", kStaticStages}, {"eager", kEager},
-  {"hccl", kHccl},      {"comm_pipe", kCommPipe}};
+  {"hccl", kHccl},      {"comm_pipe", kCommPipe},      {"sch", kSchStage}};
 
 template <typename T>
 T &FindVectorInfo(std::vector<T> &infos, NDObject *op) {
@@ -945,6 +945,44 @@ int KernelPy::RankId() { return g_mpc.rank_id; }
 
 int KernelPy::RankSize() { return g_mpc.rank_size; }
 
+py::object KernelPy::AddStage(const std::string &stage_type) {
+  MetaStageType type;
+  if (stage_type == "aiv") {
+    type = kMetaVector;
+  } else if (stage_type == "aic") {
+    type = kMetaCube;
+  } else if (stage_type == "hccl") {
+    type = kMetaHccl;
+  } else {
+    DvmException("invalid stage type");
+    type = kMetaEnd;
+  }
+  auto node = kernel_.AddStage(type);
+  return py::cast(std::make_shared<StageNodePy>(node));
+}
+
+void KernelPy::Schedule() {
+  int err = kernel_.Schedule();
+  if (err) {
+    DvmException("schedule fail");
+  }
+}
+
+void KernelPy::SetMaxThread(const py::object &in_node, int max_thread) {
+  auto node = in_node.cast<StageNodePtr>()->Get();
+  kernel_.SetMaxThread(node, max_thread);
+}
+
+py::object KernelPy::Parallel(const py::args &nodes) {
+  size_t size = nodes.size();
+  std::vector<StageNode *> node_vec(size);
+  for (size_t i = 0; i < size; ++i) {
+    node_vec[i] = py::cast<StageNodePtr>(nodes[i])->Get();
+  }
+  auto out_node = kernel_.Parallel(node_vec.data(), size);
+  return py::cast(std::make_shared<StageNodePy>(out_node));
+}
+
 class DevicePy {
  public:
   static std::string Arch() {
@@ -973,6 +1011,8 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def(py::init<const std::vector<int64_t> &>())
     .def("shape", &ShapeRefPy::GetShape, "get shape")
     .def("update", &ShapeRefPy::Update, "update shape");
+
+  (void)py::class_<StageNodePy, std::shared_ptr<StageNodePy>>(m, "StageNode");
 
   (void)py::class_<KernelPy, std::shared_ptr<KernelPy>>(m, "Kernel")
     .def(py::init<const std::string &, const std::string &, int>())
@@ -1010,6 +1050,10 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("stage_load", &KernelPy::StageLoad, "stage load")
     .def("stage_store", &KernelPy::StageStore, "stage store")
     .def("stage_pad_store", &KernelPy::StagePadStore, "stage store")
+    .def("add_stage", &KernelPy::AddStage, "add stage")
+    .def("set_max_thread", &KernelPy::SetMaxThread, "set max thread")
+    .def("parallel", &KernelPy::Parallel, "parallel nodes")
+    .def("schedule", &KernelPy::Schedule, "schedule nodes")
     .def("reset", &KernelPy::Reset, "reset eager")
     .def("input", &KernelPy::Input, "get ouput array")
     .def("output", &KernelPy::Output, "get ouput array")

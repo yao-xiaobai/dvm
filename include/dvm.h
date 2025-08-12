@@ -89,13 +89,22 @@ enum KernelType {
   kHccl,
   kCommPipe,
   kEager,
+  kSchStage,
   kKernelTypelEnd,
+};
+
+enum MetaStageType {
+  kMetaVector = 0,
+  kMetaCube,
+  kMetaHccl,
+  kMetaEnd,
 };
 
 class NDObject;
 class VKernel;
 class MsProfHelper;
 class Communicator;
+class StageNode;
 
 struct ShapeRef {
   ShapeRef() {}
@@ -221,6 +230,11 @@ class Kernel {
   NDObject *StageLoad(NDObject *stage_store);
   NDObject *StageStore(NDObject *input);
   NDObject *StagePadStore(NDObject *input, int64_t pad_size);
+
+  StageNode *AddStage(MetaStageType meta_type);
+  int Schedule();
+  void SetMaxThread(StageNode *node, size_t max_thread);
+  StageNode *Parallel(StageNode **nodes, size_t node_num);
 
   uint64_t CodeGen();
   // only used for dynamic-shape kernel shape inference

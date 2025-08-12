@@ -215,7 +215,7 @@ class VKernelS : public VectorKernel {
 
   std::vector<NDObject *> build_ops_;
 
- private:
+ protected:
   int broker_num_{-1};
   int last_broker_;
   VKernel *stage_kernel_{nullptr};

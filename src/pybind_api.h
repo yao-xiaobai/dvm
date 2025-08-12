@@ -61,11 +61,21 @@ class ShapeRefPy {
   std::vector<int64_t> shape_;
 };
 
+class StageNodePy {
+ public:
+  explicit StageNodePy(StageNode *node) : node_(node) {}
+  ~StageNodePy() = default;
+  StageNode *Get() const { return node_; }
+ private:
+  StageNode *node_;
+};
+
 class KernelRunner;
 class KernelPy {
  public:
   using NDOpPyPtr = std::shared_ptr<NDObjectPy>;
   using ShapeRefPyPtr = std::shared_ptr<ShapeRefPy>;
+  using StageNodePtr = std::shared_ptr<StageNodePy>;
   friend class ShapeRefPy;
 
   KernelPy(const std::string &ker_type, const std::string &run_type, int dev_id);
@@ -107,6 +117,11 @@ class KernelPy {
   py::object StageLoad(const py::object &store);
   py::object StageStore(const py::object &input);
   py::object StagePadStore(const py::object &input, const py::object &pad_shape);
+
+  py::object AddStage(const std::string &stage_type);
+  void SetMaxThread(const py::object &node, int max_thread);
+  py::object Parallel(const py::args &nodes);
+  void Schedule();
 
   void Reset();
 

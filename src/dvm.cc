@@ -24,6 +24,7 @@
 #include "msprof.h"
 #include "tuning.h"
 #include "comm.h"
+#include "schedule.h"
 
 namespace dvm {
 std::mutex g_rt_kernel_launch_mutex;
@@ -498,6 +499,8 @@ void Kernel::Reset(KernelType type) {
     kernel_ = new CommPipeKernel();
   } else if (type == kHccl) {
     kernel_ = new HcclCommKernel();
+  } else if (type == kSchStage) {
+    kernel_ = new SchKernel();
   } else {
     ASSERT(0);
   }
@@ -1055,6 +1058,44 @@ const char *Kernel::Dump() const {
 const char *Kernel::Das() const {
   std::string &das = kernel_->DisAssemble();
   return das.c_str();
+}
+
+StageNode *Kernel::AddStage(MetaStageType meta_type) {
+  ASSERT(kernel_->KType() == kSchStage);
+  auto kernel = static_cast<SchKernel *>(kernel_);
+  MetaNode *node;
+  if (meta_type == kMetaVector) {
+    node = new VectorNode();
+  } else if (meta_type == kMetaCube) {
+    node = nullptr; // TODO:
+  } else {
+    node = nullptr; // TODO:
+  }
+  kernel->root_.Add(node);
+  kernel->SetCurrent(node);
+  return node;
+}
+
+int Kernel::Schedule() {
+  ASSERT(kernel_->KType() == kSchStage);
+  return static_cast<SchKernel *>(kernel_)->Schedule();
+}
+
+void Kernel::SetMaxThread(StageNode *node, size_t max_thread) {
+  node->SetMaxThread(max_thread);
+}
+
+StageNode *Kernel::Parallel(StageNode **nodes, size_t node_num) {
+  auto parent = nodes[0]->parent_;
+  auto node = new ParallelNode();
+  parent->Replace(nodes[0], node);
+  for (size_t i = 1; i < node_num; ++i) {
+    nodes[i]->parent_->Remove(nodes[i]);
+  }
+  for (size_t i = 0; i < node_num; ++i) {
+    node->Add(nodes[i]);
+  }
+  return node;
 }
 
 void SetDeterministic(bool enable) { g_system.deterministic_ = enable; }
