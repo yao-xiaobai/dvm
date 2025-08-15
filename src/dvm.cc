@@ -926,10 +926,10 @@ int Kernel::Launch(void *workspace, void *stream) {
   return code.Launch(workspace, stream);
 }
 
-int Kernel::MsProfLaunch(const char *op_name, const char *op_fullname, const RelocTable &reloc_table, void **inputs,
+int Kernel::MsprofLaunch(const char *op_name, const char *op_fullname, const RelocTable &reloc_table, void **inputs,
                          void **outputs, void *workspace, void *stream) {
   if (msprof_helper_ == nullptr) {
-    msprof_helper_ = new MsProfHelper();
+    msprof_helper_ = new MsprofHelper();
     auto &info = msprof_helper_->info_;
     info.op_name = op_name;
     info.op_fullname = op_fullname;
@@ -958,12 +958,12 @@ int Kernel::MsProfLaunch(const char *op_name, const char *op_fullname, const Rel
   return Launch(reloc_table, inputs, outputs, workspace, stream);
 }
 
-int Kernel::EagerMsProfLaunch(void *stream) {
+int Kernel::EagerMsprofLaunch(void *stream) {
   auto kernel = static_cast<VKernelE *>(kernel_);
   int kernel_begin, kernel_end;
   const auto &kernels = kernel->GetKernels(kernel_begin, kernel_end);
   for (int i = kernel_begin; i < kernel_end; ++i) {
-    MsProfHelper msprof_helper;
+    MsprofHelper msprof_helper;
     auto &info = msprof_helper.info_;
     auto vector_kernel = reinterpret_cast<VectorKernel *>(kernels[i]);
     info.block_dim = vector_kernel->code_.block_dim_;

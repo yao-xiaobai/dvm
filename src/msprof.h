@@ -18,7 +18,9 @@
 #define _DVM_MSPROF_H_
 
 #include <vector>
-#include <dvm.h>
+#include "dvm.h"
+#include "system.h"
+#include "acl/acl_rt.h"
 #include "experiment/msprof/toolchain/prof_api.h"
 #include "experiment/msprof/toolchain/prof_common.h"
 #include "experiment/msprof/toolchain/prof_data_config.h"
@@ -152,10 +154,10 @@ class ScopedValueGuard {
   T old_value_;
 };
 
-class MsProfHelper {
+class MsprofHelper {
  public:
-  MsProfHelper() = default;
-  ~MsProfHelper() = default;
+  MsprofHelper() = default;
+  ~MsprofHelper() = default;
 
   void InitReportNode();
   void UpdateReportNode(uint32_t block_dim);
@@ -171,6 +173,21 @@ class MsProfHelper {
   void UpdateTensorShape(const size_t index_begin, const size_t index_end, TensorInfoWrapper *tensor_info_wrapper);
 
   ProfNodeAdditionInfo addition_info_;
+};
+
+class TimeProfiler {
+ public:
+  TimeProfiler();
+  ~TimeProfiler();
+  void RecordStart();
+  void RecordEnd();
+  std::tuple<float, float, float> GetResult();
+
+ private:
+  float min_us_;
+  float max_us_;
+  float total_us_;
+  aclrtEvent start_, end_;
 };
 }  // namespace dvm
 #endif  // _DVM_MSPROF_H_
