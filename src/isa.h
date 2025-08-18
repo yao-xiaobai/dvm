@@ -70,6 +70,7 @@ enum vAccInsnID {
 
 enum vSimdInsnID {
   V_COPY = 0,
+  V_COPY_CUBE_TILE,
   V_NOP,
   V_BROADCAST_Y,
   V_BROADCAST_S,
@@ -777,7 +778,7 @@ struct vCopy {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vCopy &op) {
     uint64_t size = 2;
-    pc[0] = vMakeHead(V_COPY, op.xn, size, V_PIPE_SIMD);
+    pc[0] = vMakeHead(id, op.xn, size, V_PIPE_SIMD);
     pc[1] = op.lenburst << 32 | op.xd;
     return size;
   }
@@ -1540,6 +1541,7 @@ struct vStoreAG {
 #define V_CUBE_FLAG_GROUP_K (1ul << 14)
 #define V_CUBE_FLAG_STORE_UB (1ul << 15)
 #define V_CUBE_FLAG_DIS_UNITFLAG (1ul << 16)
+#define V_CUBE_FLAG_STORE_UB_ONCE (1ul << 17)
 #define V_CUBE_FLAG_DTYPE_OFFSET 30  // [30, 31]
 
 #define V_CUBE_SWIZ_VISIT_nZ 0

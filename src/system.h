@@ -89,6 +89,12 @@ enum SocType {
   kSocUnknow,
 };
 
+enum CubeStoreType {
+  kCubeStoreGM = 0,
+  kCubeStoreUB,
+  kCubeStoreUBOnce,
+};
+
 using LaunchFunc = std::function<rtError_t(const void *, uint32_t, void *, uint32_t, rtSmDesc_t *, rtStream_t)>;
 
 class CubeTuner;
@@ -104,6 +110,7 @@ class System {
 
   // hardware config
   AiCoreArch Arch() const { return arch_; }
+  void SetLocalMemSize(uint64_t size) { local_mem_size_ = size; }
   uint64_t LocalMemSize() const { return local_mem_size_; }
   uint64_t UbWorkspaceSize() const { return ub_workspace_size_; }
   uint64_t L2Size() const { return l2_size_; }
@@ -114,8 +121,8 @@ class System {
   }
   uint64_t EventNum() const { return event_num_; }
   SocType SocName() const { return soc_name_; }
-  void SetCcUbSync(bool enable) { enable_cc_ub_sync_ = enable; }
-  bool GetEnableCcUbSync() { return Arch() == kAiCore_C310 && enable_cc_ub_sync_; }
+  void SetCubeStoreType(CubeStoreType type) { cube_store_type_ = type; }
+  CubeStoreType GetCubeStoreType() { return Arch() == kAiCore_C310 ? cube_store_type_ : kCubeStoreGM; }
 
   void *CommStream() {
     if (comm_stream_ == nullptr) {
@@ -146,7 +153,7 @@ class System {
  private:
   void DoInit();
   bool inited_{false};
-  bool enable_cc_ub_sync_{false};
+  CubeStoreType cube_store_type_{kCubeStoreGM};
 
   AiCoreArch arch_;
   uint64_t local_mem_size_;

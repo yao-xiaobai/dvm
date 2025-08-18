@@ -525,7 +525,14 @@ uint64_t NDLoad::Emit(VectorKernel &k) {
   if (auto shard = k.shard_) {
     constexpr int SHARD_M = 1;
     constexpr int SHARD_N = 0;
-    if (flags_ & OBJ_FLAG_LOAD_FROM_CC) {
+    if (flags_ & OBJ_FLAG_LOAD_FROM_CC_ONCE) {
+      *insn_ = vMakeHead(V_LOAD_DUMMY, 0, 1, V_PIPE_LOAD);
+      vCopy op;
+      op.xd = xbuf_;
+      op.xn = g_system.LocalMemSize();
+      op.lenburst = GetBlocks(src_tile_stride_);
+      return vCopy::Encode(insn_ + 1, V_COPY_CUBE_TILE, op) + 1;
+    } else if (flags_ & OBJ_FLAG_LOAD_FROM_CC) {
       vccload op;
       op.xn = xbuf_;
       return vccload::Encode(insn_, vAccInsnID::V_LOAD_CC, op);
