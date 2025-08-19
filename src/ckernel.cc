@@ -80,15 +80,17 @@ uint64_t ShardVector::ShardGen(int npart) {
 
 uint64_t ShardVector::GenRankParallel(uint64_t rank_size, uint64_t rank_stride, uint64_t part_stride, std::vector<ShardBind> &binds) {
   uint64_t core_num = g_system.CoreNum();
-  uint64_t code_offset = code_.HeadSize() + RoundUp(core_num * sizeof(uint64_t), 32ul);
-  auto rank_reserve = RoundUp(ReserveCodeSize(), 32ul);
-  code_.Alloc(code_offset + rank_reserve * rank_size);
+  PCodeEncoder encoder;
+  auto rank_reserve = ReserveCodeSize();
+  encoder.Reset(&code_, Code::kTargetVec, rank_size, rank_reserve * rank_size);
   PrepareTiling();
   auto core_limit = core_num / rank_size;
-  auto code_begin = code_.data_ + code_offset;
-  auto child_size = RoundUp<uint64_t>(DoCodeGen(core_limit, code_begin, rank_reserve) - code_begin, 32ul);
+  auto code_begin = encoder.ProgData();
+  auto child_size = DoCodeGen(core_limit, code_begin, rank_reserve) - code_begin;
   ASSERT(visit_ == nullptr);
-  code_.block_dim_ = CompactBlockDim(core_limit);
+  uint64_t block_dim = CompactBlockDim(core_limit);
+  uint64_t prog_entry = Code::GenEntryV(tile_num_, block_dim, child_size);
+  encoder.AssignAiv(0, block_dim, encoder.Append(prog_entry, block_dim));
   binds.clear();
   binds.reserve(ios_.size() * rank_size);
   for (auto io : ios_) {
@@ -97,11 +99,10 @@ uint64_t ShardVector::GenRankParallel(uint64_t rank_size, uint64_t rank_stride, 
       binds.back().factor *= rank_size;
     }
   }
-  uint64_t *summaries =  reinterpret_cast<uint64_t *>(code_.data_ + code_.HeadSize());
-  uint64_t fork_offset = VKernelP::UpdateSummary(this, code_offset, child_size, summaries);
   for (uint64_t rank_id = 1; rank_id < rank_size; ++rank_id) {
-    memcpy_s(code_.data_ + fork_offset, child_size, code_begin, child_size);
-    uint64_t reloc_offset = (fork_offset - code_offset) / sizeof(uint64_t);
+    auto fork_begin = encoder.ProgData();
+    memcpy_s(fork_begin, child_size, code_begin, child_size);
+    uint64_t reloc_offset = (fork_begin - code_begin) / sizeof(uint64_t);
     for (size_t i = 0; i < ios_.size(); ++i) {
       uint64_t factor, bias;
       if (ios_[i]->CheckFlag(OBJ_FLAG_STAGE_IO)) {
@@ -115,11 +116,9 @@ uint64_t ShardVector::GenRankParallel(uint64_t rank_size, uint64_t rank_stride, 
       auto item_size = ITEM_SIZE[ios_[i]->type_id_];
       binds.emplace_back(&binds[i], binds[i].addr + reloc_offset, factor * item_size, bias * item_size);
     }
-    fork_offset = VKernelP::UpdateSummary(this, fork_offset, child_size, summaries);
+    encoder.AssignAiv(block_dim * rank_id, block_dim, encoder.Append(prog_entry, block_dim));
   }
-  code_.data_size_ = fork_offset;
-  code_.block_dim_ *= rank_size;
-  code_.UpdateVP();
+  encoder.Submit(block_dim * rank_size);
   return 0;
 }
 

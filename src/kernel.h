@@ -98,7 +98,7 @@ class VectorKernel : public VKernel {
   const DimArray &DimSpace() const { return dom_->nd_.dims(); }
 
   uint64_t ReserveCodeSize() const {
-    auto res = objects_.size() * V_INSN_SIZE_MAX;
+    auto res = SIMD_BLOCK_SIZE + objects_.size() * V_INSN_SIZE_MAX;
     if (comm_op_) {
       res += comm_op_->CodeReserve();
     }
@@ -244,8 +244,6 @@ class VKernelP : public VKernel {
   void Append(NDObject *obj) override;
   uint64_t CodeGen() override;
   void Dump(std::ostringstream &oss, const std::string &indent) override;
-
-  static uint64_t UpdateSummary(VectorKernel *k, uint64_t code_offset, uint64_t code_size, uint64_t *&summaries);
 
  protected:
   uint64_t CodeGenVE(VKernelS *kernel, RedVisitCoder *visit, uint8_t *code_begin, uint64_t code_size, uint64_t ws_size);

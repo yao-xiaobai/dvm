@@ -1067,7 +1067,7 @@ StageNode *Kernel::AddStage(MetaStageType meta_type) {
   if (meta_type == kMetaVector) {
     node = new VectorNode();
   } else if (meta_type == kMetaCube) {
-    node = nullptr; // TODO:
+    node = new CubeNode();
   } else {
     node = nullptr; // TODO:
   }

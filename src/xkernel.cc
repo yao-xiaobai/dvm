@@ -863,8 +863,7 @@ class EagerVector : public VectorKernel {
     }
     PrepareTiling();
     auto GetWorkLoad = [](EagerVector *k) -> uint64_t { return k->tile_size_ * k->objects_.size(); };
-    uint64_t child_offset = Code::HeadSize() + RoundUp(core_total * sizeof(uint64_t), 32ul);
-    uint64_t code_reserve = child_offset + RoundUp(ReserveCodeSize(), 32ul);
+    uint64_t code_reserve = 0;
     uint64_t prim_load = GetWorkLoad(this);
     uint64_t total_load = prim_load;
     uint64_t other_loads[EagerVector::kMaxPvNum];
@@ -874,21 +873,21 @@ class EagerVector : public VectorKernel {
       k->PrepareTiling();
       other_loads[i] = GetWorkLoad(k);
       total_load += other_loads[i];
-      code_reserve += RoundUp(k->ReserveCodeSize(), 32ul);
+      code_reserve += k->ReserveCodeSize();
     }
-    code_.Alloc(code_reserve);
-    uint64_t *summaries = reinterpret_cast<uint64_t *>(code_.data_ + Code::HeadSize());
-    uint64_t core_free = core_total;
-    auto GenChild = [this, &core_free, &child_offset, &total_load, &summaries](uint64_t workload, EagerVector *k) {
-      uint64_t core_limit = std::max(core_free * workload / total_load, 1ul);
-      auto code_begin = code_.data_ + child_offset;
+    PCodeEncoder encoder;
+    encoder.Reset(&code_, Code::kTargetVec, other_num + 1, code_reserve);
+    uint64_t block_begin = 0;
+    auto GenChild = [this, &encoder, &block_begin, &core_total, &total_load](uint64_t workload, EagerVector *k) {
+      uint64_t core_limit = std::max((core_total - block_begin) * workload / total_load, 1ul);
+      auto code_begin = encoder.ProgData();
       uint64_t code_size = k->DoCodeGen(core_limit, code_begin, k->ReserveCodeSize()) - code_begin;
       ASSERT(k->visit_ == nullptr);
       uint64_t block_dim = k->CompactBlockDim(core_limit);
       total_load -= workload;
-      core_free -= block_dim;
-      k->code_.block_dim_ = block_dim;
-      child_offset = VKernelP::UpdateSummary(k, child_offset, code_size, summaries);
+      auto prog = encoder.Append(Code::GenEntryV(k->tile_num_, block_dim, code_size), code_size);
+      encoder.AssignAiv(block_begin, block_dim, prog);
+      block_begin += block_dim;
     };
     GenChild(prim_load, this);
     for (int i = 0; i < other_num; ++i) {
@@ -896,9 +895,7 @@ class EagerVector : public VectorKernel {
       GenChild(other_loads[i], k);
       code_.Combine(k->code_, 0);
     }
-    code_.data_size_ = child_offset;
-    code_.block_dim_ = core_total - core_free;
-    code_.UpdateVP();
+    encoder.Submit(block_begin);
     return 0;
   }
 

@@ -107,7 +107,6 @@ void wait_flag(int, int, int) {}
 #define ffts_cross_core_sync CCE_CALL(ffts_cross_core_sync)
 #define wait_flag_dev CCE_CALL(wait_flag_dev)
 
-#define copy_gm_to_ubuf CCE_CALL(copy_gm_to_ubuf)
 #define copy_ubuf_to_ubuf CCE_CALL(copy_ubuf_to_ubuf)
 #define copy_ubuf_to_gm CCE_CALL(copy_ubuf_to_gm)
 #define copy_ubuf_to_gm_align_b8 CCE_CALL(copy_ubuf_to_gm_align_b8)
@@ -190,7 +189,7 @@ void wait_flag(int, int, int) {}
 #define half int16_t
 #define bfloat16_t int32_t
 #define VMAIN_OFFSET  0
-#define VA_BCODE_BASE_UB  g_bytecode_ub
+#define VA_BCODE_BASE_UB  (g_ubuf_mem + PC_BASE)
 #define get_pc()  VMAIN_OFFSET
 #define min(x,y) (x > y ? y : x)
 #define max(x,y) (x < y ? y : x)
@@ -201,7 +200,7 @@ uint64_t block_num{0};
 uint64_t g_subblockid{0};
 bool g_cube_core{false};
 void *g_bytecode{nullptr};
-void *g_bytecode_ub{nullptr};
+uint8_t *g_ubuf_mem{nullptr};
 LaunchFunc g_origin_launch;
 
 struct FuncEntry {
@@ -226,6 +225,9 @@ uint8_t *GetFunc(uint64_t id, uint8_t *base_addr) {
   return nullptr;
 }
 
+uint64_t get_imm(uint64_t imm) { return reinterpret_cast<uint64_t>(g_ubuf_mem) + imm; }
+void copy_gm_to_ubuf(void *dst, void *src, uint8_t sid, uint16_t nBurst, uint16_t lenBurst, uint16_t srcStride, uint16_t dstStride);
+
 struct FuncRegister {
   FuncRegister(const uint64_t **offsets, int op_id, const char *name, void *func) {
     g_functable.emplace_back(FuncEntry{offsets, op_id, name, func});
@@ -235,6 +237,15 @@ struct FuncRegister {
 
 #include "vm_aiv.cce"
 #include "vm_aic.cce"
+
+void copy_gm_to_ubuf(void *dst, void *src, uint8_t sid, uint16_t nBurst, uint16_t lenBurst, uint16_t srcStride, uint16_t dstStride) {
+  if (dst == reinterpret_cast<void *>(PC_BASE)) {
+    uint64_t size = nBurst * lenBurst * 32;
+    memcpy_s(g_ubuf_mem + PC_BASE, size, src, size);
+  }
+  std::cout << "copy_gm_to_ubuf(" << dst << ", " << src << ", " << sid << ", " << nBurst << ", " << lenBurst << ", "
+            << srcStride << ", " << dstStride << ")" << std::endl;
+}
 } // end namespace
 
 rtError_t DryLaunch(const void *stub, uint32_t block, void *args, uint32_t size, rtSmDesc_t *sm, rtStream_t stm) {
@@ -243,15 +254,9 @@ rtError_t DryLaunch(const void *stub, uint32_t block, void *args, uint32_t size,
   uint64_t ffts_addr = *(reinterpret_cast<uint64_t*>(g_bytecode));
   uint64_t entry = *(reinterpret_cast<uint64_t*>(g_bytecode) + 1);
   if (!g_cube_core) {
-    g_bytecode_ub = std::malloc(size);
-    uint64_t head_size = sizeof(uint64_t) * 2;
-    if (entry & V_ENTRY_FLAG_CUBE_MIX) {
-      head_size += sizeof(vCubeOp);
-    }
-    auto sz = size - head_size;
-    memcpy_s(g_bytecode_ub, sz, static_cast<uint8_t *>(g_bytecode) + head_size, sz);
+    g_ubuf_mem = reinterpret_cast<uint8_t *>(std::malloc(size + PC_BASE));
     dvm_mix_aiv(ffts_addr, entry);
-    std::free(g_bytecode_ub);
+    std::free(g_ubuf_mem);
   } else {
     dvm_mix_aic(ffts_addr, entry);
   }

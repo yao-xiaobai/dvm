@@ -33,7 +33,6 @@ enum NodeType : int {
 struct CodeInfo {
   static constexpr uint32_t kFlagAiv = 0x1u;
   static constexpr uint32_t kFlagAic = 0x2u;
-  static constexpr uint32_t kFlagMix = 0x4u;
 
   uint32_t flags;
   uint32_t prog_num;
@@ -46,10 +45,39 @@ struct CodeInfo {
   }
 };
 
-struct CodeOut {
-  Code *code{nullptr};
-  uint64_t *prog_table;
-  uint8_t *prog_code;
+class StageEncoder : public PCodeEncoder {
+ public:
+  void Reset(Code *code, const CodeInfo &info);
+  uint64_t *Append(uint64_t entry, uint64_t code_size) {
+    if (prog_entry_) {
+      return PCodeEncoder::Append(entry, code_size);
+    }
+    code_->UpdateHead(entry);
+    prog_data_ += code_size;
+    return nullptr;
+  }
+  void AssignAic(uint64_t block_num, uint64_t *prog) {
+    if (prog) {
+      PCodeEncoder::AssignAic(aic_block_begin_, block_num, prog);
+    }
+    aic_block_begin_ += block_num;
+  }
+  void AssignAiv(uint64_t block_num, uint64_t *prog) {
+    if (prog) {
+      PCodeEncoder::AssignAiv(aiv_block_begin_, block_num, prog);
+    }
+    aiv_block_begin_ += block_num;
+  }
+  void Submit() {
+    uint64_t block_num =
+      code_->target_ == Code::kTargetVec ? aiv_block_begin_ : std::max(aic_block_begin_, (aiv_block_begin_ + 1) / 2);
+    PCodeEncoder::Submit(block_num);
+  }
+  Code *CurCode() const { return code_; }
+
+ protected:
+  uint64_t aic_block_begin_{0};
+  uint64_t aiv_block_begin_{0};
 };
 
 class StageNode {
@@ -103,11 +131,79 @@ class VectorNode : public MetaNode {
   class _Kernel : public VKernelD {
    public:
     void DoNorm() { broker_succ_ = NormBuild(); }
-    int StageCodeGen(CodeOut &out);
+    int StageCodeGen(StageEncoder &encoder);
     size_t max_thread_{0};
     bool broker_succ_{false};
   };
   _Kernel kernel_;
+};
+
+class CubeGen {
+ public:
+  CubeGen() = default;
+  ~CubeGen() {
+    delete cube_->lhs_;
+    delete cube_->rhs_;
+    delete cube_->output_;
+    delete cube_->bias_;
+    if (cube_->GetObjectType() == kGmmOp) {
+      delete static_cast<GmmOp *>(cube_)->group_list_;
+    }
+    delete cube_;
+  }
+  void Append(NDObject *obj) {
+    if (obj->IsCube()) {
+      cube_ = static_cast<CubeOp *>(obj);
+    } else if (obj->IsStore()) {
+      ASSERT(obj->lhs_ == cube_);
+      cube_->output_ = static_cast<NDAccess *>(obj);
+    }
+  }
+  void Normalize() {
+    std::vector<NDObject *> run_ops;
+    cube_->lhs_->Normalize(run_ops);
+    cube_->rhs_->Normalize(run_ops);
+    cube_->NormalizeCube();
+    cube_->output_->Normalize(run_ops);
+  }
+
+  void SetTuner(CubeTuner *tuner) { tuner_ = tuner; }
+  void SetMaxBlock(uint64_t max_block) { max_block_ = max_block; }
+
+  void CodeGen(uint8_t *code_ptr) {
+    auto code = reinterpret_cast<vCubeOp *>(code_ptr);
+    cube_->CodeGen(code, tuner_);
+    if (max_block_) {
+      cube_->block_dim_ = cube_->core_loop_ < max_block_ ? cube_->core_loop_ : max_block_;
+    }
+    static_cast<NDAccess *>(cube_->lhs_)->addr_.Update(&code->gm_a);
+    static_cast<NDAccess *>(cube_->rhs_)->addr_.Update(&code->gm_b);
+    if (code->flags & V_CUBE_FLAG_WITH_BIAS) {
+      static_cast<NDAccess *>(cube_->bias_)->addr_.Update(&code->gm_bias);
+    }
+    if (code->flags & V_CUBE_FLAG_GROUPED_LIST) {
+      static_cast<NDAccess *>(static_cast<GmmOp *>(cube_)->group_list_)->addr_.Update(&code->gm_group_list);
+    }
+    cube_->output_->addr_.Update(&code->gm_c);
+  }
+  uint64_t BlockDim() const { return cube_->block_dim_; }
+  uint64_t CodeSize() const { return sizeof(vCubeOp); }
+
+  void Dump(std::ostringstream &oss, const std::string &indent) {
+    oss << indent << "Cube() {}";
+  }
+
+  CubeOp *cube_{nullptr};
+  CubeTuner *tuner_{nullptr};
+  uint64_t max_block_{0};
+};
+
+class CubeNode : public MetaNode {
+ public:
+  CubeNode() : MetaNode(kNodeCube) {}
+  void AppendOp(NDObject *obj) override;
+  void SetMaxThread(size_t max_thread) override;
+  CubeGen gen_;
 };
 
 class CodeNode : public StageNode {

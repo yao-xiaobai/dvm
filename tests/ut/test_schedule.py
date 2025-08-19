@@ -39,3 +39,48 @@ def test_vector_parallel():
     t.parallel(n1, n2)
     t.schedule()
     assert(t.run_check())
+
+def _matmul_expect(a, b, trans_a=False, trans_b=False):
+    out_type = a.dtype
+    if trans_a:
+        a = a.T
+    if trans_b:
+        b = b.T
+    return np.matmul(a.astype(np.float32), b.astype(np.float32)).astype(out_type)
+
+def test_cube_parallel():
+    t = Tester("sch")
+    w = np.random.normal(0, 0.1, [512, 1024]).astype(np.float16)
+    n1 = t.add_stage("aic")
+    a = np.random.normal(0, 0.1, [256, 512]).astype(np.float16)
+    x0 = t.matmul(t.load(a), t.load(w), False, False)
+    t.store_expect(x0, _matmul_expect(a, w), 2e-3)
+
+    n2 = t.add_stage("aic")
+    b = np.random.normal(0, 0.1, [768, 512]).astype(np.float16)
+    y0 = t.matmul(t.load(b), t.load(w), False, False)
+    t.store_expect(y0, _matmul_expect(b, w), 2e-3)
+
+    t.set_max_thread(n1, 10) 
+    t.set_max_thread(n2, 10) 
+    t.parallel(n1, n2)
+    t.schedule()
+    assert(t.run_check())
+
+def test_cube_vector_parallel():
+    t = Tester("sch")
+    n1 = t.add_stage("aic")
+    a = np.random.normal(0, 0.1, [1024, 512]).astype(np.float16)
+    b = np.random.normal(0, 0.1, [512, 1024]).astype(np.float16)
+    x0 = t.matmul(t.load(a), t.load(b), False, False)
+    t.store_expect(x0, _matmul_expect(a, b), 2e-3)
+
+    n2 = t.add_stage("aiv")
+    c = np.random.normal(0, 0.1, [1024, 2048]).astype(np.float32)
+    y0 = t.load(c)
+    y1 = t.binary("Mul", y0, 0.5)
+    t.store_expect(y1, c * 0.5)
+
+    t.parallel(n1, n2)
+    t.schedule()
+    assert(t.run_check())

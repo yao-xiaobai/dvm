@@ -868,8 +868,8 @@ class DisAssembler {
       } else {
         DasVecEx(entry, bcode, bcode_size, "");
       }
-    } else if (ktype == V_ENTRY_TYPE_VP) {
-      DasParallel(entry, bcode, bcode_size, "");
+    } else if (ktype == V_ENTRY_TYPE_P) {
+      DasParallel(entry, bcode, bcode_size, code->target_, "");
     } else if (ktype == V_ENTRY_TYPE_C) {
       DasCube(entry, bcode, bcode_size, "");
     } else {
@@ -919,8 +919,7 @@ class DisAssembler {
   void DasVec(uint64_t entry, uint8_t *bcode, uint64_t bcode_size, const std::string &indent) {
     auto tile_body = vGetBitRange(entry, V_ENTRY_V_TILE_BODY_OFFSET, V_ENTRY_V_TILE_BODY_BITS);
     auto tile_tail = vGetBitRange(entry, V_ENTRY_V_TILE_TAIL_OFFSET, V_ENTRY_V_TILE_TAIL_BITS);
-    auto block_num = vGetBitRange(entry, V_ENTRY_V_BLOCK_NUM_OFFSET, V_ENTRY_V_BLOCK_NUM_BITS);
-    oss << indent << "aiv(tile_num=" << tile_body << 'x' << block_num << '-' << tile_tail;
+    oss << indent << "aiv(body_tile=" << tile_body << ", tail_tile_diff=" << tile_tail;
     oss << ") {" << std::endl;
     DasVecBody(bcode, bcode_size, indent + "  ");
     oss << indent << "}";
@@ -1014,47 +1013,48 @@ class DisAssembler {
     oss << indent << "}";
   }
 
-  void DasParallel(uint64_t entry, uint8_t *bcode, uint64_t bcode_size, const std::string &indent) {
-    struct Summary {
-      explicit Summary(uint8_t *code = nullptr) : bcode(code) {}
-      uint64_t block_start;
-      uint64_t block_end;
-      uint64_t block_step;
-      uint64_t block_tail;
-      uint8_t *bcode;
-      uint64_t code_size;
-    };
-    std::vector<Summary> summays;
-    Summary *current = nullptr;
-    uint64_t *summaries = reinterpret_cast<uint64_t *>(bcode);
-    auto block_dim = vGetBitRange(entry, V_ENTRY_VP_BLOCK_SUM_OFFSET, V_ENTRY_VP_BLOCK_SUM_BITS);
-    for (uint64_t i = 0; i < block_dim; ++i) {
-      uint64_t sum_data = *summaries++;
-      uint64_t start_idx = sum_data & 0xffffful;
-      uint64_t tile_loops = (sum_data >> 20) & 0xffffful;
-      uint64_t offset = ((sum_data >> 49) & 0x1fful) * 32;
-      uint64_t tail_flag = (sum_data >> 40) & 0x1ul;
-      auto vec_code = bcode + offset;
-      if (current == nullptr || current->bcode != vec_code) {
-        summays.emplace_back(vec_code);
-        current = &(summays.back());
-        current->block_start = i;
-        current->block_step = tile_loops;
-        current->bcode = vec_code;
-        current->code_size = (sum_data >> 58) * 32;
+  void DasParallel(uint64_t entry, uint8_t *bcode, uint64_t bcode_size, int target, const std::string &indent) {
+    auto get_programs = [bcode](uint64_t core_num, uint64_t lookup) -> std::vector<vProgEntry> {
+      std::vector<vProgEntry> programs;
+      uint64_t last_offset = 0;
+      for (uint64_t i = 0; i < core_num; ++i) {
+        uint64_t prog_offset = *(bcode + lookup + i);
+        if (prog_offset != V_ENTRY_P_LKUP_INVALID && prog_offset != last_offset) {
+          ASSERT(programs.empty() || i == programs.back().b_begin + programs.back().b_num);
+          auto &data = programs.emplace_back();
+          vProgEntry::Decode(reinterpret_cast<uint64_t *>(bcode) + prog_offset, data);
+          last_offset = prog_offset;
+        }
       }
-      if (tail_flag) {
-        current->block_end = i;
-        current->block_tail = start_idx + tile_loops;
+      return programs;
+    };
+    oss << indent << "parallel() {" << std::endl;
+    auto child_indent = indent + "  ";
+    if (target != Code::kTargetVec) {
+      auto lookup = (entry >> V_ENTRY_P_AIC_LKUP_OFFSET) & V_ENTRY_P_LKUP_MASK;
+      auto programs = get_programs(g_system.CoreNum(kCube), lookup);
+      for (auto &prog : programs) {
+        oss << child_indent << "// block_range=[" << prog.b_begin << ", " << prog.b_begin + prog.b_num << ")" << std::endl;
+        uint64_t prog_size = vGetBitRange(prog.entry, V_ENTRY_CODE_SIZE_OFFSET, V_ENTRY_CODE_SIZE_BITS) * sizeof(uint64_t);
+        DasCube(prog.entry, bcode + prog.offset, prog_size, child_indent);
+        oss << std::endl;
       }
     }
-    oss << indent << "parallel(block_num=" << block_dim << ") {" << std::endl;
-    for (uint64_t i = 0; i < summays.size(); ++i) {
-      auto &summary = summays[i];
-      oss << " kernel_" << i << "(block_range=[" << summary.block_start << ", " << summary.block_end
-          << "], block_step=" << summary.block_step << ", block_tail=" << summary.block_tail << ") {" << std::endl;
-      DasVecBody(summary.bcode, summary.code_size, indent + "  ");
-      oss << indent << " }" << std::endl;
+    if (target != Code::kTargetCube) {
+      auto lookup = (entry >> V_ENTRY_P_AIV_LKUP_OFFSET) & V_ENTRY_P_LKUP_MASK;
+      auto programs = get_programs(g_system.CoreNum(kVector), lookup);
+      for (auto &prog : programs) {
+        oss << child_indent << "// block_range=[" << prog.b_begin << ", " << prog.b_begin + prog.b_num << ")" << std::endl;
+        uint64_t prog_size = vGetBitRange(prog.entry, V_ENTRY_CODE_SIZE_OFFSET, V_ENTRY_CODE_SIZE_BITS) * sizeof(uint64_t);
+        uint64_t ktype = prog.entry & V_ENTRY_MASK_TYPE;
+        if (ktype == V_ENTRY_TYPE_V) {
+          DasVec(prog.entry, bcode + prog.offset, prog_size, child_indent);
+        } else {
+          ASSERT(ktype == V_ENTRY_TYPE_VE);
+          DasVecEx(prog.entry, bcode + prog.offset, prog_size, child_indent); // TODO: mix visit
+        }
+        oss << std::endl;
+      }
     }
     oss << indent << "}";
   }
@@ -1076,14 +1076,13 @@ class DisAssembler {
         } else {
           DasVecEx(entry, bcode, stage_size, indent + "  ");
         }
-      } else if (ktype == V_ENTRY_TYPE_VP) {
-        DasParallel(entry, bcode, stage_size, indent + "  ");
+      } else if (ktype == V_ENTRY_TYPE_P) {
+        DasParallel(entry, bcode, stage_size, Code::kTargetVec, indent + "  ");
       } else {
         ASSERT(ktype == V_ENTRY_TYPE_C);
         DasCube(entry, bcode, stage_size, indent + "  ");
       }
       oss << std::endl;
-      if ((entry & V_ENTRY_FLAG_NEXT_STAGE) == 0) break;
       bcode += stage_size;
       entry = *reinterpret_cast<uint64_t *>(bcode);
       bcode += sizeof(uint64_t);
@@ -1228,4 +1227,37 @@ int Code::LaunchWrap(void *workspace, void *stream) { return DoLaunch(workspace,
 void Code::CombineWrap(Code *code, uint64_t ws_base) {}
 bool Code::DasWrap(std::ostringstream &oss) { return true; }
 
+void PCodeEncoder::Reset(Code *code, int target, int max_prog_num, uint64_t code_reserve) {
+  uint64_t reserve_size = Code::HeadSize() + g_system.CoreNum(kCube) * 3 +
+                          vProgEntry::CODE_SIZE * sizeof(uint64_t) * max_prog_num + code_reserve;
+  code->Alloc(reserve_size);
+  code->target_ = target;
+  code_ = code;
+  aic_lookup_ = nullptr;
+  aiv_lookup_ = nullptr;
+  prog_entry_ = nullptr;
+  auto code_body = code->data_ + Code::HeadSize();
+  prog_data_ = code_body;
+  uint64_t head_data = 0;
+  if (target != Code::kTargetVec) {
+    aic_lookup_ = prog_data_;
+    prog_data_ += g_system.CoreNum(kCube);
+    head_data |= (aic_lookup_ - code_body) << V_ENTRY_P_AIC_LKUP_OFFSET;
+  }
+  if (target != Code::kTargetCube) {
+    aiv_lookup_ = prog_data_;
+    prog_data_ += g_system.CoreNum(kVector);
+    head_data |= (aiv_lookup_ - code_body) << V_ENTRY_P_AIV_LKUP_OFFSET;
+  }
+  constexpr uint64_t align_size = 8;
+  if (uint64_t unalign = uint64_t(prog_data_ - code_body) & (align_size - 1); unalign > 0) {
+    prog_data_ += align_size - unalign;
+  }
+  prog_entry_ = reinterpret_cast<uint64_t *>(prog_data_);
+  for (uint64_t *lookup = reinterpret_cast<uint64_t *>(code_body); lookup < prog_entry_; ++lookup) {
+    *lookup = std::numeric_limits<uint64_t>::max();
+  }
+  prog_data_ += vProgEntry::CODE_SIZE * sizeof(uint64_t) * max_prog_num;
+  code->UpdateHead(Code::GenEntry(head_data, V_ENTRY_TYPE_P, prog_data_ - code_body));
+}
 }  // namespace dvm

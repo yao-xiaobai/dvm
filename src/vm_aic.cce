@@ -54,7 +54,7 @@ struct QuantPRE<bfloat16_t> {
 template <typename T>
 class MatMul {
  public:
-  __aicore__ MatMul(__gm__ vCubeOp *__restrict__ op) {
+  __aicore__ MatMul(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx) {
     gm_a = reinterpret_cast<__gm__ T *>(op->gm_a) + op->offset_a;
     gm_b = reinterpret_cast<__gm__ T *>(op->gm_b) + op->offset_b;
     gm_c = reinterpret_cast<__gm__ T *>(op->gm_c);
@@ -76,7 +76,7 @@ class MatMul {
     m_loop = op->m_loop;
     n_loop = op->n_loop;
     k_loop = op->k_loop;
-    shuffle_k = block_idx % k_loop;
+    shuffle_k = blockidx % k_loop;
     k_actual = (shuffle_k == k_loop - 1) ? (k_real - shuffle_k * k0) : k0;
   }
 
@@ -452,20 +452,21 @@ template <typename M>
 class TileVisitor {
  public:
   static constexpr uint64_t INVALID_TILE_POS = uint64_t(-1);
-  __aicore__ TileVisitor(__gm__ vCubeOp *__restrict__ op, uint64_t tile_num, M &m) {
+  __aicore__ TileVisitor(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx, uint64_t blocknum, uint64_t tile_num, M &m) {
     swizzle_ = op->swizzle;
-    gm_msg_ = reinterpret_cast<__gm__ vMixGroupMsg *>(op->gm_pos + sizeof(vMixGroupMsg) * block_idx);
+    gm_msg_ = reinterpret_cast<__gm__ vMixGroupMsg *>(op->gm_pos + sizeof(vMixGroupMsg) * blockidx);
     pos_last_ = pos_ = INVALID_TILE_POS;
     if (m.flags & V_CUBE_FLAG_GROUPED_LIST) {
       group_info_ = op->group_list_size << V_GMM_G_SIZE_OFFSET;
       gm_group_list_ = reinterpret_cast<__gm__ int64_t *>(op->gm_group_list);
-      tile_loop_ = block_idx;
+      tile_loop_ = blockidx;
       UpdateGmm<true>(m);
     } else {
       group_info_ = 0;
-      tile_loop_ = tile_num << 32 | block_idx;
+      tile_loop_ = tile_num << 32 | blockidx;
     }
     UpdateNext(m);
+    vblock_ = blockidx | blocknum << 48;
   }
 
   template <bool init>
@@ -491,7 +492,7 @@ class TileVisitor {
     if (m.flags & V_CUBE_FLAG_GROUP_K) {
       m.k_real = stride;
       m.k_loop = CeilDiv(m.k_real, m.k0);
-      m.shuffle_k = block_idx % m.k_loop;
+      m.shuffle_k = vBlockIdx() % m.k_loop;
       m.k_actual = (m.shuffle_k == m.k_loop - 1) ? (m.k_real - m.shuffle_k * m.k0) : m.k0;
     } else {
       m.m_real = stride;
@@ -515,7 +516,7 @@ class TileVisitor {
       wait_flag(PIPE_S, PIPE_FIX, EVENT_ID0);
       ffts_cross_core_sync(PIPE_FIX, vFftsSyncConfig(2, 0));
       uint64_t tile_idx = vGetBitRange(tile_loop_, 0, 32);
-      if (tile_idx > block_idx + block_num) {
+      if (tile_idx > vBlockIdx() + vBlockNum()) {
         wait_flag_dev(1);
       }
     }
@@ -528,7 +529,7 @@ class TileVisitor {
     }
     pos_last_ = pos_;
     pos_ = pos_next_;
-    tile_loop_ += block_num;
+    tile_loop_ += vBlockNum();
     UpdateNext(m);
     return true;
   }
@@ -568,6 +569,9 @@ class TileVisitor {
     return vGetBitRange(group_info_, V_GMM_LAST_OFFSET, V_GMM_LAST_BIT);
   }
 
+  __force_inline__ __aicore__ uint64_t vBlockIdx() const { return vblock_ & 0xfffful; }
+  __force_inline__ __aicore__ uint64_t vBlockNum() const { return vblock_ >> 48; }
+  
   uint64_t pos_;
   uint64_t pos_next_;
   uint64_t pos_last_;
@@ -576,15 +580,16 @@ class TileVisitor {
   __gm__ vMixGroupMsg *gm_msg_;
   __gm__ int64_t *__restrict__ gm_group_list_;
   uint64_t group_info_;
+  uint64_t vblock_;
 };
 
 template <typename T>
-__aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end) {
+__aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx, uint64_t blocknum, uint64_t tile_end) {
   set_padding((uint64_t)0);
   uint64_t config = 0x1;
   set_nd_para(config);
-  MatMul<T> mat(op);
-  TileVisitor<MatMul<T>> visit(op, tile_end, mat);
+  MatMul<T> mat(op, blockidx);
+  TileVisitor<MatMul<T>> visit(op, blockidx, blocknum, tile_end, mat);
   if (mat.flags & V_CUBE_FLAG_ATOMIC_ADD) {
     set_atomic_add();
     set_atomic_f32();
@@ -734,7 +739,9 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t tile_end
     }
     uint8_t unit_flag = 0b11;
     if (mat.flags & V_CUBE_FLAG_PINGPONG_STORE) {
-      uint64_t pingpong_offset = mat.flags & V_PINGPONG_FLAG_STORE ? block_num + block_idx : block_idx;
+      uint64_t blockidx = visit.vBlockIdx();
+      uint64_t blocknum = visit.vBlockNum();
+      uint64_t pingpong_offset = mat.flags & V_PINGPONG_FLAG_STORE ? blocknum + blockidx : blockidx;
       mat.flags ^= V_PINGPONG_FLAG_STORE;
       mat.StoreC_PingPong(mat.gm_c, l0c, unit_flag, m_actual, n_actual, pingpong_offset);
     } else if (mat.flags & V_CUBE_FLAG_OUT_FP32) {
@@ -760,6 +767,20 @@ extern "C"  __global__ __aicore__ void dvm_mix_aic(uint64_t ffts_addr, uint64_t 
     ffts_addr = *ext_addr;
     body_addr = ext_addr + 2;
   }
+  uint64_t blockidx = block_idx;
+  uint64_t blocknum = block_num;
+  if ((entry & V_ENTRY_MASK_TYPE) == V_ENTRY_TYPE_P) {
+    uint64_t lookup_offset = (entry >> V_ENTRY_P_AIC_LKUP_OFFSET) & V_ENTRY_P_LKUP_MASK;
+    uint8_t prog_offset = *(reinterpret_cast<__gm__ uint8_t *>(body_addr) + lookup_offset + blockidx);
+    if (prog_offset != V_ENTRY_P_LKUP_INVALID) {
+      vProgEntry prog;
+      vProgEntry::Decode(body_addr + prog_offset, prog);
+      entry = prog.entry;
+      blockidx -= prog.b_begin;
+      blocknum = prog.b_num;
+      body_addr += (prog.offset >> 3);
+    }
+  }
   if (entry & V_ENTRY_FLAG_CUBE_MIX) {
     set_ffts_base_addr(ffts_addr);
     __gm__ vCubeOp *__restrict__ op = reinterpret_cast<__gm__ vCubeOp*>(body_addr);
@@ -768,9 +789,9 @@ extern "C"  __global__ __aicore__ void dvm_mix_aic(uint64_t ffts_addr, uint64_t 
     // Clear backsync area
     if (flags & V_CUBE_FLAG_PEER_STORE) {
       __gm__ int32_t *peer_mem =
-        (__gm__ int32_t *)((__gm__ uint8_t *)op->gm_c + PEERMEM_ATOMIC_OFFSET + block_idx * CACHE_LINE_SIZE);
+        (__gm__ int32_t *)((__gm__ uint8_t *)op->gm_c + PEERMEM_ATOMIC_OFFSET + blockidx * CACHE_LINE_SIZE);
       __gm__ int32_t *peer_mem2 = (__gm__ int32_t *)((__gm__ uint8_t *)op->gm_c + PEERMEM_ATOMIC_OFFSET +
-                                                     (block_idx + block_num) * CACHE_LINE_SIZE);
+                                                     (blockidx + blocknum) * CACHE_LINE_SIZE);
       *peer_mem = 0;
       dcci(peer_mem, 0);
       *peer_mem2 = 0;
@@ -778,13 +799,13 @@ extern "C"  __global__ __aicore__ void dvm_mix_aic(uint64_t ffts_addr, uint64_t 
       set_flag(PIPE_S, PIPE_FIX, EVENT_ID0);
       wait_flag(PIPE_S, PIPE_FIX, EVENT_ID0);
     }
-    if (block_idx < tile_num) {
+    if (blockidx < tile_num) {
       switch (flags >> V_CUBE_FLAG_DTYPE_OFFSET) {
         case vCubeOp::FP16:
-          CutMKN<half>(op, tile_num);
+          CutMKN<half>(op, blockidx, blocknum, tile_num);
           break;
         case vCubeOp::BF16:
-          CutMKN<bfloat16_t>(op, tile_num);
+          CutMKN<bfloat16_t>(op, blockidx, blocknum, tile_num);
           break;
         default: break;
       }

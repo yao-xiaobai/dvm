@@ -19,7 +19,8 @@
 constexpr uint64_t UB_WORKSPACE_SIZE = 256;
 constexpr uint64_t WORKSPACE = 256ul * 1024ul - UB_WORKSPACE_SIZE;
 
-#define PC_BASE 0
+#define VREG_TABLE_BASE 0
+#define PC_BASE 32
 
 #define MASK_32 0xfffffffful
 #define INVALID_INT  uint64_t(-1)
@@ -47,12 +48,23 @@ constexpr uint64_t WORKSPACE = 256ul * 1024ul - UB_WORKSPACE_SIZE;
 #define IsEndTile(tile)       ((tile) & (1ul << V_TILE_END_FLAG_OFFSET))
 #define IsSkipTile(tile)      ((tile) & (1ul << V_TILE_SKIP_FLAG_OFFSET))
 
+struct vRegTable {
+  uint32_t blockidx;
+  uint32_t blocknum;
+  uint64_t reserved[3];
+};
+
+__aicore_inline__ void vBlockInit(uint64_t blockidx, uint64_t blocknum) {
+  auto reg = (__ubuf__ uint64_t *)get_imm(VREG_TABLE_BASE);
+  *reg = blocknum << 32 | blockidx;
+}
+
 __aicore_inline__ uint64_t vBlockIdx() {
-  return get_subblockdim() * block_idx + get_subblockid();
+  return reinterpret_cast<__ubuf__ const vRegTable *>(VREG_TABLE_BASE)->blockidx;
 }
 
 __aicore_inline__ uint64_t vBlockNum() {
-  return get_subblockdim() * block_num;
+  return reinterpret_cast<__ubuf__ const vRegTable *>(VREG_TABLE_BASE)->blocknum;
 }
 
 __aicore_inline__ uint64_t GetBlock(uint64_t stride, uint64_t type_size) {
@@ -1602,24 +1614,36 @@ extern "C" __global__ __aicore__ void dvm_mix_aiv(uint64_t ffts_addr, uint64_t e
     ffts_addr = *ext_addr;
     body_addr = reinterpret_cast<__gm__ uint8_t*>(ext_addr + 2);
   }
+  uint64_t blockidx = get_subblockdim() * block_idx + get_subblockid();
+  uint64_t blocknum = get_subblockdim() * block_num;
+  uint64_t ktype = entry & V_ENTRY_MASK_TYPE;
+  if (ktype == V_ENTRY_TYPE_P) {
+    uint64_t lookup_offset = (entry >> V_ENTRY_P_AIV_LKUP_OFFSET) & V_ENTRY_P_LKUP_MASK;
+    uint8_t prog_offset = *(body_addr + lookup_offset + blockidx);
+    if (prog_offset != V_ENTRY_P_LKUP_INVALID) {
+      vProgEntry prog;
+      vProgEntry::Decode(reinterpret_cast<bcodeptr_t>(body_addr) + prog_offset, prog);
+      entry = prog.entry;
+      ktype = entry & V_ENTRY_MASK_TYPE;
+      blockidx -= prog.b_begin;
+      blocknum = prog.b_num;
+      body_addr += prog.offset;
+    }
+  }
   set_atomic_none();
   uint8_t* main_addr = (uint8_t*)(VA_VMAIN_BASE);
   uint64_t tile = 0;
   uint64_t code_size = vGetBitRange(entry, V_ENTRY_CODE_SIZE_OFFSET, V_ENTRY_CODE_SIZE_BITS);
-  uint64_t ktype = entry & V_ENTRY_MASK_TYPE;
   if (ktype == V_ENTRY_TYPE_V) {
-    uint64_t num = vGetBitRange(entry, V_ENTRY_V_BLOCK_NUM_OFFSET, V_ENTRY_V_BLOCK_NUM_BITS);
-    uint64_t idx = vBlockIdx();
-    if (idx < num) {
-      copy_gm_to_ubuf(reinterpret_cast<__ubuf__ void*>(PC_BASE), body_addr, 0, 1, (code_size + 3) >> 2, 0, 0);
-      uint64_t count = vGetBitRange(entry, V_ENTRY_V_TILE_BODY_OFFSET, V_ENTRY_V_TILE_BODY_BITS);
-      tile = (idx * count) << V_TILE_CUR_IDX_OFFSET;
-      if (idx == num - 1) {
-        count -= vGetBitRange(entry, V_ENTRY_V_TILE_TAIL_OFFSET, V_ENTRY_V_TILE_TAIL_BITS);
-        tile |= 1ul << V_TILE_TAIL_FLAG_OFFSET;
-      }
-      tile |= count << V_TILE_COUNT_OFFSET;
+    copy_gm_to_ubuf(reinterpret_cast<__ubuf__ void*>(PC_BASE), body_addr, 0, 1, (code_size + 3) >> 2, 0, 0);
+    uint64_t count = vGetBitRange(entry, V_ENTRY_V_TILE_BODY_OFFSET, V_ENTRY_V_TILE_BODY_BITS);
+    tile = (blockidx * count) << V_TILE_CUR_IDX_OFFSET;
+    if (blockidx == blocknum - 1) {
+      count -= vGetBitRange(entry, V_ENTRY_V_TILE_TAIL_OFFSET, V_ENTRY_V_TILE_TAIL_BITS);
+      tile |= 1ul << V_TILE_TAIL_FLAG_OFFSET;
     }
+    tile |= count << V_TILE_COUNT_OFFSET;
+    vBlockInit(blockidx, blocknum);
     pipe_barrier(PIPE_ALL);
   } else if (ktype == V_ENTRY_TYPE_VE) {
     if (entry & V_ENTRY_FLAG_CUBE_MIX) {
@@ -1629,6 +1653,7 @@ extern "C" __global__ __aicore__ void dvm_mix_aiv(uint64_t ffts_addr, uint64_t e
     copy_gm_to_ubuf(reinterpret_cast<__ubuf__ void*>(PC_BASE), body_addr, 0, 1, (code_size + 3) >> 2, 0, 0);
     set_flag(PIPE_MTE2, PIPE_S, EVENT_ID0);
     set_ffts_base_addr(ffts_addr);
+    vBlockInit(blockidx, blocknum);
     uint64_t visit_id = vGetBitRange(entry, V_ENTRY_VE_VISIT_ID_OFFSET, V_ENTRY_VE_VISIT_ID_BITS);
     uint64_t visit_offset = vGetBitRange(entry, V_ENTRY_VE_VISIT_OFFSET_OFFSET, V_ENTRY_VE_VISIT_OFFSET_BITS);
     bcodeptr_t visit_code = reinterpret_cast<bcodeptr_t>(VA_BCODE_BASE_UB) + visit_offset;
@@ -1637,21 +1662,6 @@ extern "C" __global__ __aicore__ void dvm_mix_aiv(uint64_t ffts_addr, uint64_t e
       vVisitMix::UpdateCube(visit_code, body_addr - sizeof(vCubeOp));
     }
     tile = ((VisitFunc)GetFunc(visit_id, main_addr))(visit_code);
-  } else if (ktype == V_ENTRY_TYPE_VP) {
-    // summary[BLOCK_NUM] + codeseg[KERNEL_NUM]
-    // summary = lenburst(6) << 58 | offset(9) << 49 | reserved(8) << 41 | tail_tile(1) << 40 | tile_loops(20) << 20 | start_idx(20)
-    uint64_t blocksum = vGetBitRange(entry, V_ENTRY_VP_BLOCK_SUM_OFFSET, V_ENTRY_VP_BLOCK_SUM_BITS);
-    uint64_t blockidx = vBlockIdx();
-    if (blockidx < blocksum) {
-      uint64_t summary = *(reinterpret_cast<__gm__ uint64_t*>(body_addr) + blockidx);
-      uint64_t offset = (summary >> (49 - 5)) & (0x1fful << 5);
-      uint64_t lenburst = summary >> 58;
-      copy_gm_to_ubuf(reinterpret_cast<__ubuf__ void*>(PC_BASE), body_addr + offset, 0, 1, lenburst, 0, 0);
-      uint64_t start_idx = summary & 0xffffful;
-      tile = start_idx << V_TILE_CUR_IDX_OFFSET | ((summary >> 20) & 0xffffful) << V_TILE_COUNT_OFFSET |
-            ((summary >> (40 - V_TILE_TAIL_FLAG_OFFSET)) & (1ul << V_TILE_TAIL_FLAG_OFFSET));
-    }
-    pipe_barrier(PIPE_ALL);
   }
   // Note: dvm_mix_aiv should be the first function in this file(inline function is not included)
   // We need that fact to calculate the right offset of dispatch functions

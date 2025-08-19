@@ -1848,33 +1848,26 @@ struct vVisitMix {
 
 // [entry]
 // common:
-//  data(40) << 24 | reserved(4) << 20 | code_size_8B(12) << 8 | next_stage(reserve: 1) << 5 | extern_code(1) << 4 |
+//  data(32) << 32 | reserved(12) << 20 | code_size_8B(12) << 8 | next_stage(reserve: 1) << 5 | extern_code(1) << 4 |
 //  cube_mix(1) << 3 | type(3)
 // data:
-//  cube: reserved(40) << 24 | common(24)
-//  parallel: block_sum(16) << 48 | reserved(24) << 24 | common(24)
-//  vector:   tile_body(24) << 40 | tail_tail(8) << 32 | block_num(8) << 24 | common(24)
-//  vectorEx: visit_offset_8B(16) << 48 | visit_id(16) << 32 | reserve(8) << 24 | common(24)
+//  cube: reserved(32) << 32 | common(32)
+//  vector:   tile_body(24) << 40 | tail_tail(8) << 32 | common(32)
+//  vectorEx: visit_offset_8B(16) << 48 | visit_id(16) << 32 | common(32)
+//  parallel: aiv_lookup(16) << 48 | aic_lookup(16) << 32 | common(32)
 
 #define V_ENTRY_TYPE_V 0
 #define V_ENTRY_TYPE_VE 1  // vector ext
-#define V_ENTRY_TYPE_VP 2  // vector parallel
-#define V_ENTRY_TYPE_C 3
+#define V_ENTRY_TYPE_C 2
+#define V_ENTRY_TYPE_P 3
 
 #define V_ENTRY_MASK_TYPE 7ul
 #define V_ENTRY_FLAG_CUBE_MIX 8
 #define V_ENTRY_FLAG_EXTERN_CODE 16
-#define V_ENTRY_FLAG_NEXT_STAGE 32
 #define V_ENTRY_CODE_SIZE_OFFSET 8
 #define V_ENTRY_CODE_SIZE_BITS 12
 
-// parallel
-#define V_ENTRY_VP_BLOCK_SUM_OFFSET 48
-#define V_ENTRY_VP_BLOCK_SUM_BITS 16
-
 // vector
-#define V_ENTRY_V_BLOCK_NUM_OFFSET 24
-#define V_ENTRY_V_BLOCK_NUM_BITS 8
 #define V_ENTRY_V_TILE_TAIL_OFFSET 32
 #define V_ENTRY_V_TILE_TAIL_BITS 8
 #define V_ENTRY_V_TILE_BODY_OFFSET 40
@@ -1885,6 +1878,36 @@ struct vVisitMix {
 #define V_ENTRY_VE_VISIT_ID_BITS 16
 #define V_ENTRY_VE_VISIT_OFFSET_OFFSET 48
 #define V_ENTRY_VE_VISIT_OFFSET_BITS 16
+
+// parallel
+#define V_ENTRY_P_AIC_LKUP_OFFSET 32
+#define V_ENTRY_P_AIV_LKUP_OFFSET 48
+#define V_ENTRY_P_LKUP_MASK 0xfffful
+#define V_ENTRY_P_LKUP_INVALID 0xff
+struct vProgEntry {
+  enum { CODE_SIZE = 2 };
+  uint64_t entry;
+  uint64_t b_begin;
+  uint64_t b_num;
+  uint64_t offset;
+  // pc[0]: entry
+  // pc[1]: reserve(16) << 48 | offset(16) << 32 | b_num(16) << 16 | b_begin(16)
+  __aicore_inline__ void Decode(bcodeptr_t pc, vProgEntry &e) {
+    e.entry = pc[0];
+    uint64_t data = pc[1];
+    e.offset = (data >> 32) & 0xfffful;
+    e.b_num = (data >> 16) & 0xfffful;
+    e.b_begin = data & 0xfffful;
+  }
+  __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t entry, uint64_t offset) {
+    pc[0] = entry;
+    pc[1] = offset << 32;
+    return CODE_SIZE;
+  }
+  __aicore_inline__ void UpdateBlock(bcodeptr_t pc, uint64_t b_begin, uint64_t b_num) {
+    pc[1] |= b_num << 16 | b_begin;
+  }
+};
 
 __aicore_inline__ uint64_t vFftsSyncConfig(uint64_t mode, uint64_t event_id) { return 1ul | mode << 4 | event_id << 8; }
 #endif  // _DVM_ISA_H_

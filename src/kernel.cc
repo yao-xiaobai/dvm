@@ -1382,62 +1382,44 @@ VKernelP::~VKernelP() {
 
 void VKernelP::Append(NDObject *obj) { children_.back()->Append(obj); }
 
-uint64_t VKernelP::UpdateSummary(VectorKernel *k, uint64_t code_offset, uint64_t code_size, uint64_t *&summaries) {
-  uint64_t lenburst = CeilDiv(code_size, 32ul);
-  uint64_t summary = lenburst << 58 | ((code_offset - Code::HeadSize()) >> 5) << 49;
-  uint64_t block_dim = k->code_.block_dim_;
-  uint64_t tile_per_block = (k->tile_num_ - 1) / block_dim + 1;
-  uint64_t start_idx = 0;
-  for (uint64_t i = 0; i < block_dim - 1; ++i) {
-    *summaries++ = summary | tile_per_block << 20 | start_idx;
-    start_idx += tile_per_block;
-  }
-  *summaries++ = summary | (k->tile_num_ - start_idx) << 20 | start_idx | 1ul << 40;
-  return code_offset + RoundUp<uint64_t>(code_size, 32ul);
-}
-
 uint64_t VKernelP::CodeGen() {
-  uint64_t core_num = g_system.CoreNum();
-  uint64_t summaries_offset = code_.HeadSize();
-  uint64_t child_offset = summaries_offset + RoundUp(core_num * sizeof(uint64_t), 32ul);
-  uint64_t code_reserve = child_offset;
   auto WorkLoad = [](VKernelS *k) -> uint64_t { return k->tile_size_ * k->objects_.size(); };
   uint64_t total_workload = 0;
+  uint64_t code_reserve = 0;
   for (auto k : children_) {
     if (!k->NormBuild()) DvmException("VKernelP broker affine failed");
     k->PrepareTiling();
     total_workload += WorkLoad(k);
-    code_reserve += RoundUp(k->ReserveCodeSize(), 32ul);
+    code_reserve += k->ReserveCodeSize();
   }
   std::sort(children_.begin(), children_.end(),
             [&WorkLoad](VKernelS *a, VKernelS *b) -> bool { return WorkLoad(a) < WorkLoad(b); });
-  code_.Alloc(code_reserve);
-  uint64_t *summaries = reinterpret_cast<uint64_t *>(code_.data_ + summaries_offset);
-  code_.block_dim_ = 0;
+  PCodeEncoder encoder;
+  uint64_t core_num = g_system.CoreNum();
+  uint64_t block_begin = 0;
   uint64_t ws_size = 0;
+  encoder.Reset(&code_, Code::kTargetVec, children_.size(), code_reserve);
   for (size_t i = 0; i < children_.size(); ++i) {
     auto k = children_[i];
     auto workload = WorkLoad(k);
     // If workload is inbalanced, make sure that each workload occupies at least one core
     uint64_t core_limit = std::max(core_num * workload / total_workload, 1ul);
-    auto &code = k->code_;
-    auto code_begin = code_.data_ + child_offset;
+    auto code_begin = encoder.ProgData();
     uint64_t code_size = k->DoCodeGen(core_limit, code_begin, k->ReserveCodeSize()) - code_begin;
     if (auto visit = k->GetVisitor<RedVisitCoder>(); visit != nullptr) {
       ws_size += CodeGenVE(k, visit, code_begin, code_size, ws_size);
       continue;
     }
-    code.block_dim_ = k->CompactBlockDim(core_limit);
+    uint64_t block_dim = k->CompactBlockDim(core_limit);
     total_workload -= workload;
-    core_num -= code.block_dim_;
-    code_.block_dim_ += code.block_dim_;
-    // summary
-    child_offset = UpdateSummary(k, child_offset, code_size, summaries);
-    code_.Combine(code, 0);
+    core_num -= block_dim;
+    auto prog = encoder.Append(Code::GenEntryV(k->tile_num_, block_dim, code_size), code_size);
+    encoder.AssignAiv(block_begin, block_dim, prog);
+    block_begin += block_dim;
+    code_.Combine(k->code_, 0);
   }
-  code_.data_size_ = child_offset;
-  code_.UpdateVP();
-  if (!code_.block_dim_) {
+  encoder.Submit(block_begin);
+  if (!block_begin) {
     wrap_->term_ = true;
   }
   return ws_size;

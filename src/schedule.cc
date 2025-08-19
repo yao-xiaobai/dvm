@@ -17,6 +17,32 @@
 #include "schedule.h"
 
 namespace dvm {
+void StageEncoder::Reset(Code *code, const CodeInfo &info) {
+  aic_block_begin_ = 0;
+  aiv_block_begin_ = 0;
+  int target;
+  constexpr uint32_t mix_flag = CodeInfo::kFlagAic | CodeInfo::kFlagAiv;
+  if ((info.flags & mix_flag) == mix_flag) {
+    target = Code::kTargetMix;
+  } else if (info.flags & CodeInfo::kFlagAiv) {
+    target = Code::kTargetVec;
+  } else {
+    target = Code::kTargetCube;
+  }
+  if (info.prog_num > 1) {
+    PCodeEncoder::Reset(code, target, info.prog_num, info.reserve_size);
+    return;
+  }
+  ASSERT(target != Code::kTargetMix);
+  code->Alloc(Code::HeadSize() + info.reserve_size);
+  code->target_ = target;
+  code_ = code;
+  prog_data_ = code->data_ + Code::HeadSize();
+  aic_lookup_ = nullptr;
+  aiv_lookup_ = nullptr;
+  prog_entry_ = nullptr;
+}
+
 StageNode::~StageNode() {
   for (auto node : children_) {
     delete node;
@@ -25,7 +51,7 @@ StageNode::~StageNode() {
 
 void StageNode::SetMaxThread(size_t max_thread) {}
 
-int VectorNode::_Kernel::StageCodeGen(CodeOut &out) {
+int VectorNode::_Kernel::StageCodeGen(StageEncoder &encoder) {
   if (!broker_succ_) {
     delete stage_kernel_;
     return BrokerCodeGen(&stage_kernel_);
@@ -33,17 +59,12 @@ int VectorNode::_Kernel::StageCodeGen(CodeOut &out) {
   PrepareTiling();
   auto code_reserve = ReserveCodeSize();
   uint64_t core_limit = max_thread_ ? max_thread_ : g_system.CoreNum();
-  uint64_t code_size = DoCodeGen(core_limit, out.prog_code, code_reserve) - out.prog_code;
-  code_.block_dim_ = CompactBlockDim(core_limit);
-  out.code->Combine(code_, 0);
-  out.code->block_dim_ += code_.block_dim_;
-  if (out.prog_table) {
-    uint64_t new_offset = VKernelP::UpdateSummary(this, out.prog_code - out.code->data_, code_size, out.prog_table);
-    out.prog_code = out.code->data_ + new_offset;
-  } else {
-    out.code->data_size_ = code_size + Code::HeadSize();
-    out.code->UpdateV(tile_num_);
-  }
+  auto prog_data = encoder.ProgData();
+  uint64_t code_size = DoCodeGen(core_limit, prog_data, code_reserve) - prog_data;
+  uint64_t block_num = CompactBlockDim(core_limit);
+  encoder.CurCode()->Combine(code_, 0);
+  auto prog = encoder.Append(Code::GenEntryV(tile_num_, block_num, code_size), code_size);
+  encoder.AssignAiv(block_num, prog);
   return 0;
 }
 
@@ -53,6 +74,9 @@ void VectorNode::SetMaxThread(size_t max_thread) {
   kernel_.max_thread_ = max_thread;
 }
 
+void CubeNode::AppendOp(NDObject *obj) { gen_.Append(obj); }
+void CubeNode::SetMaxThread(size_t max_thread) { gen_.SetMaxBlock(max_thread); }
+
 namespace {
 class NodeVisitor {
  public:
@@ -60,6 +84,7 @@ class NodeVisitor {
   virtual ~NodeVisitor() = default;
 
   virtual void Visit(VectorNode *node) {}
+  virtual void Visit(CubeNode *node) {}
   virtual void Visit(CodeNode *node) { Forward(node); }
   virtual void Visit(ParallelNode *node) { Forward(node); }
   virtual void Visit(SequenceNode *node) { Forward(node); }
@@ -72,6 +97,7 @@ class NodeVisitor {
           Visit(static_cast<VectorNode *>(node));
           break;
         case kNodeCube:
+          Visit(static_cast<CubeNode *>(node));
           break;
         case kNodeHccl:
           break;
@@ -102,6 +128,12 @@ class NodeNormalizer : public NodeVisitor {
     info_->prog_num++;
     info_->flags |= CodeInfo::kFlagAiv;
   }
+  void Visit(CubeNode *node) override {
+    node->gen_.Normalize();
+    info_->reserve_size += node->gen_.CodeSize();
+    info_->prog_num++;
+    info_->flags |= CodeInfo::kFlagAic;
+  }
   void Visit(CodeNode *node) override {
     node->info_.Reset();
     info_ = &node->info_;
@@ -122,6 +154,10 @@ class NodeDumper : public NodeVisitor {
   NodeDumper(std::ostringstream &oss, const std::string &indent) : oss_(oss), indent_(indent) {}
   void Visit(VectorNode *node) override {
     node->kernel_.Dump(oss_, indent_);
+    oss_ << std::endl;
+  }
+  void Visit(CubeNode *node) override {
+    node->gen_.Dump(oss_, indent_);
     oss_ << std::endl;
   }
   void Visit(CodeNode *node) override {
@@ -167,45 +203,46 @@ class CodeGenerator : public NodeVisitor {
  public:
   explicit CodeGenerator(std::vector<Code *> &codes) : codes_(codes) {} 
   void Visit(VectorNode *node) override {
-    node->kernel_.StageCodeGen(out_);
-    for (auto op : node->swap_ops_) {
-      if (op->obj_id_ == kStore) {
-        auto offset = ws_size_;
-        ws_size_ += op->Size();
-        out_.code->BindWorkspace(op->addr_, offset);
-      } else {
-        ASSERT(op->obj_id_ == kLoad);
-        op->addr_.bind_list_ = out_.code->bind_ops_;
-        out_.code->bind_ops_ = &op->addr_;
-      }
-    }
+    node->kernel_.StageCodeGen(encoder_);
+    SwapBind(node);
+  }
+  void Visit(CubeNode *node) override {
+    auto &gen = node->gen_;
+    gen.CodeGen(encoder_.ProgData());
+    auto code_size = gen.CodeSize();
+    auto prog = encoder_.Append(Code::GenEntryC(code_size), code_size);
+    encoder_.AssignAic(gen.BlockDim(), prog);
+    SwapBind(node);
   }
   void Visit(CodeNode *node) override {
-    CodeInfo &info = node->info_;
-    auto &code = node->code_;
-    code.Alloc(info.reserve_size);
-    codes_.push_back(&code);
-    out_.code = &code;
-    if (info.prog_num > 1) {
-      out_.prog_table = reinterpret_cast<uint64_t *>(code.data_ + Code::HeadSize());
-      auto table_size = RoundUp(g_system.CoreNum() * sizeof(uint64_t), 32ul);
-      out_.prog_code = code.data_ + Code::HeadSize() + table_size;
-      Forward(node);
-      code.data_size_ = out_.prog_code - code.data_;
-      code.UpdateVP(); // TODO: unify kernels
-    } else {
-      out_.prog_table = nullptr;
-      out_.prog_code = code.data_ + Code::HeadSize();
-      Forward(node);
-    }
+    auto code = &node->code_;
+    encoder_.Reset(code, node->info_);
+    Forward(node);
+    encoder_.Submit();
+    codes_.push_back(code);
   }
   using NodeVisitor::Visit;
 
   uint64_t GetWsSize() const { return ws_size_; }
 
  private:
+  void SwapBind(MetaNode *node) {
+    auto code = encoder_.CurCode();
+    for (auto op : node->swap_ops_) {
+      if (op->obj_id_ == kStore) {
+        auto offset = ws_size_;
+        ws_size_ += op->Size();
+        code->BindWorkspace(op->addr_, offset);
+      } else {
+        ASSERT(op->obj_id_ == kLoad);
+        op->addr_.bind_list_ = code->bind_ops_;
+        code->bind_ops_ = &op->addr_;
+      }
+    }
+  }
+
   std::vector<Code *> &codes_;
-  CodeOut out_;
+  StageEncoder encoder_;
   uint64_t ws_size_{0};
 };
 }  // namespace

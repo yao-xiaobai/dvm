@@ -99,46 +99,52 @@ class Code : public CodeWrap {
   void Alloc(size_t size);
   void MoveCode(Code &other);
 
-  void UpdateHead(uint64_t data, uint64_t flags, uint64_t ktype) {
+  static inline uint64_t GenEntry(uint64_t data, uint64_t ktype, uint64_t data_size) {
+    return data | ktype | (data_size / sizeof(uint64_t)) << V_ENTRY_CODE_SIZE_OFFSET;
+  }
+  static inline uint64_t GenEntryV(uint64_t tile_num, uint64_t block_dim, uint64_t data_size) {
+    uint64_t block_tile = CeilDiv<uint64_t>(tile_num, block_dim);
+    uint64_t block_tail = block_dim * block_tile - tile_num;
+    ASSERT(block_tail < block_dim);
+    uint64_t data = block_tile << V_ENTRY_V_TILE_BODY_OFFSET | block_tail << V_ENTRY_V_TILE_TAIL_OFFSET;
+    return GenEntry(data, V_ENTRY_TYPE_V, data_size);
+  }
+  static inline uint64_t GenEntryVE(const RedVisitCoder *visit, uint64_t *visit_code, uint64_t visit_offset,
+                                    uint64_t data_size) {
+    memcpy_s(visit_code, visit->code_size_, visit->code_, visit->code_size_);
+    for (auto &r : visit->rel_relocs_) {
+      *r.first |= static_cast<uint64_t>(visit_code - r.first) << V_HEAD_EXT_OFFSET;
+    }
+    uint64_t data = g_system.g_visit_func_offset_[visit->visit_id_] << V_ENTRY_VE_VISIT_ID_OFFSET |
+                    visit_offset << V_ENTRY_VE_VISIT_OFFSET_OFFSET;
+    return GenEntry(data, V_ENTRY_TYPE_VE, data_size);
+  }
+  static inline uint64_t GenEntryC(uint64_t data_size) {
+    return GenEntry(V_ENTRY_FLAG_CUBE_MIX, V_ENTRY_TYPE_C, data_size);
+  }
+
+  void UpdateHead(uint64_t entry) {
     uint64_t *head = reinterpret_cast<uint64_t *>(data_);
     head[0] = 0;
-    head[1] =
-      data | flags | ktype | (static_cast<uint64_t>(data_size_) / sizeof(uint64_t) - 2) << V_ENTRY_CODE_SIZE_OFFSET;
+    head[1] = entry;
   }
 
   void UpdateV(uint64_t tile_num) {
     target_ = kTargetVec;
-    uint64_t block_dim = static_cast<uint64_t>(block_dim_);
-    uint64_t block_tile = CeilDiv<uint64_t>(tile_num, block_dim);
-    uint64_t block_tail = block_dim * block_tile - tile_num;
-    ASSERT(block_tail < block_dim);
-    uint64_t data = block_tile << V_ENTRY_V_TILE_BODY_OFFSET | block_tail << V_ENTRY_V_TILE_TAIL_OFFSET |
-                    block_dim << V_ENTRY_V_BLOCK_NUM_OFFSET;
-    UpdateHead(data, 0, V_ENTRY_TYPE_V);
+    UpdateHead(GenEntryV(tile_num, block_dim_, data_size_ - HeadSize()));
   }
 
   void UpdateVE(const RedVisitCoder *visit) {
     target_ = kTargetMix;
     uint64_t *visit_code = reinterpret_cast<uint64_t *>(data_ + data_size_);
     data_size_ += visit->code_size_;
-    memcpy_s(visit_code, visit->code_size_, visit->code_, visit->code_size_);
-    for (auto &r : visit->rel_relocs_) {
-      *r.first |= static_cast<uint64_t>(visit_code - r.first) << V_HEAD_EXT_OFFSET;
-    }
     uint64_t offset = visit_code - reinterpret_cast<uint64_t *>(data_) - 2;
-    uint64_t data = g_system.g_visit_func_offset_[visit->visit_id_] << V_ENTRY_VE_VISIT_ID_OFFSET |
-                    offset << V_ENTRY_VE_VISIT_OFFSET_OFFSET;
-    UpdateHead(data, 0, V_ENTRY_TYPE_VE);
-  }
-
-  void UpdateVP() {
-    target_ = kTargetVec;
-    UpdateHead(static_cast<uint64_t>(block_dim_) << V_ENTRY_VP_BLOCK_SUM_OFFSET, 0, V_ENTRY_TYPE_VP);
+    UpdateHead(GenEntryVE(visit, visit_code, offset, data_size_ - HeadSize()));
   }
 
   void UpdateC() {
     target_ = kTargetCube;
-    UpdateHead(0, V_ENTRY_FLAG_CUBE_MIX, V_ENTRY_TYPE_C);
+    UpdateHead(GenEntryC(data_size_ - HeadSize()));
   }
 
   void UpdateMix(const MixVisitCoder *visit, uint64_t slice[], uint64_t tail[], uint64_t stride[], uint64_t subtile0,
@@ -152,8 +158,8 @@ class Code : public CodeWrap {
     uint64_t offset =
       visit_code - reinterpret_cast<uint64_t *>(data_) - (HeadSize() + sizeof(vCubeOp)) / sizeof(uint64_t);
     uint64_t data = g_system.g_visit_func_offset_[V_VISIT_MIX] << V_ENTRY_VE_VISIT_ID_OFFSET |
-                    offset << V_ENTRY_VE_VISIT_OFFSET_OFFSET;
-    UpdateHead(data, V_ENTRY_FLAG_CUBE_MIX, V_ENTRY_TYPE_VE);
+                    offset << V_ENTRY_VE_VISIT_OFFSET_OFFSET | V_ENTRY_FLAG_CUBE_MIX;
+    UpdateHead(GenEntry(data, V_ENTRY_TYPE_VE, data_size_ - HeadSize()));
   }
 
   static constexpr uint64_t HeadSize() { return sizeof(uint64_t) * 2; }  // ffts + entry
@@ -233,6 +239,45 @@ class Code : public CodeWrap {
     op.bind_list_ = pos;
     pos = &op;
   }
+};
+
+class PCodeEncoder {
+ public:
+  PCodeEncoder() = default;
+  ~PCodeEncoder() = default;
+
+  void Reset(Code *code, int target, int max_prog_num, uint64_t code_reserve);
+  uint64_t *Append(uint64_t entry, uint64_t code_size) {
+    auto prog = prog_entry_;
+    prog_entry_ += vProgEntry::Encode(prog, entry, prog_data_ - (code_->data_ + Code::HeadSize()));
+    prog_data_ += code_size;
+    return prog;
+  }
+  void AssignAic(uint64_t block_begin, uint64_t block_num, uint64_t *prog) {
+    Assign(aic_lookup_, block_begin, block_num, prog);
+  }
+  void AssignAiv(uint64_t block_begin, uint64_t block_num, uint64_t *prog) {
+    Assign(aiv_lookup_, block_begin, block_num, prog);
+  }
+  void Submit(uint64_t block_dim) {
+    code_->data_size_ = prog_data_ - code_->data_;
+    code_->block_dim_ = block_dim;
+  }
+  uint8_t *ProgData() const { return prog_data_; }
+
+ protected:
+  void Assign(uint8_t *lookup, uint64_t block_begin, uint64_t block_num, uint64_t *prog) {
+    for (uint64_t i = 0; i < block_num; ++i) {
+      lookup[block_begin + i] = prog - reinterpret_cast<uint64_t *>(code_->data_ + Code::HeadSize());
+    }
+    vProgEntry::UpdateBlock(prog, block_begin, block_num);
+  }
+
+  Code *code_;
+  uint8_t *aic_lookup_;
+  uint8_t *aiv_lookup_;
+  uint64_t *prog_entry_;
+  uint8_t *prog_data_;
 };
 }  // namespace dvm
 #endif  // _DVM_CODE_H_
