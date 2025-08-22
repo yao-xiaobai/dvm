@@ -16,8 +16,10 @@
 import numpy as np
 from dvm.tester import Tester
 from utils import Graph
+from tests.mark_utils import arg_mark
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_reorder_load_1():
     """load should be arranged accroding to the order they are used"""
     t = Tester()
@@ -34,6 +36,7 @@ def test_reorder_load_1():
     assert (g[2].input(0) == g[0])
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_reorder_load_2():
     """load should be arranged before other operations"""
     t = Tester()

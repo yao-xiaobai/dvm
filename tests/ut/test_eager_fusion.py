@@ -16,7 +16,10 @@
 import pytest
 import numpy as np
 from dvm.tester import Tester
+from tests.mark_utils import arg_mark
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_split_end():
     ''' reduce -> broad '''
     t = Tester("eager")
@@ -31,9 +34,11 @@ def test_eager_split_end():
         x = t.binary("Sub", x, t.load(g2))
         x = t.unary("Sqrt", x)
         t.store_expect(x, expect)
-        assert(t.run_check())
+        assert (t.run_check())
         t.reset()
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_split_middle():
     ''' {broad -> reduce} broad '''
     t = Tester("eager")
@@ -53,9 +58,11 @@ def test_eager_split_middle():
         t.store_expect(z, ez)
         y = t.binary("Mul", y, 0.1)
         t.store_expect(y, ey)
-        assert(t.run_check())
+        assert (t.run_check())
         t.reset()
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_split_join():
     ''' {Broadcast, Reduce} -> broadcast'''
     t = Tester("eager")
@@ -73,18 +80,20 @@ def test_eager_split_join():
         y = t.binary("Add", x, y)
         z = t.load(g2)
         z = t.binary("Add", z, x)
-        z = t.reduce("sum", z, [1], True) # [31, 1]
+        z = t.reduce("sum", z, [1], True)  # [31, 1]
         s = t.binary("Add", z, y)
         s = t.binary("Mul", s, 0.1)
         s = t.store_expect(s, es)
-        assert(t.run_check())
+        assert (t.run_check())
         t.reset()
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('shape1, shape2', [
-    {(1, 1280, 28, 36), (1, 1280, 1, 1)}, # broadcast
-    {(1, 8, 28, 512), (1, 8, 1, 1)}, # broadcast store
-    {(1, 1000, 28, 128), (1, 1000)}, # not affine
-    ])
+    {(1, 1280, 28, 36), (1, 1280, 1, 1)},  # broadcast
+    {(1, 8, 28, 512), (1, 8, 1, 1)},  # broadcast store
+    {(1, 1000, 28, 128), (1, 1000)},  # not affine
+])
 def test_eager_disconnect(shape1, shape2):
     x0 = np.random.normal(0, 1, shape1).astype(np.float16)
     x1 = np.random.normal(0, 1, shape1).astype(np.float16)
@@ -95,9 +104,11 @@ def test_eager_disconnect(shape1, shape2):
     b = t.binary("Add", t.load(x2), t.load(x3))
     t.store_expect(a, x0 + x1)
     t.store_expect(b, x2 + x3)
-    assert(t.run_check())
+    assert (t.run_check())
     t.reset()
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_dead_node():
     t = Tester("eager")
     g0 = np.full([32, 512], 0.1, np.float32)
@@ -105,15 +116,17 @@ def test_eager_dead_node():
     g2 = np.full([32, 512], 0.3, np.float32)
     x0 = t.load(g0)
     x1 = t.load(g1)
-    x2 = t.binary('Sub', x0, x1) #dead
+    x2 = t.binary('Sub', x0, x1)  # dead
     x3 = t.load(g2)
     x4 = t.binary("Add", x3, 0.1)
     x5 = t.binary("Mul", x4, 2.0)
     t.store_expect(x5, (0.3 + 0.1) * 2.0)
-    assert(t.run_check())
-    assert(t.das().count("load.") == 1)
+    assert (t.run_check())
+    assert (t.das().count("load.") == 1)
     t.reset()
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_split_load():
     t = Tester("eager")
     g0 = np.random.normal(0, 1, (4, 32)).astype(np.float32)
@@ -126,9 +139,11 @@ def test_eager_split_load():
     x4 = t.binary("Add", x0, x2)
     t.store_expect(x3, g0 + g1)
     t.store_expect(x4, g0 + g2)
-    assert(t.run_check())
+    assert (t.run_check())
     t.reset()
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_split_load_reduce():
     t = Tester("eager")
     g0 = np.random.normal(0, 1, (1, 4, 1024)).astype(np.float32)
@@ -138,9 +153,11 @@ def test_eager_split_load_reduce():
     x1 = t.reduce("sum", t.load(g2), (0,), True)
     t.store_expect(x0, g0 + g1)
     t.store_expect(x1, np.sum(g2, axis=(0,), keepdims=True))
-    assert(t.run_check())
+    assert (t.run_check())
     t.reset()
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_stop_fuse_reduce():
     t = Tester("eager")
     x0_a = np.random.normal(0, 0.1, [428, 16, 8]).astype(np.float32)
@@ -155,9 +172,11 @@ def test_eager_stop_fuse_reduce():
     x6 = t.binary('Add', x5, x4)
     y7_numpy = np.add(x5_a, np.multiply(np.sum(np.abs(x0_a), axis=(2,), keepdims=False), x3_a))
     y7 = t.store_expect(x6, y7_numpy)
-    assert(t.run_check())
+    assert (t.run_check())
     t.reset()
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_reduce_multi_user():
     t = Tester("eager")
     x0_a = np.random.normal(0, 0.1, [428, 16, 8]).astype(np.float32)
@@ -170,15 +189,17 @@ def test_eager_reduce_multi_user():
     x2_e = np.sum(np.abs(x0_a), axis=(2,), keepdims=False)
     x4_e = (x2_e * x2_e) + x4_a
     t.store_expect(x4, x4_e)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
     [[128, 1024], [1024, 256]],  # no pad
-    [[128, 500], [500, 256]],    # pad a
+    [[128, 500], [500, 256]],  # pad a
     [[128, 1024], [1024, 500]],  # pad b
-    [[4096, 34816], [34816, 2560]],# split k
-    [[1024, 1, 256], [256, 512]],# batch fold
+    [[4096, 34816], [34816, 2560]],  # split k
+    [[1024, 1, 256], [256, 512]],  # batch fold
 ])
 def test_eager_mm(shape_a, shape_b):
     t = Tester("eager")
@@ -191,8 +212,10 @@ def test_eager_mm(shape_a, shape_b):
     x3 = t.binary("Add", x2, 1.0)
     expect = np.matmul((a + 0.01).astype(np.float32), b.astype(np.float32)) + 1.0
     t.store_expect(x3, expect, 2e-3)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_mm_bias():
     t = Tester("eager")
     a = np.random.normal(0, 0.01, [256, 512]).astype(np.float16)
@@ -204,8 +227,10 @@ def test_eager_mm_bias():
     x3 = t.matmul(x0, x1, False, False, x2)
     expect = np.matmul(a.astype(np.float32), b.astype(np.float32)) + c
     t.store_expect(x3, expect, 2e-3)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_mm_bias_fp16():
     t = Tester("eager")
     a = np.random.normal(0, 0.01, [256, 512]).astype(np.float32)
@@ -217,8 +242,10 @@ def test_eager_mm_bias_fp16():
     x3 = t.matmul(x0, x1, False, False, x2)
     expect = np.matmul(a, b) + c
     t.store_expect(x3, expect, 5e-3)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_cube_vec_reuse():
     ''' 2 vec -> 1 cube -> 1 vec '''
     t = Tester("eager")
@@ -227,23 +254,25 @@ def test_eager_cube_vec_reuse():
     x = t.reduce("sum", t.load(a), (0,), True)
     x = t.binary("Add", x, 0.2)
     t.store_expect(x, np.sum(a, (0,), keepdims=True) + 0.2)
-    assert(t.run_check())
+    assert (t.run_check())
     t.reset()
     # round 2
     a = np.random.normal(0, 0.01, [256, 512]).astype(np.float16)
     b = np.random.normal(0, 0.01, [512, 256]).astype(np.float16)
     x = t.matmul(t.load(a), t.load(b), False, False)
     t.store_expect(x, np.matmul(a.astype(np.float32), b.astype(np.float32)), 2e-3)
-    assert(t.run_check())
+    assert (t.run_check())
     t.reset()
     # round 3
     a = np.random.normal(0, 0.1, [256, 512]).astype(np.float32)
     x = t.binary("Add", t.load(a), 0.2)
     x = t.binary("Add", x, 0.2)
     t.store_expect(x, a + 0.4)
-    assert(t.run_check())
+    assert (t.run_check())
     t.reset()
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_pv_reuse():
     t = Tester("eager")
     x0 = np.full([32, 1024], 0.1, np.float32)
@@ -255,9 +284,11 @@ def test_eager_pv_reuse():
         y1 = t.binary("Sub", t.load(x2), t.load(x3))
         t.store_expect(y0, 0.02)
         t.store_expect(y1, 0.3)
-        assert(t.run_check())
+        assert (t.run_check())
         t.reset()
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_mix_vec_reuse():
     t = Tester("eager")
     # round 1
@@ -266,16 +297,18 @@ def test_eager_mix_vec_reuse():
     x = t.matmul(t.load(a), t.load(b), False, False)
     x = t.binary("Add", x, 0.1)
     t.store_expect(x, np.matmul(a.astype(np.float32), b.astype(np.float32)) + 0.1, 2e-3)
-    assert(t.run_check())
+    assert (t.run_check())
     t.reset()
     # round 2
     a = np.random.normal(0, 0.1, [256, 512]).astype(np.float32)
     x = t.binary("Add", t.load(a), 0.2)
     x = t.binary("Add", x, 0.2)
     t.store_expect(x, a + 0.4)
-    assert(t.run_check())
+    assert (t.run_check())
     t.reset()
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_extern_code():
     t = Tester("eager")
     ax = np.random.normal(0, 0.1, [512, 512]).astype(np.float32)
@@ -285,8 +318,10 @@ def test_eager_extern_code():
     for i in range(200):
         a = t.binary("Add", a, b)
     t.store_expect(a, ax + 0.01 * 200)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_workspace_inplace():
     t = Tester("eager")
     a = np.random.normal(0, 0.1, [128, 1024]).astype(np.float16)
@@ -297,8 +332,10 @@ def test_eager_workspace_inplace():
     b = np.random.normal(0, 0.1, [1, 1024]).astype(np.float32)
     x3 = t.binary("Mul", t.load(b), x0)
     t.store_expect(x3, b * a.astype(np.float32))
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_load_reuse():
     t = Tester("eager")
     ax = np.random.normal(0, 0.1, [288]).astype(np.float32)
@@ -313,8 +350,10 @@ def test_eager_load_reuse():
     t.store_expect(x4, cx + bx)
     x5 = t.binary("Add", x2, 0.1)
     t.store_expect(x5, ax * bx + 0.1)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_lazy_tuner():
     Tester.set_online_tuning(True)
     t = Tester("eager")
@@ -327,10 +366,12 @@ def test_eager_lazy_tuner():
         x1 = t.load(b)
         x2 = t.matmul(x0, x1, False, False)
         t.store_expect(x2, expect, 1e-3)
-        assert(t.run_check())
+        assert (t.run_check())
         t.reset()
     Tester.set_online_tuning(False)
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_pv_1():
     ''' parallel: {V, V} '''
     t = Tester("eager")
@@ -340,8 +381,10 @@ def test_eager_pv_1():
     x2 = t.binary("Add", t.load(g1), 2.0)
     t.store_expect(x1, 1.1)
     t.store_expect(x2, 2.1)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_pv_2():
     ''' parallel: V -> {V, V} '''
     t = Tester("eager")
@@ -354,20 +397,24 @@ def test_eager_pv_2():
     x3 = t.binary("Add", t.load(g2), x1)
     t.store_expect(x2, 1.2)
     t.store_expect(x3, 1.3)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_pv_3():
     ''' parallel: V -> {V, V} -> V '''
     t = Tester("eager")
-    g0 = np.full([4, 5, 3,1024], 0.1, np.float32)
+    g0 = np.full([4, 5, 3, 1024], 0.1, np.float32)
     x0 = t.load(g0)
     x1 = t.reduce("sum", x0, (0,), True)
     x2 = t.reduce("sum", x1, (1,), True)
     x3 = t.reduce("sum", x1, (2,), True)
     x4 = t.binary("Add", x2, x3)
     t.store_expect(x4, 3.2)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 def test_eager_cv_0():
     ''' matmul + area1 + area2 '''
@@ -383,8 +430,10 @@ def test_eager_cv_0():
     t.store_expect(x4, expect_x2 + 0.2)
     x5 = t.binary("Sub", x3, 0.05)
     t.store_expect(x5, expect_x2 + 0.05)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 def test_eager_cv_1():
     ''' matmul -> {area1, area2} '''
@@ -401,14 +450,16 @@ def test_eager_cv_1():
     c = np.random.normal(0, 0.01, [2, 256, 256]).astype(np.float16)
     x5 = t.binary("Sub", x2, t.load(c))
     t.store_expect(x5, expect_x2 - c)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b, shape_broadcast', [
     [[1024, 512], [512, 1024], [1, 1024]],
     [[512, 512], [512, 1024], [512, 1]],
-    [[2,4, 512, 512], [512, 256], [2, 1, 512, 1]],
-    [[2,4, 512, 512], [2, 1, 512, 256], [256]],
+    [[2, 4, 512, 512], [512, 256], [2, 1, 512, 1]],
+    [[2, 4, 512, 512], [2, 1, 512, 256], [256]],
 ])
 def test_eager_cv_broadcast(shape_a, shape_b, shape_broadcast):
     t = Tester("eager")
@@ -424,12 +475,14 @@ def test_eager_cv_broadcast(shape_a, shape_b, shape_broadcast):
     x5 = t.binary("Add", x2, x4)
     t.store_expect(x5, expect_x2 + c + 0.1)
     t.store_expect(x4, c + 0.1)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_pv_multi_parallel_area():
-    input0 = np.random.random([2,3,4]).astype(np.float32)
+    input0 = np.random.random([2, 3, 4]).astype(np.float32)
     input1 = np.random.random([1]).astype(np.float32)
-    input2 = np.random.random([2,3,4]).astype(np.float32)
+    input2 = np.random.random([2, 3, 4]).astype(np.float32)
     input3 = np.random.random([1]).astype(np.float32)
     t = Tester("eager")
     t0 = t.load(input0)
@@ -449,8 +502,10 @@ def test_eager_pv_multi_parallel_area():
     t12 = t.binary("Mul", t7, t10)
     t13 = t.cast(t12, "float16")
     t14 = t.store_expect(t13, e_t7 * e_t10)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_many_split():
     ''' from mindtest '''
     t = Tester("eager")
@@ -465,8 +520,10 @@ def test_eager_many_split():
         output.append((y, expect))
     for o, e in output:
         t.store_expect(o, e)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_reduce_depend():
     t = Tester("eager")
     a = np.random.normal(0, 0.1, [1, 32, 2, 4]).astype(np.float32)
@@ -480,8 +537,10 @@ def test_reduce_depend():
     x5 = t.reduce("sum", x4, (0, 2, 3), False)
     e_x5 = np.sum((a - e_x2) * (-0.125), axis=(0, 2, 3), keepdims=False)
     t.store_expect(x5, e_x5)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_skip_output():
     t = Tester("eager")
     a = np.random.normal(0, 0.1, [1, 32, 2, 4]).astype(np.float32)
@@ -495,8 +554,10 @@ def test_skip_output():
     x4 = t.binary("Mul", x3, -0.125)
     x5 = t.reduce("sum", x4, (0, 2, 3), False)
     x6 = t.binary("Add", x5, 0.02)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_store_inplace():
     t = Tester("eager")
     a = np.random.normal(0, 0.1, [64, 128]).astype(np.float32)
@@ -506,9 +567,9 @@ def test_store_inplace():
     x3 = t.binary("Add", x2, x2)
     x4 = t.store_expect(x3, np.sum(a, axis=(1,), keepdims=True) * 0.5 * 2)
     t.set_store_inplace(x4)
-    assert(t.run_check())
+    assert (t.run_check())
     addrs = set()
     for line in t.das().split("\n"):
         if "store.u8" in line:
             addrs.add(line.strip().split(" ")[2])
-    assert(len(addrs) == 2)
+    assert (len(addrs) == 2)

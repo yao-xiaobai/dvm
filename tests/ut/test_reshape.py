@@ -16,8 +16,11 @@
 import pytest
 import numpy as np
 from dvm.tester import Tester
+from tests.mark_utils import arg_mark
 
-@pytest.mark.parametrize("shape1, shape2, shape3, reduce_dims", 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.parametrize("shape1, shape2, shape3, reduce_dims",
                          [[(10, 3, 1), (10, 3, 4), (1, 10, 12), (2,)],
                           [(10, 3, 1), (10, 3, 4), (1, 10, 12), (1,)]])
 def test_reduce_forward(shape1, shape2, shape3, reduce_dims):
@@ -33,8 +36,10 @@ def test_reduce_forward(shape1, shape2, shape3, reduce_dims):
     c = np.reshape(c, shape3)
     e = np.sum(c, reduce_dims, keepdims=True)
     t.store_expect(z, e)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("shape1", [(16, 16)])
 @pytest.mark.parametrize("shape2", [(32, 8)])
 def test_unary(shape1, shape2):
@@ -47,6 +52,8 @@ def test_unary(shape1, shape2):
     t.store_expect(d, 3.0)
     assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("shape1", [(16, 16)])
 @pytest.mark.parametrize("shape2", [(32, 8)])
 def test_cast(shape1, shape2):
@@ -60,7 +67,9 @@ def test_cast(shape1, shape2):
     t.store_expect(d, 3.0)
     assert (t.run_check())
 
-@pytest.mark.parametrize("shape",[(3, 3)])
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.parametrize("shape", [(3, 3)])
 @pytest.mark.parametrize("shape2", [(9,)])
 @pytest.mark.parametrize('type, eps', [(np.float32, 1e-5)])
 def test_select_forward(shape, shape2, type, eps):
@@ -73,59 +82,71 @@ def test_select_forward(shape, shape2, type, eps):
     y = t.reshape(y, shape)
     z = t.load(b)
     z = t.select(x, y, z)
-    t.store_expect(z, np.select([c == True, c == False],[a.reshape(shape), b]), eps)
-    assert(t.run_check())
+    t.store_expect(z, np.select([c == True, c == False], [a.reshape(shape), b]), eps)
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_broadcast_backward():
     t = Tester()
-    b = np.full([1,8], 0.3, np.float32)
+    b = np.full([1, 8], 0.3, np.float32)
     y = t.load(b)
     z = t.broadcast(y, [10, 8])
     z = t.reshape(z, [10, 1, 8])
     z = t.broadcast(z, [10, 4, 8])
     t.store_expect(z, 0.3000)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_broadcast_forward():
     t = Tester()
     b = np.full([10, 3, 4], 0.3, np.float32)
     y = t.load(b)
     z = t.reshape(y, [1, 10, 12])
-    z = t.broadcast(z, [8, 10 ,12])
+    z = t.broadcast(z, [8, 10, 12])
     t.store_expect(z, 0.3000)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_broadcast_s():
     t = Tester()
     z = t.broadcast(0.3, [3, 10], "float32", True)
     z = t.reshape(z, [3, 1, 10])
     z = t.broadcast(z, [3, 10, 10])
     t.store_expect(z, 0.3000)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_multi_reshape_1():
     t = Tester()
     a = np.random.rand(54, 89).astype(np.float32)
     x = t.load(a)
-    y = t.reshape(x, [89,54])
+    y = t.reshape(x, [89, 54])
     y = t.unary("Sqrt", y)
     z = t.unary("Reciprocal", x)
-    z = t.reshape(z, [89,54])
+    z = t.reshape(z, [89, 54])
     z = t.binary("Add", y, z)
     expect = np.add(np.sqrt(a), np.reciprocal(a)).reshape([89, 54])
     t.store_expect(z, expect)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_multi_reshape_2():
     t = Tester()
     a = np.random.rand(54, 89).astype(np.float32)
     x = t.load(a)
-    y = t.reshape(x, [89,54])
+    y = t.reshape(x, [89, 54])
     y = t.unary("Sqrt", y)
     z = t.reshape(y, [178, 27])
     t.store_expect(z, np.sqrt(a).reshape([178, 27]))
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_element_any_forward():
     t = Tester()
     a = np.full([10, 10], 0, np.float32)
@@ -138,6 +159,8 @@ def test_element_any_forward():
     t.run_check()
     assert t.output(b)[0] == 1
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_unalign_broadcast():
     t = Tester()
     a = np.full([1, 320], 0.3, np.float16)
@@ -148,8 +171,10 @@ def test_unalign_broadcast():
     x4 = t.reshape(x3, [320])
     x5 = t.binary("Mul", x4, x2)
     t.store_expect(x5, 0.06)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_reduce_lead_dim():
     t = Tester()
     a = np.random.normal(-0.5, 0.5, [128, 1]).astype(np.float32)
@@ -157,11 +182,13 @@ def test_reduce_lead_dim():
     x = t.reshape(x, [1, 128])
     y = t.reduce("sum", x, [1], True)
     t.store_expect(y, np.sum(a, (0,), keepdims=True))
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('shape1, shape2', [([2, 3, 64], [2, 6, 32]),
-  ([1000, 4], [100, 40]), # lead dim
-])
+                                            ([1000, 4], [100, 40]),  # lead dim
+                                            ])
 def test_reshape(shape1, shape2):
     t = Tester()
     a = np.full(shape1, 0.3, np.float32)
@@ -170,8 +197,10 @@ def test_reshape(shape1, shape2):
     z = t.reshape(y, shape2)
     r = t.unary("Sqrt", z)
     t.store_expect(r, 0.42426)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('shape1, shape2', [([2, 3, 64], [2, 6, 32]), ([128], [128, 1])])
 def test_reshape_direct_store(shape1, shape2):
     t = Tester()
@@ -180,17 +209,19 @@ def test_reshape_direct_store(shape1, shape2):
     y = t.binary("Mul", x, 0.6)
     z = t.reshape(y, shape2)
     t.store_expect(z, 0.18)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('shape1, shape2', [
-    ([1000, 4], [100, 40]), # 2 -> 2
-    ([1000, 4], [20,5,40]), # 2 -> 3
-    ([3,1000, 4], [3, 20,5,40]), # 2-> 3, begin > 0
-    ([3,20, 5, 4, 2], [3, 10,40, 2]), # 3 -2, begin > 0, size <  end
-    ([3, 2, 10, 64], [6, 10, 16, 4]), # range 2
-    ([3, 2, 1, 10], [6, 1, 10]), # back 1: 1, 1
-    ([3, 2, 1, 1,10], [6, 1, 10]), # back1: 2, 1
-    ([3, 2, 1,10], [6, 1,1, 10]) # back1: 1, 2
+    ([1000, 4], [100, 40]),  # 2 -> 2
+    ([1000, 4], [20, 5, 40]),  # 2 -> 3
+    ([3, 1000, 4], [3, 20, 5, 40]),  # 2-> 3, begin > 0
+    ([3, 20, 5, 4, 2], [3, 10, 40, 2]),  # 3 -2, begin > 0, size <  end
+    ([3, 2, 10, 64], [6, 10, 16, 4]),  # range 2
+    ([3, 2, 1, 10], [6, 1, 10]),  # back 1: 1, 1
+    ([3, 2, 1, 1, 10], [6, 1, 10]),  # back1: 2, 1
+    ([3, 2, 1, 10], [6, 1, 1, 10])  # back1: 1, 2
 ])
 def test_reshape_broker_shapes(shape1, shape2):
     t = Tester()
@@ -200,14 +231,16 @@ def test_reshape_broker_shapes(shape1, shape2):
     z = t.reshape(y, shape2)
     r = t.binary("Add", z, 0.1)
     t.store_expect(r, (a * 0.6).reshape(shape2) + 0.1)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('shape_a, shape_b, shape_c, red_dims', [
-    ([10, 64], [10, 1], [2, 5, 64], (1,)), # forward no split of elem
-    ([10, 64], [10, 1], [10, 4, 16], (2,)), # forward no split of broad
-    ([10,4, 64], [10,4,1], [10, 32, 8], (0,)), # forward split
-    ([2, 10, 64], [64], [20, 64], (1,)), # forward dim broadcast
-    ([10,4, 64], [10,4,1], [10, 32, 8], (1,)) # splitcodegen: forward+backward split
+    ([10, 64], [10, 1], [2, 5, 64], (1,)),  # forward no split of elem
+    ([10, 64], [10, 1], [10, 4, 16], (2,)),  # forward no split of broad
+    ([10, 4, 64], [10, 4, 1], [10, 32, 8], (0,)),  # forward split
+    ([2, 10, 64], [64], [20, 64], (1,)),  # forward dim broadcast
+    ([10, 4, 64], [10, 4, 1], [10, 32, 8], (1,))  # splitcodegen: forward+backward split
 ])
 def test_reshape_broker_prop(shape_a, shape_b, shape_c, red_dims):
     ''' add(a, b) -> reshape(c) - > reduce(dims) '''
@@ -220,8 +253,10 @@ def test_reshape_broker_prop(shape_a, shape_b, shape_c, red_dims):
     x4 = t.reshape(x3, shape_c)
     x5 = t.reduce("sum", x4, red_dims, True)
     t.store_expect(x5, np.sum((a + b).reshape(shape_c), axis=red_dims, keepdims=True), 1e-4)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 def test_matmul_post_fusion_forward():
     t = Tester("mix")
@@ -234,10 +269,12 @@ def test_matmul_post_fusion_forward():
     b = t.load(bx)
     c = t.matmul(a, b, False, False)
     e = t.reshape(c, (2, 510, 48, 64))
-    expect = np.reshape(np_c,(2, 510, 48, 64))
-    t.store_expect(e, np.reshape(expect,(2, 510, 48, 64)), 2e-3)
+    expect = np.reshape(np_c, (2, 510, 48, 64))
+    t.store_expect(e, np.reshape(expect, (2, 510, 48, 64)), 2e-3)
     assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 def test_matmul_post_fusion_sload():
     t = Tester("mix")

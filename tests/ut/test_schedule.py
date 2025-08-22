@@ -16,7 +16,10 @@
 import pytest
 import numpy as np
 from dvm.tester import Tester
+from tests.mark_utils import arg_mark
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_vector_parallel():
     t = Tester("sch")
     n1 = t.add_stage("aiv")
@@ -38,8 +41,10 @@ def test_vector_parallel():
     t.set_max_thread(n2, 10)
     t.parallel(n1, n2)
     t.schedule()
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def _matmul_expect(a, b, trans_a=False, trans_b=False):
     out_type = a.dtype
     if trans_a:
@@ -48,6 +53,8 @@ def _matmul_expect(a, b, trans_a=False, trans_b=False):
         b = b.T
     return np.matmul(a.astype(np.float32), b.astype(np.float32)).astype(out_type)
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_cube_parallel():
     t = Tester("sch")
     w = np.random.normal(0, 0.1, [512, 1024]).astype(np.float16)
@@ -61,12 +68,14 @@ def test_cube_parallel():
     y0 = t.matmul(t.load(b), t.load(w), False, False)
     t.store_expect(y0, _matmul_expect(b, w), 2e-3)
 
-    t.set_max_thread(n1, 10) 
-    t.set_max_thread(n2, 10) 
+    t.set_max_thread(n1, 10)
+    t.set_max_thread(n2, 10)
     t.parallel(n1, n2)
     t.schedule()
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_cube_vector_parallel():
     t = Tester("sch")
     n1 = t.add_stage("aic")
@@ -83,4 +92,4 @@ def test_cube_vector_parallel():
 
     t.parallel(n1, n2)
     t.schedule()
-    assert(t.run_check())
+    assert (t.run_check())

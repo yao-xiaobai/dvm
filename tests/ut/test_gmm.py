@@ -16,6 +16,7 @@
 import pytest
 import numpy as np
 from dvm.tester import Tester
+from tests.mark_utils import arg_mark
 
 import numpy as np
 
@@ -76,6 +77,7 @@ def np_gmm_split_k(x, w, b, group_list):
     return out
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize(
     "m, n, k, group_list",
@@ -101,11 +103,12 @@ def test_gmm(m, n, k, group_list, trans):
     x_d = t.load(x)
     w_d = t.load(w)
     group_list_d = t.load(group_list)
-    res = t.gmm(x_d, w_d, trans[0], trans[1],  None, group_list_d, 0)
+    res = t.gmm(x_d, w_d, trans[0], trans[1], None, group_list_d, 0)
     t.store_expect(res, expect)
     assert t.run_check()
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize(
     "m, n, k, group_list",
@@ -131,6 +134,7 @@ def test_gmm_bias(m, n, k, group_list):
     assert t.run_check()
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize("m, n, k, group_list", [[1024, 4096, 512, [512, 1024]]])
 def test_gmm_bias_bf16(m, n, k, group_list):
@@ -153,6 +157,7 @@ def test_gmm_bias_bf16(m, n, k, group_list):
     assert t.run_check()
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 def test_dyn_gmm_type0():
     t = Tester("dyn_mix")
@@ -174,9 +179,10 @@ def test_dyn_gmm_type0():
         t.input(w, w_data)
         t.input(group_list, group_list_data)
         t.run()
-        assert(t.check(out, expect, 1e-3))
+        assert (t.check(out, expect, 1e-3))
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize(
     "m, n, k, group_list",
@@ -200,11 +206,12 @@ def test_gmm_type2(m, n, k, group_list, trans):
     x_d = t.load(x)
     w_d = t.load(w)
     group_list_d = t.load(group_list)
-    res = t.gmm(x_d, w_d, trans[0], trans[1],  None, group_list_d, 2)
+    res = t.gmm(x_d, w_d, trans[0], trans[1], None, group_list_d, 2)
     t.store_expect(res, expect)
     assert t.run_check()
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize(
     "m, n, k, group_list",
@@ -229,13 +236,14 @@ def test_gmm_type2_postfusion(m, n, k, group_list):
     w_d = t.load(w)
     d_d = t.load(d)
     group_list_d = t.load(group_list)
-    res = t.gmm(x_d, w_d, False, False,  None, group_list_d, 2)
+    res = t.gmm(x_d, w_d, False, False, None, group_list_d, 2)
     res = t.cast(res, "float32")
     res = t.binary("Add", d_d, res)
     t.store_expect(res, expect.astype(np.float16).astype(np.float32) + d, 1e-3)
     assert t.run_check()
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 def test_dyn_gmm_type2():
     t = Tester("dyn_mix")
@@ -263,4 +271,4 @@ def test_dyn_gmm_type2():
         t.input(z, z_data)
         t.input(group_list, group_list_data)
         t.run()
-        assert(t.check(out, expect + z_data, 1e-3))
+        assert (t.check(out, expect + z_data, 1e-3))
