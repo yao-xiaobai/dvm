@@ -389,8 +389,7 @@ class NDStridedSliceLoad : public NDSliceLoad {
  public:
   NDStridedSliceLoad(void *src, ShapeRef *src_ref, ShapeRef *start_ref, ShapeRef *end_ref, ShapeRef *step_ref,
                      DType type_id = kFloat32)
-      : NDSliceLoad(src, src_ref, start_ref, &shape_, type_id), end_ref_(end_ref), step_ref_(step_ref) {
-  }
+      : NDSliceLoad(src, src_ref, start_ref, &shape_, type_id), end_ref_(end_ref), step_ref_(step_ref) {}
   void Normalize(std::vector<NDObject *> &run_ops) {
     ASSERT(std::all_of(step_ref_->data, step_ref_->data + step_ref_->size, [](int64_t i) { return i == 1; }));
     shape_.Resize(src_ref_->size);
@@ -412,8 +411,7 @@ class NDStridedSliceLoad : public NDSliceLoad {
 
 class ReshapeRankOp : public ReshapeOp {
  public:
-  ReshapeRankOp(NDObject *input, const Communicator *comm)
-   : ReshapeOp(input, nullptr), comm_(comm) {
+  ReshapeRankOp(NDObject *input, const Communicator *comm) : ReshapeOp(input, nullptr), comm_(comm) {
     shape_ref_ = input->shape_ref_;
   }
   void Normalize(std::vector<NDObject *> &run_ops) {
@@ -940,7 +938,7 @@ int Kernel::MsprofLaunch(const char *op_name, const char *op_fullname, const Rel
     }
     auto stores = reinterpret_cast<NDAccess **>(reloc_table.outputs);
     for (size_t i = 0; i < reloc_table.outputs_size; ++i) {
-      info.AppendInput(*stores++);
+      info.AppendOutput(*stores++);
     }
     msprof_helper_->InitReportNode();
   } else if (kernel_->KType() == kDynShape) {
@@ -970,31 +968,39 @@ int Kernel::EagerMsprofLaunch(void *stream) {
     auto target = vector_kernel->code_.target_;
     std::ostringstream oss;
     oss << "Dvm";
+    std::vector<NDObject *> inputs;
+    std::vector<NDObject *> outputs;
     if (target > Code::kTargetVec) {
-      oss << "MatMul";
       auto cube_op = VKernelE::GetCubeOp(kernels[i]);
-      info.AppendInput(cube_op->lhs_);
-      info.AppendInput(cube_op->rhs_);
-      if (cube_op->bias_) {
-        info.AppendInput(cube_op->bias_);
+      if (cube_op) {
+        oss << "MatMul";
+        inputs.emplace_back(cube_op->lhs_);
+        inputs.emplace_back(cube_op->rhs_);
+        if (cube_op->bias_) {
+          inputs.emplace_back(cube_op->bias_);
+        }
+        if (cube_op->output_->IsStore()) {
+          outputs.emplace_back(cube_op->output_);
+        }
       }
     }
     for (auto op : vector_kernel->objects_) {
       if (op->IsLoad()) {
-        info.AppendInput(op);
+        inputs.emplace_back(op);
+      } else if (op->IsStore()) {
+        outputs.emplace_back(op);
       }
       if (op->GetObjectType() != kStore && op->GetObjectType() != kLoad) {
         op->Dump(false, oss);
       }
     }
-    if (target > Code::kTargetVec) {
-      auto cube_op = VKernelE::GetCubeOp(kernels[i]);
-      if (cube_op->output_->IsStore()) {
-        info.AppendOutput(cube_op->output_);
+    for (auto op : inputs) {
+      if (op->flags_ & OBJ_FLAG_EAGER) {
+        info.AppendInput(op);
       }
     }
-    for (auto op : vector_kernel->objects_) {
-      if (op->IsStore()) {
+    for (auto op : outputs) {
+      if (op->flags_ & OBJ_FLAG_EAGER) {
         info.AppendOutput(op);
       }
     }
@@ -1069,7 +1075,7 @@ StageNode *Kernel::AddStage(MetaStageType meta_type) {
   } else if (meta_type == kMetaCube) {
     node = new CubeNode();
   } else {
-    node = nullptr; // TODO:
+    node = nullptr;  // TODO:
   }
   kernel->root_.Add(node);
   kernel->SetCurrent(node);
@@ -1081,9 +1087,7 @@ int Kernel::Schedule() {
   return static_cast<SchKernel *>(kernel_)->Schedule();
 }
 
-void Kernel::SetMaxThread(StageNode *node, size_t max_thread) {
-  node->SetMaxThread(max_thread);
-}
+void Kernel::SetMaxThread(StageNode *node, size_t max_thread) { node->SetMaxThread(max_thread); }
 
 StageNode *Kernel::Parallel(StageNode **nodes, size_t node_num) {
   auto parent = nodes[0]->parent_;
