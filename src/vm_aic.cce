@@ -456,6 +456,7 @@ class TileVisitor {
     swizzle_ = op->swizzle;
     gm_msg_ = reinterpret_cast<__gm__ vMixGroupMsg *>(op->gm_pos + sizeof(vMixGroupMsg) * blockidx);
     pos_last_ = pos_ = INVALID_TILE_POS;
+    vblock_ = blockidx | blocknum << 48;
     if (m.flags & V_CUBE_FLAG_GROUPED_LIST) {
       group_info_ = op->group_list_size << V_GMM_G_SIZE_OFFSET;
       gm_group_list_ = reinterpret_cast<__gm__ int64_t *>(op->gm_group_list);
@@ -466,7 +467,6 @@ class TileVisitor {
       tile_loop_ = tile_num << 32 | blockidx;
     }
     UpdateNext(m);
-    vblock_ = blockidx | blocknum << 48;
   }
 
   template <bool init>
