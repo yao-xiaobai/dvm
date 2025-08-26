@@ -166,7 +166,7 @@ class System {
   uint64_t cube_core_num_;
   SocType soc_name_{kSocUnknow};
 
-  void *rt_handle_;
+  void *rt_handle_{nullptr};
   void *comm_stream_{nullptr};
   rtError_t (*rt_get_c2c_addr_)(uint64_t *addr, uint32_t *len){nullptr};
 };

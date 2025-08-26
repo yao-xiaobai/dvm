@@ -237,7 +237,9 @@ System::~System() {
     delete lazy_tuner_;
   }
 #ifndef VK_SIM_MODEL
-  dlclose(rt_handle_);
+  if (rt_handle_) {
+    dlclose(rt_handle_);
+  }
 #endif
 }
 
