@@ -32,15 +32,18 @@ class CodeGenHelper {
   };
 
   CodeGenHelper(VectorKernel &kernel, uint32_t xbuf_size) : xbuf_size_(xbuf_size), kernel_(kernel) {}
-  uint8_t *Generate(uint8_t *code_begin, uint64_t code_reserve) {
+  uint8_t *Generate(uint8_t *code_begin, uint64_t code_reserve, uint32_t tile_size) {
     uint64_t *code_ptr = reinterpret_cast<uint64_t *>(code_begin);
     static_xbuf_ = code_reserve;
     for (auto op : kernel_.static_ops_) {
       op->xbuf_ = static_xbuf_;
-      static_xbuf_ += xbuf_size_;
       if (op->obj_id_ == kMultiLoad) {
-        static_xbuf_ += xbuf_size_;
+        static_xbuf_ += xbuf_size_ + xbuf_size_;
         static_cast<NDMultiLoad *>(op)->xbuf_size_ = xbuf_size_;
+      } else if (op->type_id_ != kernel_.max_type_) {
+        static_xbuf_ += tile_size * ITEM_SIZE[op->type_id_];
+      } else {
+        static_xbuf_ += xbuf_size_;
       }
     }
     if (auto comm = kernel_.comm_op_) {
@@ -173,7 +176,7 @@ class CodeGenHelper {
           ASSERT(0);
           break;
       }  // end switch
-    }  // end for op
+    }    // end for op
     *code_ptr++ = 0;
     BackwardSync();
     return reinterpret_cast<uint8_t *>(code_ptr);
@@ -526,7 +529,8 @@ static int64_t GetDivision(int64_t val, int64_t min) {
   return -1;
 }
 
-int64_t VectorKernel::BodyTiling(int64_t tile_size, int64_t size_limit, int64_t core_limit, const PropRange &range, TileParam &tp) {
+int64_t VectorKernel::BodyTiling(int64_t tile_size, int64_t size_limit, int64_t core_limit, const PropRange &range,
+                                 TileParam &tp) {
   auto cost_measure = [core_limit](int64_t factor, int64_t tile_num) -> int64_t {
     return CeilDiv(tile_num, core_limit) * (factor + 2);
   };
@@ -709,7 +713,13 @@ std::string &VKernel::DisAssemble() {
 uint8_t *VectorKernel::DoCodeGen(uint64_t core_limit, uint8_t *code_ptr, uint64_t code_reserve) {
   int peak_live = Analyze();
   int64_t free_mem = g_system.LocalMemSize() - ReserveCodeSize();
-  int64_t tile_size_limit = free_mem / (ITEM_SIZE[max_type_] * peak_live);  // max tile_size for each op
+  int64_t peak_size = ITEM_SIZE[max_type_] * peak_live;
+  if (max_type_ != min_type_ && !comm_op_) {
+    for (auto &op : static_ops_) {
+      peak_size -= ITEM_SIZE[max_type_] - ITEM_SIZE[op->type_id_];
+    }
+  }
+  int64_t tile_size_limit = free_mem / peak_size;  // max tile_size for each op
   // tiling
   if (likely(tiles_.empty())) {
     ShapeTiling(tile_size_limit, core_limit);
@@ -735,7 +745,7 @@ uint8_t *VectorKernel::DoCodeGen(uint64_t core_limit, uint8_t *code_ptr, uint64_
   code_.block_dim_ = core_limit;
   forward_event_num_ = backward_event_num_ = g_system.EventNum();
   CodeGenHelper helper(*this, tile_size * ITEM_SIZE[max_type_]);
-  auto code_end = helper.Generate(code_ptr, code_reserve);
+  auto code_end = helper.Generate(code_ptr, code_reserve, tile_size);
   ASSERT(static_cast<uint64_t>(code_end - code_ptr) <= code_reserve);
   return code_end;
 }
@@ -792,9 +802,7 @@ void VectorKernel::Dump(std::ostringstream &oss, const std::string &indent) {
 #define OP_LIVE(op) (op->xbuf_)
 #define OP_LIVE_D(op) (op->xbuf_ == 1)
 
-static inline bool RhsInplaceCheck(NDObject *obj) {
-  return obj->MetaFlags() & ObjectMeta::kRhsReuse;
-}
+static inline bool RhsInplaceCheck(NDObject *obj) { return obj->MetaFlags() & ObjectMeta::kRhsReuse; }
 
 static inline bool LhsInplaceCheck(NDObject *obj) {
   if (obj->obj_id_ == kCast) {
@@ -956,8 +964,8 @@ void VKernelS::StaticInit(const std::vector<NDObject *> &objects) {
   }
 }
 
-static inline void SetPdHead(NDObject *op, NDObject *head)  { op->insn_ = reinterpret_cast<uint64_t *>(head); }
-static inline NDObject *GetPdHead(NDObject *op)  { return reinterpret_cast<NDObject *>(op->insn_); }
+static inline void SetPdHead(NDObject *op, NDObject *head) { op->insn_ = reinterpret_cast<uint64_t *>(head); }
+static inline NDObject *GetPdHead(NDObject *op) { return reinterpret_cast<NDObject *>(op->insn_); }
 static inline bool IsBroker(NDObject *op) { return op->obj_id_ == kReshape || op->obj_id_ == kOneHot; }
 
 void VKernelS::BrokerInit() {
@@ -1099,7 +1107,7 @@ class DomainUnifier {
 
   void ReshapeRange(int prop, int range_begin, int range_size, const DimArray &update) {
     for (auto op : objects_) {
-      if (op->prop_id_ != prop) continue;;
+      if (op->prop_id_ != prop) continue;
       if (auto ndd = op->Ndd(); ndd != nullptr) {
         auto &dims = ndd->dims;
         int dim_size = static_cast<int>(dims.size());
@@ -1308,9 +1316,7 @@ uint64_t VKernelS::CodeGen() {
   return DoCodeGen(g_system.CoreNum());
 }
 
-void VKernelS::Append(NDObject *obj) {
-  build_ops_.push_back(obj);
-}
+void VKernelS::Append(NDObject *obj) { build_ops_.push_back(obj); }
 
 bool VKernelS::NormBuild() {
   if (!Normalize(false, true)) {
@@ -1365,7 +1371,7 @@ class IsolateWrapVP : public CodeWrap {
       code->DisAssemble(oss);
       oss << std::endl;
     }
-    return term_ ? true :  next_->DasWrap(oss);
+    return term_ ? true : next_->DasWrap(oss);
   }
   std::vector<Code *> codes_;
   bool term_{false};
@@ -1425,7 +1431,8 @@ uint64_t VKernelP::CodeGen() {
   return ws_size;
 }
 
-uint64_t VKernelP::CodeGenVE(VKernelS *kernel, RedVisitCoder *visit, uint8_t *code_begin, uint64_t code_size, uint64_t ws_size) {
+uint64_t VKernelP::CodeGenVE(VKernelS *kernel, RedVisitCoder *visit, uint8_t *code_begin, uint64_t code_size,
+                             uint64_t ws_size) {
   auto &code = kernel->code_;
   code.Alloc(code_size + Code::HeadSize() + RedVisitCoder::BCODE_MAX);
   memcpy_s(code.data_ + Code::HeadSize(), code_size, code_begin, code_size);
