@@ -2,11 +2,13 @@ import numpy as np
 import pytest
 from dvm.tester import Tester
 import shutil
+from tests.mark_utils import arg_mark
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("mode", ["static", "eager"])
 def test_aiv(mode):
-    path_name = "./profile_aic"
+    path_name = "./profile_aiv"
     t = Tester(mode)
     a = np.random.normal(0, 0.1, [32, 256]).astype(np.float16)
     x = t.load(a)
@@ -14,10 +16,11 @@ def test_aiv(mode):
     t.store_expect(y, a + 1)
     assert (t.run_check())
     info = t.run_msprof(path_name)
-    shutil.rmtree(path_name) 
+    shutil.rmtree(path_name)
     assert ("AI_VECTOR" in info)
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("mode", ["mix", "eager"])
 def test_aic(mode):
     path_name = "./profile_aic"
@@ -32,10 +35,11 @@ def test_aic(mode):
     t.store_expect(z, expect, 1e-3)
     assert (t.run_check())
     info = t.run_msprof(path_name)
-    shutil.rmtree(path_name) 
+    shutil.rmtree(path_name)
     assert ("AI_CORE" in info)
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("mode", ["mix", "eager"])
 def test_mix_aic(mode):
     path_name = "./profile_mix_aic"
@@ -53,5 +57,5 @@ def test_mix_aic(mode):
     t.store_expect(z, expect + c, 1e-3)
     assert (t.run_check())
     info = t.run_msprof(path_name)
-    shutil.rmtree(path_name) 
+    shutil.rmtree(path_name)
     assert ("MIX_AIC" in info)

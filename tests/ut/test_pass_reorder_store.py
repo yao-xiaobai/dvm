@@ -16,8 +16,10 @@
 import numpy as np
 from dvm.tester import Tester
 from utils import Graph
+from tests.mark_utils import arg_mark
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_reorder_store():
     t = Tester()
     a = np.full([8], 2, np.float16)
@@ -36,6 +38,7 @@ def test_reorder_store():
     assert (g[3].input(0) == g[2])
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_reorder_multi_store():
     t = Tester()
     a = np.full([8], 9, np.float16)

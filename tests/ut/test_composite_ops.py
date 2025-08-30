@@ -16,11 +16,14 @@
 import pytest
 import numpy as np
 from dvm.tester import Tester
+from tests.mark_utils import arg_mark
+
 
 def gelu(x):
     return 0.5 * x * (1 + np.tanh(np.sqrt(2 / np.pi) * (x + 0.044715 * np.power(x, 3))))
 
-def Tanh(t, x): # tanh(x) = (e^x - e^{-x})/(e^x + e^{-x})
+
+def Tanh(t, x):  # tanh(x) = (e^x - e^{-x})/(e^x + e^{-x})
     fx = t.binary("Mul", x, -1.0)
     e = t.unary("Exp", x)
     fe = t.unary("Exp", fx)
@@ -29,6 +32,8 @@ def Tanh(t, x): # tanh(x) = (e^x - e^{-x})/(e^x + e^{-x})
     div = t.binary("Div", sub, add)
     return div
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('type', [np.float16, np.float32])
 def test_gelu_tanh(type):
     t = Tester()
@@ -36,9 +41,11 @@ def test_gelu_tanh(type):
     x = t.load(a)
     tmp = Tanh(t, x)
     t.store_expect(tmp, np.tanh(a))
-    
-    assert(t.run_check())
 
+    assert (t.run_check())
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('type', [np.float16, np.float32])
 def test_gelu_expander_8_op(type):
     t = Tester()
@@ -56,5 +63,5 @@ def test_gelu_expander_8_op(type):
     tmp = t.binary("Div", x, tmp)
     # ms_gelu = ops.GeLU()(Tensor(a)), consistent with Mindpore verification
     t.store_expect(tmp, gelu(a))
-    
-    assert(t.run_check())
+
+    assert (t.run_check())

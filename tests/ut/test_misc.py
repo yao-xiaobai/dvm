@@ -16,11 +16,14 @@
 import pytest
 import numpy as np
 from dvm.tester import Tester
+from tests.mark_utils import arg_mark
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_copy():
     t = Tester()
     a = np.full([4, 32], 0.5, np.float32)
     x = t.load(a)
     y = t.copy(x)
     out = t.store_expect(y, 0.5)
-    assert(t.run_check())
+    assert (t.run_check())

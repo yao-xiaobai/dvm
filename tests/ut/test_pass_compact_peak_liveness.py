@@ -15,6 +15,7 @@
 
 import numpy as np
 from dvm.tester import Tester
+from tests.mark_utils import arg_mark
 
 
 def assert_liveness_compacked(capfd):
@@ -25,6 +26,7 @@ def assert_liveness_compacked(capfd):
     assert (peak_live_after < peak_live_before)
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_elemwise_1(capfd):
     t = Tester()
     a = np.full([128, 32], 2, np.float16)
@@ -49,6 +51,7 @@ def test_elemwise_1(capfd):
     assert_liveness_compacked(capfd)
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_elemwise_2(capfd):
     t = Tester()
     a = np.full([128, 32], 23, np.float16)
@@ -72,6 +75,7 @@ def test_elemwise_2(capfd):
     assert_liveness_compacked(capfd)
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_select(capfd):
     t = Tester()
     a = np.full([128, 32], 23, np.float16)

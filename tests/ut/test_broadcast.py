@@ -16,8 +16,10 @@
 import pytest
 import numpy as np
 from dvm.tester import Tester
+from tests.mark_utils import arg_mark
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('type', [np.float16, np.float32, np.int32])
 def test_broadcast_x(type):
     t = Tester()
@@ -28,6 +30,7 @@ def test_broadcast_x(type):
     assert (t.run_check())
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('type', [np.float16, np.float32, np.int32])
 def test_broadcast_x_2(type):
     t = Tester()
@@ -37,10 +40,11 @@ def test_broadcast_x_2(type):
     y = t.load(b)
     z = t.broadcast(x, [16, 64])
     r = t.binary("Add", z, y)
-    t.store_expect(r, a+b)
+    t.store_expect(r, a + b)
     assert (t.run_check())
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('type', [np.float16, np.float32, np.int32])
 def test_broadcast_y(type):
     t = Tester()
@@ -50,6 +54,8 @@ def test_broadcast_y(type):
     t.store_expect(y, np.broadcast_to(a, [8, 32]))
     assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('type', [np.float16, np.float32])
 def test_broadcast_multi(type):
     t = Tester()
@@ -61,11 +67,13 @@ def test_broadcast_multi(type):
     z = t.broadcast(z, [10, 33, 64])
     x = t.load(a)
     s = t.binary("Add", x, z)
-    t.store_expect(s, a+b+0.1)
-    assert(t.run_check())
+    t.store_expect(s, a + b + 0.1)
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_broadcast_large_shape():
-    src_shape  = [20, 30, 1, 50]
+    src_shape = [20, 30, 1, 50]
     dst_shape = [20, 30, 40, 50]
     t = Tester()
     a = np.random.random(src_shape).astype(np.float32)
@@ -73,8 +81,10 @@ def test_broadcast_large_shape():
     x = t.load(a)
     y = t.broadcast(x, dst_shape)
     t.store_expect(y, np_res)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_broadcastx_repeat_overflow():
     t = Tester()
     np.random.seed(1)
@@ -83,8 +93,10 @@ def test_broadcastx_repeat_overflow():
     z0 = t.broadcast(la0, [184965, 1])
     expect = np.broadcast_to(a0, (184965, 1))
     t.store_expect(z0, expect)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_broadcastx_unalign_load():
     t = Tester()
     np.random.seed(1)
@@ -93,8 +105,10 @@ def test_broadcastx_unalign_load():
     z0 = t.broadcast(la0, [3, 4, 5])
     expect = np.broadcast_to(a0, (3, 4, 5))
     t.store_expect(z0, expect)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_broadcastx_bf16():
     t = Tester()
     np.random.seed(1)
@@ -103,18 +117,22 @@ def test_broadcastx_bf16():
     z0 = t.broadcast(la0, [30, 40, 5])
     expect = np.broadcast_to(a0, (30, 40, 5))
     t.store_expect(z0, expect, 5e-3)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_broadcast_s():
     t = Tester()
     x = t.broadcast(0.2, [2, 64], "float32", True)
     t.store_expect(x, 0.2)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('lead_dim', [1024, 511])
 def test_broadcast_store_rank_1(lead_dim):
     t = Tester()
-    a0 = np.random.normal(0, 1, [2, 1,lead_dim]).astype(np.float32)
+    a0 = np.random.normal(0, 1, [2, 1, lead_dim]).astype(np.float32)
     la0 = t.load(a0)
     la0 = t.binary("Add", la0, 0.5)
     e1 = a0 + 0.5
@@ -124,24 +142,28 @@ def test_broadcast_store_rank_1(lead_dim):
     t.store_expect(z0, e2)
     t.tile(2, 2, 2)
     t.tile(1, 1, 48)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('lead_dim', [1024, 511])
 def test_broadcast_store_rank_2(lead_dim):
     t = Tester()
-    a0 = np.random.normal(0, 1, [2, 1, 4*lead_dim]).astype(np.float32)
+    a0 = np.random.normal(0, 1, [2, 1, 4 * lead_dim]).astype(np.float32)
     la0 = t.load(a0)
     la0 = t.binary("Add", la0, 0.5)
     e1 = a0 + 0.5
     t.store_expect(la0, e1)
-    z0 = t.broadcast(la0, [2, 3, 4*lead_dim])
-    e2 = np.broadcast_to(e1, (2, 3, 4*lead_dim))
+    z0 = t.broadcast(la0, [2, 3, 4 * lead_dim])
+    e2 = np.broadcast_to(e1, (2, 3, 4 * lead_dim))
     t.store_expect(z0, e2)
     t.tile(2, 2, 2)
     t.tile(1, 1, 3)
     t.tile(0, 0, 4)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('lead_dim', [1024, 511])
 def test_broadcast_store_rank_3(lead_dim):
     t = Tester()
@@ -157,18 +179,20 @@ def test_broadcast_store_rank_3(lead_dim):
     t.tile(3, 3, 3)
     t.tile(2, 2, 4)
     t.tile(1, 1, 3)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('lead_dim', [1024, 511])
 def test_broadcast_store_rank_4(lead_dim):
     t = Tester()
-    a0 = np.random.normal(0, 1, [2, 1, 4, 1, 2*lead_dim]).astype(np.float32)
+    a0 = np.random.normal(0, 1, [2, 1, 4, 1, 2 * lead_dim]).astype(np.float32)
     la0 = t.load(a0)
     la0 = t.binary("Add", la0, 0.5)
     e1 = a0 + 0.5
     t.store_expect(la0, e1)
-    z0 = t.broadcast(la0, [2, 3, 4, 5, 2*lead_dim])
-    e2 = np.broadcast_to(e1, (2, 3, 4, 5, 2*lead_dim))
+    z0 = t.broadcast(la0, [2, 3, 4, 5, 2 * lead_dim])
+    e2 = np.broadcast_to(e1, (2, 3, 4, 5, 2 * lead_dim))
     t.store_expect(z0, e2)
     t.tile(4, 4, 2)
     t.tile(3, 3, 3)
@@ -176,10 +200,12 @@ def test_broadcast_store_rank_4(lead_dim):
     t.tile(1, 1, 5)
     t.tile(0, 1, 2)
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_broadcast_bool():
     t = Tester()
     a0 = np.array([[True]]).astype(bool)
     x0 = t.load(a0)
-    x1 = t.broadcast(x0, [2,3])
+    x1 = t.broadcast(x0, [2, 3])
     t.store_expect(x1, True)
-    assert(t.run_check())
+    assert (t.run_check())

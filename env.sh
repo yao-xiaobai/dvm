@@ -1,5 +1,7 @@
 #!/bin/bash
 
+CUR_SCRIPT_PATH=$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
+
 # Set Ascend environment variables
 if [[ -z "${ASCEND_TOOLKIT_HOME}" ]]; then
     if [[ -z "${ASCEND_CUSTOM_PATH}" ]]; then
@@ -22,16 +24,33 @@ fi
 
 # Set additional environment variables
 export ASCEND_PATH=${ASCEND_TOOLKIT_HOME}
-export PYTHONPATH=$(pwd)/python:${PYTHONPATH}
+export PYTHONPATH=${CUR_SCRIPT_PATH}:${CUR_SCRIPT_PATH}/python:${PYTHONPATH}
 
-if [ -n "$1" ]; then
+# Set simulator mode
+SOC_NAMES=("910B1" "910B2" "910B3" "910B4")
+if [ $# -eq 1 ]; then
+  soc_name="$1"
+  is_valid=0
+  for value in "${SOC_NAMES[@]}"; do
+    if [ "$1" = "$value" ]; then
+      is_valid=1
+      break
+    fi
+  done
+
+  if [ $is_valid -eq 1 ]; then
     echo "Enabling simulator mode..."
-    export DVM_SOC_NAME=Ascend${1}
+    export DVM_SOC_NAME=Ascend${soc_name}
+    echo "DVM_SOC_NAME: ${DVM_SOC_NAME}"
     export DEVICE_ID=0
     echo "Note: For ESL Model mode, please configure the following:"
     echo "      export LD_LIBRARY_PATH=/path/to/your/esl_lib:\$LD_LIBRARY_PATH"
     echo "Note: For regular simulation mode, please configure the following:"
     echo "      export LD_LIBRARY_PATH=\${ASCEND_PATH}/tools/simulator/\${DVM_SOC_NAME}/lib:\$LD_LIBRARY_PATH"
+  else
+    echo "Invalid param: ${soc_name}"
+    echo "Valid param：${SOC_NAMES[*]}"
+  fi
 fi
 
 # Optional: Print environment summary
@@ -39,4 +58,5 @@ echo "Environment summary:"
 echo "---------------------------------"
 echo "ASCEND_PATH: ${ASCEND_PATH:-Not set}"
 echo "PYBIND11_INCLUDES: ${PYBIND11_INCLUDES:-Not set}"
+echo "PYTHONPATH: ${PYTHONPATH}"
 echo "---------------------------------"

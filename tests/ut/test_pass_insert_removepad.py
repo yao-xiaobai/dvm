@@ -16,7 +16,10 @@
 import pytest
 import numpy as np
 from dvm.tester import Tester
+from tests.mark_utils import arg_mark
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('type', [np.float16, np.float32])
 def test_remove_pad_01(type):
     t = Tester()
@@ -28,37 +31,41 @@ def test_remove_pad_01(type):
     para767_Parameter_15928 = t.load(b)
     para768_Parameter_15930 = t.load(c)
     para769_Parameter_15932 = t.load(d)
-    ret = np.maximum(np.minimum(a*0.5+b,c*0.5+d) - np.maximum(b -0.5*a, d-0.5*c),0)
-    y0 = t.binary("Mul",para766_Parameter_15926, 0.5)
-    y1 = t.binary("Add",para767_Parameter_15928, y0)
-    y2 = t.binary("Mul",para768_Parameter_15930, 0.5)
-    y3 = t.binary("Add",para769_Parameter_15932, y2)
-    y4 = t.binary("Minimum",y1, y3)
-    y5 = t.binary("Sub",para767_Parameter_15928, y0)
-    y6 = t.binary("Sub",para769_Parameter_15932, y2)
-    y7 = t.binary("Maximum",y5, y6)
-    y8 = t.binary("Sub",y4, y7)
-    y9 = t.binary("Maximum",y8, 0)
+    ret = np.maximum(np.minimum(a * 0.5 + b, c * 0.5 + d) - np.maximum(b - 0.5 * a, d - 0.5 * c), 0)
+    y0 = t.binary("Mul", para766_Parameter_15926, 0.5)
+    y1 = t.binary("Add", para767_Parameter_15928, y0)
+    y2 = t.binary("Mul", para768_Parameter_15930, 0.5)
+    y3 = t.binary("Add", para769_Parameter_15932, y2)
+    y4 = t.binary("Minimum", y1, y3)
+    y5 = t.binary("Sub", para767_Parameter_15928, y0)
+    y6 = t.binary("Sub", para769_Parameter_15932, y2)
+    y7 = t.binary("Maximum", y5, y6)
+    y8 = t.binary("Sub", y4, y7)
+    y9 = t.binary("Maximum", y8, 0)
     t.store_expect(y9, ret)
     t.set_passes("InsertRemovePad")
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_remove_pad_02():
     t = Tester()
     a = np.random.normal(0, 1, (32, 1)).astype(np.float32)
     b = np.random.normal(0, 1, (32, 44)).astype(np.float32)
     x = t.load(a)
     y = t.load(b)
-    y0 = t.binary("Mul",x, 0.5)
-    y1 = t.binary("Add",x, y)
-    t.store_expect(y0, 0.5*a)
-    t.store_expect(y1, a+b)
+    y0 = t.binary("Mul", x, 0.5)
+    y1 = t.binary("Add", x, y)
+    t.store_expect(y0, 0.5 * a)
+    t.store_expect(y1, a + b)
     t.set_passes("InsertRemovePad")
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_remove_pad_03():
     t = Tester()
-    tile_space = 40+39
+    tile_space = 40 + 39
     b = np.full([tile_space, 1, 1], 0.3, np.float32)
     y = t.load(b)
     z = t.broadcast(y, [tile_space, 1, 5])
@@ -66,15 +73,16 @@ def test_remove_pad_03():
     z = t.broadcast(z, [tile_space, 32, 5])
     out = t.store_expect(z, 0.4)
     t.set_passes("InsertRemovePad")
-    assert(t.run_check())
+    assert (t.run_check())
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_remove_pad_04():
     t = Tester()
     a = np.random.normal(0, 1, (20, 4096, 1)).astype(np.float32)
     b = np.random.normal(0, 1, (20, 4096, 77)).astype(np.float16)
     c = np.random.normal(0, 1, (20, 4096, 77)).astype(np.float16)
-    expect = (c - a.astype(np.float16))*b*1.2
+    expect = (c - a.astype(np.float16)) * b * 1.2
     a = t.load(a)
     b = t.load(b)
     c = t.load(c)
@@ -86,6 +94,8 @@ def test_remove_pad_04():
     t.set_passes("InsertRemovePad")
     assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_remove_pad_multi_user():
     t = Tester()
     a0 = np.random.normal(0, 100, [1, 4096, 4]).astype(np.float32)
@@ -100,4 +110,4 @@ def test_remove_pad_multi_user():
     y2 = t.cast(y1, "bfloat16")
     t.store_expect(y2, e2, 1e-2)
     t.set_passes("InsertRemovePad")
-    assert(t.run_check())
+    assert (t.run_check())

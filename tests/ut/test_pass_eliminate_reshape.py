@@ -15,7 +15,10 @@
 
 import numpy as np
 from dvm.tester import Tester
+from tests.mark_utils import arg_mark
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_elim_reshape():
     t = Tester()
     a = np.random.normal(0.0, 1.0, [50, 256]).astype(np.float32)
@@ -25,8 +28,10 @@ def test_elim_reshape():
     x4 = t.binary("Mul", x3, 0.3)
     t.store_expect(x4, (a + 0.2).reshape([25, 256, 2]) * 0.3)
     t.set_passes("EliminateReshape")
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_elim_reshape_load_store():
     t = Tester()
     a = np.random.normal(0.0, 1.0, [50, 256]).astype(np.float32)
@@ -34,4 +39,4 @@ def test_elim_reshape_load_store():
     x2 = t.reshape(x1, [25, 256, 2])
     t.store_expect(x2, a.reshape([25, 256, 2]))
     t.set_passes("EliminateReshape")
-    assert(t.run_check())
+    assert (t.run_check())

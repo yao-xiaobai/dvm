@@ -2,8 +2,11 @@ import numpy as np
 import pytest
 from dvm.tester import Tester
 import dvm
+from tests.mark_utils import arg_mark
+
 
 # basic test for matmul functionality
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 def test_matmul_basic():
     np.random.seed(1)
@@ -31,6 +34,7 @@ def test_matmul_basic():
     assert (t.run_check(True))
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('trans', [[False, False], [False, True], [True, False], [True, True]])
 def test_matmul(trans):
@@ -46,6 +50,7 @@ def test_matmul(trans):
     assert (t.run_check())
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('m, n, k', [[300, 5000, 40000]])
 @pytest.mark.parametrize('trans', [[False, True], [True, True], [False, False], [True, False]])
@@ -65,14 +70,16 @@ def test_matmul_split_k(m, n, k, trans):
     t.store_expect(c1, expect, 1e-3)
     assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
     [[2, 4, 256, 256], [2, 4, 256, 256]],  # no broadcast
-    [[256, 444], [3, 1, 444, 256]],        # different dim, broadcast A
+    [[256, 444], [3, 1, 444, 256]],  # different dim, broadcast A
     [[1, 1, 256, 256], [3, 4, 256, 256]],  # same dim, broadcast A
     [[3, 4, 256, 256], [1, 4, 256, 256]],  # same dim, broadcast B
-    [[3, 4, 256, 256], [256, 256]],        # differnet dim, broadcast B
-    [[1, 4, 256, 256], [3, 1, 256, 256]],   # broadcast both A and B
+    [[3, 4, 256, 256], [256, 256]],  # differnet dim, broadcast B
+    [[1, 4, 256, 256], [3, 1, 256, 256]],  # broadcast both A and B
     [[4, 1, 10, 256], [256, 256]],
 ])
 def test_batchmatmul(shape_a, shape_b):
@@ -86,6 +93,8 @@ def test_batchmatmul(shape_a, shape_b):
     t.store_expect(c, expect)
     assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
     [[4, 1, 256, 256], [1, 8, 256, 256]],
@@ -109,6 +118,8 @@ def test_matmul_post_fusion(shape_a, shape_b):
     t.store_expect(e, expect, 2e-3)
     assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('trans', [[False, False]])
 def test_matmul_bf16(trans):
@@ -122,11 +133,13 @@ def test_matmul_bf16(trans):
     t.store_expect(c, expect, 5e-3)
     assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
-    [[211, 211], [211, 230]],      # gemm normal case
-    [[193, 193], [193, 1930]],      # m0 == 1
-    [[1, 1024], [1024, 320]],       # m == 1
+    [[211, 211], [211, 230]],  # gemm normal case
+    [[193, 193], [193, 1930]],  # m0 == 1
+    [[1, 1024], [1024, 320]],  # m == 1
     [[70000, 10], [10, 32]],
 ])
 def test_unaligned_matmul(shape_a, shape_b):
@@ -141,6 +154,8 @@ def test_unaligned_matmul(shape_a, shape_b):
     assert (t.run_check())
     assert (t.das().count("slice_store") > 0)
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
     [[256, 256], [256, 256]],
@@ -165,6 +180,8 @@ def test_matmul_post_broadcast_fusion_0(shape_a, shape_b):
     assert (t.run_check())
     assert (t.das().count("PingPongLoad") > 0)
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
     [[512, 128], [128, 256]],
@@ -187,13 +204,15 @@ def test_matmul_post_broadcast_fusion_1(shape_a, shape_b):
     o = t.store_expect(e, expect, 2e-3)
     assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
-    [[211, 211], [211, 230]],      # gemm normal case
-    [[193, 100], [100, 257]],      # m0 == 1
-    [[1, 127], [127, 127]],        # m == 1
-    [[1, 1000], [1000, 4000]],     # m == 1
-    [[123, 1], [1, 777]],        # k == 1
+    [[211, 211], [211, 230]],  # gemm normal case
+    [[193, 100], [100, 257]],  # m0 == 1
+    [[1, 127], [127, 127]],  # m == 1
+    [[1, 1000], [1000, 4000]],  # m == 1
+    [[123, 1], [1, 777]],  # k == 1
 ])
 def test_unaligned_matmul_post_fusion(shape_a, shape_b):
     np_a = np.random.normal(0, 0.01, shape_a).astype(np.float16)
@@ -209,6 +228,8 @@ def test_unaligned_matmul_post_fusion(shape_a, shape_b):
     assert (t.run_check())
     assert (t.das().count("slice_store") > 0)
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 def test_matmul_post_fusion_inplace():
     shape_a, shape_b = [1024, 512], [512, 1024]
@@ -229,6 +250,8 @@ def test_matmul_post_fusion_inplace():
     assert (t.run_check())
     assert (t.das().count("PingPongLoad") == 0)
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
     [[1024, 512], [512, 1024]],
@@ -252,6 +275,8 @@ def test_matmul_post_fusion_matmul_output(shape_a, shape_b):
     t.store_expect(d, np_c + 0.1)
     assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 def test_matmul_col_nopad():
     m = 800
@@ -271,6 +296,8 @@ def test_matmul_col_nopad():
     assert (t.run_check())
     assert (t.das().count("slice_store") == 0)
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 def test_batchmatmul_col_nopad():
     m = 800
@@ -289,7 +316,9 @@ def test_batchmatmul_col_nopad():
     t.store_expect(res, np_c)
     assert (t.run_check())
     assert (t.das().count("slice_store") == 0)
-    
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 def test_sync_out_limit():
     a = Tester.fast_random_normal(0, 0.01, (8192, 1152)).astype(np.float16)
@@ -316,13 +345,15 @@ def test_sync_out_limit():
     t.store_expect(y7, (c + d) ** 3 * mm + 10, 1e-3)
     assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
-    [[5120, 40960], [40960, 256]],      # split k
-    [[211, 211], [211, 230]],      # unalign
-    [[2, 4, 256, 256], [2, 4, 256, 256]],       # batchmatmul
-    [[256, 256], [256, 256]],    # same shape
-    [[256, 1, 1000], [1000, 256]],    # batch fold
+    [[5120, 40960], [40960, 256]],  # split k
+    [[211, 211], [211, 230]],  # unalign
+    [[2, 4, 256, 256], [2, 4, 256, 256]],  # batchmatmul
+    [[256, 256], [256, 256]],  # same shape
+    [[256, 1, 1000], [1000, 256]],  # batch fold
 ])
 def test_tuning_matmul(shape_a, shape_b):
     np_a = Tester.fast_random_normal(0, 0.1, shape_a).astype(np.float16)
@@ -337,9 +368,11 @@ def test_tuning_matmul(shape_a, shape_b):
     assert (t.run_check())
     Tester.set_online_tuning(False)
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
-    [[2,16, 128, 128], [1,128, 256]],
+    [[2, 16, 128, 128], [1, 128, 256]],
     [[7680, 1024], [1024, 4096]],
     [[1024, 40960], [40960, 4096]],
     [[1344, 1792], [1792, 64]],
@@ -349,7 +382,7 @@ def test_matmul_bias(shape_a, shape_b):
     ax = Tester.fast_random_normal(0, 0.1, shape_a).astype(np.float16)
     bx = Tester.fast_random_normal(0, 0.1, shape_b).astype(np.float16)
     np_c = np.matmul(ax.astype(np.float32), bx.astype(np.float32))
-    zx = np.random.normal(0, 0.01, [np_c.shape[len(np_c.shape)-1]]).astype(np.float16)
+    zx = np.random.normal(0, 0.01, [np_c.shape[len(np_c.shape) - 1]]).astype(np.float16)
     a = t.load(ax)
     b = t.load(bx)
     z = t.load(zx)
@@ -358,6 +391,8 @@ def test_matmul_bias(shape_a, shape_b):
     o = t.store_expect(c, expect, 2e-3)
     assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
     [[256, 256], [256, 256]],
@@ -368,7 +403,7 @@ def test_matmul_bias_bf16(shape_a, shape_b):
     ax = Tester.fast_random_normal(0, 0.01, shape_a).astype(np.float32)
     bx = Tester.fast_random_normal(0, 0.01, shape_b).astype(np.float32)
     np_c = np.matmul(ax, bx)
-    zx = np.random.normal(0, 0.01, [np_c.shape[len(np_c.shape)-1]]).astype(np.float32)
+    zx = np.random.normal(0, 0.01, [np_c.shape[len(np_c.shape) - 1]]).astype(np.float32)
     a = t.load(ax, "bfloat16")
     b = t.load(bx, "bfloat16")
     z = t.load(zx, "bfloat16")
@@ -377,6 +412,8 @@ def test_matmul_bias_bf16(shape_a, shape_b):
     o = t.store_expect(c, expect, 5e-3)
     assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
     [[16, 16], [16, 4096]],
@@ -395,6 +432,8 @@ def test_matmul_skip_loadL1(shape_a, shape_b):
     o = t.store_expect(c, np_c, 2e-3)
     assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
     [[256, 256], [81960, 256]],
@@ -413,6 +452,8 @@ def test_matmul_n_big(shape_a, shape_b):
     o = t.store_expect(d, np_c + zx, 2e-3)
     assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 def test_dyn_matmul():
     t = Tester('dyn_mix')
@@ -434,21 +475,23 @@ def test_dyn_matmul():
         t.input(y, y_data)
         t.input(z, z_data)
         t.run()
-        assert(t.check(out, np_c + z_data, 2e-3))
+        assert (t.check(out, np_c + z_data, 2e-3))
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b, broadcast_shape', [
     [[2000, 512], [512, 3000], [1, 3000]],
     [[2000, 512], [512, 3000], [2000, 1]],
     [[2048, 512], [512, 4096], [2048, 1]],
     [[2048, 512], [512, 4096], [1, 1]],
-    [[3,4,256, 512], [3,4,512, 512], [1,4,256, 512]],
-    [[3,4,256, 512], [3,4,512, 512], [3,1,256, 512]],
-    [[3,4,256, 512], [3,4,512, 512], [256, 512]],
-    [[3,4,256, 512], [512, 512], [1,1,256, 512]],
-    [[3,4,256, 512], [3,4,512, 512], [3,1,1, 512]],
-    [[3,4,256, 512], [3,4,512, 512], [3,1,256, 1]],
-    [[3,4,256, 512], [3,4,512, 512], [1]],
+    [[3, 4, 256, 512], [3, 4, 512, 512], [1, 4, 256, 512]],
+    [[3, 4, 256, 512], [3, 4, 512, 512], [3, 1, 256, 512]],
+    [[3, 4, 256, 512], [3, 4, 512, 512], [256, 512]],
+    [[3, 4, 256, 512], [512, 512], [1, 1, 256, 512]],
+    [[3, 4, 256, 512], [3, 4, 512, 512], [3, 1, 1, 512]],
+    [[3, 4, 256, 512], [3, 4, 512, 512], [3, 1, 256, 1]],
+    [[3, 4, 256, 512], [3, 4, 512, 512], [1]],
 ])
 def test_post_fusion_broadcast(shape_a, shape_b, broadcast_shape):
     t = Tester("mix")
@@ -465,15 +508,17 @@ def test_post_fusion_broadcast(shape_a, shape_b, broadcast_shape):
     x5_expect = np.matmul(a.astype(np.float32), b.astype(np.float32)) * x4_expect
     t.store_expect(x5, x5_expect, 1e-3)
     t.store_expect(x4, x4_expect, 1e-3)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b, shape_bias', [
     [[256, 1, 1000], [1000, 256], None],
     [[256, 1, 1000], [1000, 256], [256, 1, 256]],
     [[256, 1, 1000], [1000, 256], [1, 256]],
-    [[5120,1, 40960], [40960, 256], [5120, 1, 256]],
-    [[5120,1, 40960], [40960, 256], [1, 256]],
+    [[5120, 1, 40960], [40960, 256], [5120, 1, 256]],
+    [[5120, 1, 40960], [40960, 256], [1, 256]],
 ])
 def test_batch_fold(shape_a, shape_b, shape_bias):
     t = Tester("mix")
@@ -489,8 +534,10 @@ def test_batch_fold(shape_a, shape_b, shape_bias):
         out = t.binary("Add", out, x2)
         expect = expect + bias
     t.store_expect(out, expect, 1e-3)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_batch_fold_broadcast():
     t = Tester("mix")
     x0_a = Tester.fast_random_normal(0, 0.1, [632, 1, 3584]).astype(np.float16)
@@ -504,12 +551,13 @@ def test_batch_fold_broadcast():
     x5 = t.cast(x4, "float32")
     x6 = t.binary('Add', x3, x5)
     x7 = t.cast(x6, "float16")
-    x2_e = np.matmul(x0_a.astype(np.float32), x1_a.swapaxes(-1,-2).astype(np.float32)).astype(np.float16)
+    x2_e = np.matmul(x0_a.astype(np.float32), x1_a.swapaxes(-1, -2).astype(np.float32)).astype(np.float16)
     y7_e = np.add(x2_e.astype(np.float32), x4_a.astype(np.float32)).astype(np.float16)
     t.store_expect(x7, y7_e, 1e-3)
-    assert(t.run_check())
+    assert (t.run_check())
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.skipif(dvm.device.arch() != 'AscendC310', reason="c310 support L0C->UB")
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
@@ -535,6 +583,8 @@ def test_matmul_post_fusion_cc_ub_sync_0(shape_a, shape_b):
     assert (t.run_check())
     assert (t.das().count("cload") > 0)
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.skipif(dvm.device.arch() != 'AscendC310', reason="c310 support L0C->UB")
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [
@@ -560,7 +610,9 @@ def test_matmul_post_fusion_cc_ub_sync_1(shape_a, shape_b):
     t.store_expect(e, expect, 2e-3)
     assert (t.run_check())
     assert (t.das().count("cload") > 0)
-    
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.skipif(dvm.device.arch() != 'AscendC310', reason="c310 support L0C->UB")
 @pytest.mark.mix
 @pytest.mark.parametrize('shape_a, shape_b', [

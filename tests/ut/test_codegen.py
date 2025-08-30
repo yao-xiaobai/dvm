@@ -16,7 +16,10 @@
 import pytest
 import numpy as np
 from dvm.tester import Tester
+from tests.mark_utils import arg_mark
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_multi_in_multi_out():
     np.random.seed(1)
     t = Tester()
@@ -35,8 +38,10 @@ def test_multi_in_multi_out():
     y4 = t.binary("Mul", y3, -1.0)
     expect1 = -(np.log(expect0 + 1e-24) * a2)
     t.store_expect(y4, expect1)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_backward_sync_overlap():
     np.random.seed(1)
     t = Tester()
@@ -51,8 +56,10 @@ def test_backward_sync_overlap():
     g = t.store(f)
     h = t.store(b)
     t.run_check()
-    assert np.allclose(t.output(h), a0-a1, 1e-5, 1e-5)
+    assert np.allclose(t.output(h), a0 - a1, 1e-5, 1e-5)
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_event_overflow():
     shape = [512]
     t = Tester()
@@ -65,8 +72,10 @@ def test_event_overflow():
         x = t.binary("Add", x, loads[i])
         result += 0.2
         t.store_expect(x, result)
-    assert(t.run_check())
+    assert (t.run_check())
 
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_inplace_anti_dep():
     t = Tester()
     x = t.load([32, 1024], "float16")
@@ -77,4 +86,4 @@ def test_inplace_anti_dep():
     x6 = t.binary("Add", x4, x5)
     t.store(x6)
     t.codegen()
-    assert(t.das().count("bar") == 3)
+    assert (t.das().count("bar") == 3)
