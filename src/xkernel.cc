@@ -158,9 +158,9 @@ uint64_t MixKernel::UnAlignCodeGen() {
   if (cube_op_->GetObjectType() == kCubeOp) {
     matmul_op = builder.MatMul(inputs[0], inputs[1], cube_op_->trans_a_, cube_op_->trans_b_, cube_op_->bias_);
   } else {
-    matmul_op = builder.GroupedMatMul(inputs[0], inputs[1], cube_op_->trans_a_, cube_op_->trans_b_,
-                                      cube_op_->bias_, static_cast<GmmOp *>(cube_op_)->group_list_,
-                                      static_cast<GmmOp *>(cube_op_)->group_type_);
+    auto gmm_op = static_cast<GmmOp *>(cube_op_);
+    matmul_op = builder.GroupedMatMul(inputs[0], inputs[1], cube_op_->trans_a_, cube_op_->trans_b_, cube_op_->bias_,
+                                      gmm_op->group_list_, gmm_op->group_type_, gmm_op->group_list_type_);
   }
   static_cast<CubeOp *>(matmul_op)->SetRealShape(cube_op_->m_real_, cube_op_->n_real_, cube_op_->k_real_, 0, 0);
   if (post_fusion_) {
@@ -209,9 +209,9 @@ uint64_t MixKernel::SplitKCodeGen() {
     if (cube_op_->GetObjectType() == kCubeOp) {
       matmul_op = builder.MatMul(x, y, cube_op_->trans_a_, cube_op_->trans_b_, bias_op);
     } else {
-      matmul_op = builder.GroupedMatMul(x, y, cube_op_->trans_a_, cube_op_->trans_b_, bias_op,
-                                        static_cast<GmmOp *>(cube_op_)->group_list_,
-                                        static_cast<GmmOp *>(cube_op_)->group_type_);
+      auto gmm_op = static_cast<GmmOp *>(cube_op_);
+      matmul_op = builder.GroupedMatMul(x, y, cube_op_->trans_a_, cube_op_->trans_b_, bias_op, gmm_op->group_list_,
+                                        gmm_op->group_type_, gmm_op->group_list_type_);
     }
     static_cast<CubeOp *>(matmul_op)->SetRealShape(cube_op_->m_real_, cube_op_->n_real_,
                                                    i + 1 == split_num ? k_tail : k_stride, offset_a, offset_b);
@@ -258,13 +258,13 @@ uint64_t MixKernel::BiasBF16CodeGen() {
   auto x = builder.Load(nullptr, cube_op_->lhs_->shape_ref_, cube_op_->lhs_->type_id_);
   auto y = builder.Load(nullptr, cube_op_->rhs_->shape_ref_, cube_op_->rhs_->type_id_);
   NDObject *matmul_op;
+  auto bias_obj = builder.StageLoad(bias_fp32);
   if (cube_op_->GetObjectType() == kCubeOp) {
-    matmul_op =
-      builder.MatMul(x, y, cube_op_->trans_a_, cube_op_->trans_b_, builder.StageLoad(bias_fp32));
+    matmul_op = builder.MatMul(x, y, cube_op_->trans_a_, cube_op_->trans_b_, bias_obj);
   } else {
-    matmul_op = builder.GroupedMatMul(
-      x, y, cube_op_->trans_a_, cube_op_->trans_b_, builder.StageLoad(bias_fp32),
-      static_cast<GmmOp *>(cube_op_)->group_list_, static_cast<GmmOp *>(cube_op_)->group_type_);
+    auto gmm_op = static_cast<GmmOp *>(cube_op_);
+    matmul_op = builder.GroupedMatMul(x, y, cube_op_->trans_a_, cube_op_->trans_b_, bias_obj, gmm_op->group_list_,
+                                      gmm_op->group_type_, gmm_op->group_list_type_);
   }
   if (post_fusion_) {
     EmplacePostFusion(sload_, matmul_op);
@@ -721,7 +721,7 @@ NDObject *StagesKernel::_Builder::StagePadStore(NDObject *input, int64_t pad_siz
   _StagesKernel()->StageStore(current, op);
   return op;
 }
- 
+
 class CubeOptimizer {
  public:
   explicit CubeOptimizer(CubeOp *dom) : dom_(dom) { dom_->InferCubeConfig(); }
@@ -773,7 +773,14 @@ class CubeOptimizer {
     size_t offset_b = 0;
     dom_->output_->type_id_ = DType::kFloat32;
     for (size_t i = 0; i < split_num - 1; ++i) {
-      auto op = new CubeOp(dom_->lhs_, dom_->rhs_, dom_->trans_a_, dom_->trans_b_, i == 0 ? dom_->bias_ : nullptr);
+      CubeOp *op;
+      if (dom_->obj_id_ == kCubeOp) {
+        op = new CubeOp(dom_->lhs_, dom_->rhs_, dom_->trans_a_, dom_->trans_b_, i == 0 ? dom_->bias_ : nullptr);
+      } else {
+        auto gmm_op = static_cast<GmmOp *>(dom_);
+        op = new GmmOp(dom_->lhs_, dom_->rhs_, dom_->trans_a_, dom_->trans_b_, (i == 0 ? dom_->bias_ : nullptr),
+                       gmm_op->group_list_, gmm_op->group_type_, gmm_op->group_list_type_);
+      }
       op->SetRealShape(dom_->m_real_, dom_->n_real_, k_stride, offset_a, offset_b);
       op->NormalizeCube();
       op->SetOutFp32(i > 0);
@@ -1080,7 +1087,7 @@ NDObject *VKernelE::SplitPush(EagerArea *area, NDObject *input) {
     if (a == area) return input;
     if (a->state_ == EagerArea::kPending) {
       if (area->FuseCheck(a)) {
-        if (a->dom_->obj_id_ == ObjectType::kCubeOp) {
+        if (a->dom_->IsCube()) {
           if (input == a->dom_) {
             input = Exchange(input, area->area_id_);
             SetArea(input, area->area_id_);
@@ -1242,7 +1249,7 @@ NDObject *VKernelE::AppendCube(CubeOp *mm) {
   NDObject *ret = mm;
   if (opt.SplitK(temp_ops_)) {
     for (auto op : temp_ops_) {
-      if (op->obj_id_ == kCubeOp) {
+      if (op->IsCube()) {
         int aid = area_used_++;
         auto area = EagerArea::Assign(this, aid);
         area->ResetMix(op, EagerArea::kSubmitted);
@@ -1320,7 +1327,7 @@ uint64_t VKernelE::CodeGen() {
       }
     }
     AppendOps(kernel, area->objects_);
-    if (area->dom_->obj_id_ == ObjectType::kCubeOp) {
+    if (area->dom_->IsCube()) {
       auto mm = static_cast<CubeOp *>(area->dom_);
       if (auto io = static_cast<NDAccess *>(mm->lhs_); io->addr_.gm == nullptr) {
         io->addr_.gm = AllocWS(GetStore(io));

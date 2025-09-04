@@ -2622,9 +2622,20 @@ void CubeOp::CodeGen(vCubeOp *op, CubeTuner *tuner) {
 }
 
 GmmOp::GmmOp(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias, NDObject *group_list,
-             GroupType group_type)
-    : CubeOp(lhs, rhs, trans_a, trans_b, bias), group_list_(group_list), group_type_(group_type) {
+             GroupType group_type, GroupListType group_list_type)
+    : CubeOp(lhs, rhs, trans_a, trans_b, bias),
+      group_list_(group_list),
+      group_type_(group_type),
+      group_list_type_(group_list_type) {
   obj_id_ = kGmmOp;
+}
+
+void GmmOp::Dump(bool verbose, std::ostringstream &oss) {
+  oss << "GroupedMatMul";
+  if (verbose) {
+    oss << "<" << trans_a_ << ", " << trans_b_ << ", group_type=" << static_cast<int>(group_type_)
+        << ", group_list_type=" << static_cast<int>(group_list_type_) _ << ">";
+  }
 }
 
 void GmmOp::NormalizeOutput() {
@@ -2661,6 +2672,9 @@ void GmmOp::CodeGen(vCubeOp *op, CubeTuner *tuner) {
   op->flags |= V_CUBE_FLAG_GROUPED_LIST;
   if (group_type_ == kSplit_K) {
     op->flags |= V_CUBE_FLAG_GROUP_K;
+  }
+  if (group_list_type_ == GroupListType::kSize) {
+    op->flags |= V_CUBE_FLAG_GMM_SIZE_MODE;
   }
   op->gm_group_list = static_cast<NDAccess *>(group_list_)->addr_.data;
   op->group_list_size = group_list_->shape_ref_->data[0];

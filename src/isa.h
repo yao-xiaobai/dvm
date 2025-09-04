@@ -303,7 +303,7 @@ __aicore_inline__ T DecodeScalar(__bcode__ uint32_t *scalr_offset) {
 
 template <typename T>
 __aicore_inline__ T CeilDiv(T a, T b) {
-  return (a - 1) / b + 1;
+  return (a + b - 1) / b;
 }
 
 template <typename T>
@@ -1535,6 +1535,7 @@ struct vStoreAG {
 #define V_CUBE_FLAG_STORE_UB (1ul << 15)
 #define V_CUBE_FLAG_DIS_UNITFLAG (1ul << 16)
 #define V_CUBE_FLAG_STORE_UB_ONCE (1ul << 17)
+#define V_CUBE_FLAG_GMM_SIZE_MODE (1ul << 18)
 #define V_CUBE_FLAG_DTYPE_OFFSET 30  // [30, 31]
 
 #define V_CUBE_SWIZ_VISIT_nZ 0

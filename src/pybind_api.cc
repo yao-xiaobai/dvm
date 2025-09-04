@@ -128,11 +128,17 @@ static std::unordered_map<std::string, ReduceOpType> reduce_map = {
   {"min", ReduceOpType::kMin},
 };
 
-std::unordered_map<std::string, int> kernel_type_map = {
-  {"", kStaticShape},   {"static", kStaticShape},      {"dyn", kDynShape}, {"mix", kStaticMix},
-  {"dyn_mix", kDynMix}, {"parallel", kStaticParallel}, {"eager", kEager},  {"sch", kSchedule},
-  {"stages", PyKernelBuilder::kExtStages}, {"hccl", PyKernelBuilder::kExtHccl},
-  {"comm_pipe", PyKernelBuilder::kExtCommPipe}};
+std::unordered_map<std::string, int> kernel_type_map = {{"", kStaticShape},
+                                                        {"static", kStaticShape},
+                                                        {"dyn", kDynShape},
+                                                        {"mix", kStaticMix},
+                                                        {"dyn_mix", kDynMix},
+                                                        {"parallel", kStaticParallel},
+                                                        {"eager", kEager},
+                                                        {"sch", kSchedule},
+                                                        {"stages", PyKernelBuilder::kExtStages},
+                                                        {"hccl", PyKernelBuilder::kExtHccl},
+                                                        {"comm_pipe", PyKernelBuilder::kExtCommPipe}};
 
 template <typename T>
 T &FindVectorInfo(std::vector<T> &infos, NDObject *op) {
@@ -719,13 +725,14 @@ py::object KernelPy::MatMul(const py::object &lhs, const py::object &rhs, bool t
 }
 
 py::object KernelPy::GroupedMatMul(const py::object &lhs, const py::object &rhs, bool trans_a, bool trans_b,
-                                   const py::object &bias, const py::object &group_list, int64_t group_type) {
+                                   const py::object &bias, const py::object &group_list, int64_t group_type,
+                                   int64_t group_list_type) {
   auto lhs_obj = lhs.cast<NDOpPyPtr>()->Get();
   auto rhs_obj = rhs.cast<NDOpPyPtr>()->Get();
   NDObject *bias_obj = bias.is_none() ? nullptr : bias.cast<NDOpPyPtr>()->Get();
   NDObject *group_list_obj = group_list.is_none() ? nullptr : group_list.cast<NDOpPyPtr>()->Get();
-  auto op =
-    kernel_.GroupedMatMul(lhs_obj, rhs_obj, trans_a, trans_b, bias_obj, group_list_obj, dvm::GroupType(group_type));
+  auto op = kernel_.GroupedMatMul(lhs_obj, rhs_obj, trans_a, trans_b, bias_obj, group_list_obj,
+                                  dvm::GroupType(group_type), (GroupListType)group_list_type);
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
@@ -1144,7 +1151,8 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("matmul", &KernelPy::MatMul, "emit matmul op", py::arg("lhs"), py::arg("rhs"), py::arg("trans_a"),
          py::arg("trans_b"), py::arg("bias") = py::none())
     .def("gmm", &KernelPy::GroupedMatMul, "emit grouped_matmul op", py::arg("lhs"), py::arg("rhs"), py::arg("trans_a"),
-         py::arg("trans_b"), py::arg("bias"), py::arg("group_list"), py::arg("group_type"))
+         py::arg("trans_b"), py::arg("bias"), py::arg("group_list"), py::arg("group_type"),
+         py::arg("group_list_type") = 0)
     .def("convert_to_bf16", &KernelPy::ConvertToBF16, "convert f32 array to bf16 array")
     .def("convert_from_bf16", &KernelPy::ConvertFromBF16, "convert bf16 array to f32 array")
     .def("p_next", &KernelPy::ParallelNext, "parallel next")
