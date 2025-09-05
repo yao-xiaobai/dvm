@@ -38,19 +38,12 @@
 #define likely(x) __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)
 
-enum vPipe {
-  V_PIPE_LOAD = 0,
-  V_PIPE_STORE,
-  V_PIPE_SIMD,
-  V_PIPE_ALL,
-};
-
 enum vAccInsnID {
   V_LOAD = 0,
   V_LOAD_DUMMY,
   V_LOAD_VIEW,
   V_SLOAD,
-  V_LOAD_CC,
+  V_LOAD_CC, // [c310]
   V_MULTI_LOAD,
   V_PINGPONG_LOAD,
   V_PINGPONG_PEER_LOAD,
@@ -70,7 +63,7 @@ enum vAccInsnID {
 
 enum vSimdInsnID {
   V_COPY = 0,
-  V_COPY_CUBE_TILE,
+  V_COPY_CUBE_TILE, // [c310]
   V_NOP,
   V_BROADCAST_Y,
   V_BROADCAST_S,
@@ -163,24 +156,22 @@ enum vSimdInsnID {
   V_CAST_FP32_TO_BF16,
   V_CAST_BF16_TO_FP32,
   V_CAST_BF16_TO_INT32,
-
-  // C310
-  V_ABS_INT32,
-  V_CMPS_INT32,
   V_CMP_INT32,
-  V_ADDS_BF16,
-  V_MULS_BF16,
-  V_MAXS_BF16,
-  V_MINS_BF16,
-  V_CMP_BF16,
-  V_CMPS_BF16,
-  V_ADD_BF16,
-  V_SUB_BF16,
-  V_MUL_BF16,
-  V_MIN_BF16,
-  V_MAX_BF16,
-  V_ISFINITE_BF16,
-  V_SEL_BF16,
+  V_ABS_INT32, // [c310]
+  V_CMPS_INT32, // [c310]
+  V_ADDS_BF16, // [c310]
+  V_MULS_BF16, // [c310]
+  V_MAXS_BF16, // [c310]
+  V_MINS_BF16, // [c310]
+  V_CMP_BF16, // [c310]
+  V_CMPS_BF16, // [c310]
+  V_ADD_BF16, // [c310]
+  V_SUB_BF16, // [c310]
+  V_MUL_BF16, // [c310]
+  V_MIN_BF16, // [c310]
+  V_MAX_BF16, // [c310]
+  V_ISFINITE_BF16, // [c310]
+  V_SEL_BF16, // [c310]
   V_NONE,
 };
 
@@ -280,21 +271,21 @@ enum vAtomicType {
 
 #ifndef _CCE_KERNEL_
 #include "system.h"
-__aicore_inline__ uint64_t vMakeHead(uint64_t id, uint64_t ext, uint64_t len, vPipe pipe) {
-  if (pipe == V_PIPE_SIMD) {
-    return ext << V_HEAD_EXT_OFFSET | len << V_HEAD_SIZE_OFFSET |
-           dvm::g_system.g_simd_func_offset_[id] << V_HEAD_ID_OFFSET | 1 << V_HEAD_SIMD_FLAG_OFFSET;
-  } else {
-    return ext << V_M_HEAD_EXT_OFFSET | len << V_M_HEAD_SIZE_OFFSET |
-           dvm::g_system.g_access_func_offset_[id] << V_HEAD_ID_OFFSET;
-  }
+__aicore_inline__ uint64_t vMakeAccHead(uint64_t id, uint64_t ext, uint64_t len) {
+  return ext << V_M_HEAD_EXT_OFFSET | len << V_M_HEAD_SIZE_OFFSET |
+         dvm::g_system.g_access_func_offset_[id] << V_HEAD_ID_OFFSET;
+}
+__aicore_inline__ uint64_t vMakeSimdHead(uint64_t id, uint64_t ext, uint64_t len) {
+  return ext << V_HEAD_EXT_OFFSET | len << V_HEAD_SIZE_OFFSET |
+         dvm::g_system.g_simd_func_offset_[id] << V_HEAD_ID_OFFSET | 1 << V_HEAD_SIMD_FLAG_OFFSET;
 }
 template <typename T>
 __aicore_inline__ T min(T a, T b) {
   return a < b ? a : b;
 }
 #else
-__aicore_inline__ uint64_t vMakeHead(uint64_t id, uint64_t ext, uint64_t len, vPipe pipe) { return 0; }
+__aicore_inline__ uint64_t vMakeAccHead(uint64_t id, uint64_t ext, uint64_t len) { return 0; }
+__aicore_inline__ uint64_t vMakeSimdHead(uint64_t id, uint64_t ext, uint64_t len) { return 0; }
 #endif
 
 __aicore_inline__ uint64_t vGetBitRange(uint64_t x, uint64_t offset, uint64_t len) {
@@ -360,7 +351,7 @@ struct vUnary {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vUnary &op) {
     uint64_t size = 2;
-    pc[0] = vMakeHead(id, op.xd, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.xd, size);
     pc[1] = op.xn << 32 | op.count;
     return size;
   }
@@ -387,7 +378,7 @@ struct vAtomicCum {
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vAtomicCum &op, const uint64_t *rounds) {
     uint64_t round_size = (op.round_rank + 1) / 2;
     uint64_t size = vAtomicCum::ROUND_OFFSET + round_size;
-    pc[0] = vMakeHead(id, op.xd, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.xd, size);
     pc[1] = op.red_op << 60 | op.xn << 32 | op.count << 16 | op.round_rank;
     for (uint64_t i = 0; i < round_size; ++i) {
       pc[vAtomicCum::ROUND_OFFSET + i] = rounds[i];
@@ -414,7 +405,7 @@ struct vRemovePad {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vRemovePad &op) {
     uint64_t size = 2;
-    pc[0] = vMakeHead(id, op.xd, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.xd, size);
     pc[1] = op.xn << 46 | op.rs << 32 | op.iter_num << 16 | op.repeat;
     return size;
   }
@@ -439,7 +430,7 @@ struct vBinaryS {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vBinaryS &op) {
     uint64_t size = 2;
-    pc[0] = vMakeHead(id, op.xn, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.xn, size);
     pc[1] = op.scalar << 32 | vCompactX(op.xd) << 16 | op.count;
     return size;
   }
@@ -461,7 +452,7 @@ struct vBinary {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vBinary &op) {
     uint64_t size = 2;
-    pc[0] = vMakeHead(id, op.xn, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.xn, size);
     pc[1] = op.count << 48 | op.xd << 18 | op.xm;
     return size;
   }
@@ -489,7 +480,7 @@ struct vBinaryWS {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vBinaryWS &op) {
     uint64_t size = 3;
-    pc[0] = vMakeHead(id, op.xn, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.xn, size);
     pc[1] = op.count << 48 | op.xd << 18 | op.xm;
     pc[2] = op.ws1 << 18 | op.ws0;
     return size;
@@ -526,7 +517,7 @@ struct vCompare {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vCompare &op) {
     uint64_t size = 2;
-    pc[0] = vMakeHead(id, op.type << 18 | op.xn, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.type << 18 | op.xn, size);
     pc[1] = op.count << 49 | vCompactX(op.ws) << 36 | op.xd << 18 | op.xm;
     return size;
   }
@@ -556,7 +547,7 @@ struct vCompareS {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vCompareS &op) {
     uint64_t size = 3;
-    pc[0] = vMakeHead(id, op.type << 18 | op.xn, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.type << 18 | op.xn, size);
     pc[1] = op.count << 48 | op.ws << 18 | op.xd;
     pc[2] = op.scalar;
     return size;
@@ -577,7 +568,7 @@ struct vBroadcastS {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vBroadcastS &op) {
     uint64_t size = 2;
-    pc[0] = vMakeHead(id, op.xd, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.xd, size);
     pc[1] = op.scalar << 32 | op.count;
     return size;
   }
@@ -605,7 +596,7 @@ struct vSelect {  // 24B
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vSelect &op) {
     uint64_t size = 3;
-    pc[0] = vMakeHead(id, op.xn, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.xn, size);
     pc[1] = op.count << 48 | op.xm << 18 | op.cond;
     pc[2] = op.xd << 32 | op.ws;
     return size;
@@ -633,7 +624,7 @@ struct vBroadcastX {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vBroadcastX &op) {
     uint64_t size = 2;
-    pc[0] = vMakeHead(id, op.lead_pad << 18 | op.xn, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.lead_pad << 18 | op.xn, size);
     pc[1] = vCompactX(op.xd) << 48 | op.iter_num << 32 | op.lead_num << 16 | op.count;
     return size;
   }
@@ -658,7 +649,7 @@ struct vBroadcastY {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vBroadcastY &op) {
     uint64_t size = 2;
-    pc[0] = vMakeHead(id, op.xn, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.xn, size);
     pc[1] = vCompactX(op.xd) << 48 | op.iter_num << 32 | op.dup_num << 16 | op.dup_stride;
     return size;
   }
@@ -693,7 +684,7 @@ struct vReduceX {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vReduceX &op) {
     uint64_t size = 3;
-    pc[0] = vMakeHead(id, op.xd, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.xd, size);
     pc[1] = op.dup_size << 32 | op.red_tail << 16 | op.red_size;
     pc[2] = op.simd_width << 56 | op.xn << 32 | op.dup_pad << 16 | op.dup_block;
     return size;
@@ -726,7 +717,7 @@ struct vReduceY {
 
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vReduceY &op) {
     uint64_t size = 3;
-    pc[0] = vMakeHead(id, op.xd, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.xd, size);
     pc[1] = op.dup_num << 48 | op.red_tail << 32 | op.red_size << 16 | op.iter_size;
     pc[2] = op.xn << 16 | op.simd_width;
     return size;
@@ -759,7 +750,7 @@ struct vReduceJoin {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, const vReduceJoin &op) {
     uint64_t size = 4;
-    pc[0] = vMakeHead(V_RSUM_JOIN, vCompactX(op.xd) << V_C_X_BITS, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(V_RSUM_JOIN, vCompactX(op.xd) << V_C_X_BITS, size);
     pc[1] = op.iter_num << 48 | op.iter_stride << 31 | vCompactX(op.xs) << 18 | op.xn;
     pc[2] = op.ws;
     pc[3] = 0;
@@ -781,7 +772,7 @@ struct vCopy {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vCopy &op) {
     uint64_t size = 2;
-    pc[0] = vMakeHead(id, op.xn, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.xn, size);
     pc[1] = op.lenburst << 32 | op.xd;
     return size;
   }
@@ -790,7 +781,7 @@ struct vCopy {
 struct vNop {
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc) {
     uint64_t size = 1;
-    pc[0] = vMakeHead(V_NOP, 0, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(V_NOP, 0, size);
     return size;
   }
 };
@@ -820,7 +811,7 @@ struct vClearPad {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vClearPad &op) {
     uint64_t size = 3;
-    pc[0] = vMakeHead(id, op.simd_width << V_X_BITS | op.xd, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.simd_width << V_X_BITS | op.xd, size);
     pc[1] = op.iter_tail << 48 | op.iter_stride << 32 | op.iter_size << 16 | op.iter_num;
     pc[2] = op.scalar;
     return size;
@@ -848,7 +839,7 @@ struct vElementAny {
 
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vElementAny &op) {
     uint64_t size = 3;
-    pc[0] = vMakeHead(id, op.simd_width << V_X_BITS | op.xn, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, op.simd_width << V_X_BITS | op.xn, size);
     pc[1] = op.xd << 32 | op.repeat_tail << 16 | op.repeat;
     pc[2] = 0;
     return size;
@@ -896,7 +887,7 @@ struct vOneHot {
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, uint32_t on_value, uint32_t off_value,
                                     const vOneHot &op) {
     uint64_t size = 4;
-    pc[0] = vMakeHead(id, 0, size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, 0, size);
     pc[1] = op.data_size << 36 | op.xd << 18 | op.xn;
     pc[2] = op.mode << 48 | op.dup_round << 32 | op.depth << 16 | op.iter_num;
     pc[3] = uint64_t(off_value) << 32 | on_value;
@@ -927,7 +918,7 @@ struct vReshape {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vReshape &op) {
     uint64_t size = 2;
-    pc[0] = vMakeHead(id, vCompactX(op.xd) << V_C_X_BITS | vCompactX(op.xn), size, V_PIPE_SIMD);
+    pc[0] = vMakeSimdHead(id, vCompactX(op.xd) << V_C_X_BITS | vCompactX(op.xn), size);
     pc[1] = op.xd_pad << 56 | op.xn_pad << 48 | op.dup_size << 32 | op.xd_lead << 16 | op.xn_lead;
     return size;
   }
@@ -941,7 +932,7 @@ struct vccload {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vccload &op) {
     uint64_t size = 1;
-    pc[0] = vMakeHead(id, op.xn, size, V_PIPE_LOAD);
+    pc[0] = vMakeAccHead(id, op.xn, size);
     return size;
   }
 };
@@ -978,7 +969,7 @@ struct vSLoad {
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vSLoad &op, const uint64_t *rounds) {
     uint64_t round_size = (op.round_rank + 1) / 2;
     uint64_t size = vSLoad::ROUND_OFFSET + round_size;
-    pc[0] = vMakeHead(id, op.xn, size, V_PIPE_LOAD);
+    pc[0] = vMakeAccHead(id, op.xn, size);
     pc[1] = op.tile_stride << 40 | op.type_size << 28 | op.pad_size << 20 | op.round_rank << 14 |
             uint64_t(op.broadcast_m) << 13 | uint64_t(op.broadcast_n) << 12;
     pc[2] = reinterpret_cast<uint64_t>(op.gm);
@@ -1030,11 +1021,10 @@ struct vSliceSL {
     op.offset = pc[4];
   }
 
-  __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, vPipe pipe, const vSliceSL &op,
-                                    const uint64_t *rounds) {
+  __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vSliceSL &op, const uint64_t *rounds) {
     uint64_t round_size = (op.round_rank + 1) / 2;
     uint64_t size = vSliceSL::ROUND_OFFSET + round_size;
-    pc[0] = vMakeHead(id, op.tile_stride << 13 | vCompactX(op.xn), size, pipe);
+    pc[0] = vMakeAccHead(id, op.tile_stride << 13 | vCompactX(op.xn), size);
     pc[1] = reinterpret_cast<uint64_t>(op.gm);
     pc[2] = op.slice_n << 44 | op.slice_m << 24 | op.src_n << 4 | op.type_size;
     pc[3] = op.slice_k << 44 | op.src_m << 24 | op.round_rank << 16 | op.pad_size << 4 | op.one_flag;
@@ -1074,7 +1064,7 @@ struct vLoad {
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vLoad &op, const uint64_t *rounds) {
     uint64_t round_size = (op.round_rank + 1) / 2;
     uint64_t size = vLoad::ROUND_OFFSET + round_size;
-    pc[0] = vMakeHead(id, op.tile_stride << 13 | vCompactX(op.xn), size, V_PIPE_LOAD);
+    pc[0] = vMakeAccHead(id, op.tile_stride << 13 | vCompactX(op.xn), size);
     pc[1] = reinterpret_cast<uint64_t>(op.from);
     pc[2] = op.round_rank << 60 | op.pad_size << 52 | op.iter_size << 34 | op.tail_iter << 16 | op.body_iter;
     for (uint64_t i = 0; i < round_size; ++i) {
@@ -1127,7 +1117,7 @@ struct vViewLoad {
   }
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vViewLoad &op) {
     uint64_t size = VAR_OFFSET + op.loop_depth + op.tile_depth;
-    pc[0] = vMakeHead(id, op.xd, size, V_PIPE_LOAD);
+    pc[0] = vMakeAccHead(id, op.xd, size);
     pc[1] = op.dst_gap << 62 | op.loop_depth << 56 | op.tile_depth << 52 | op.tail_size << 34 | op.iter_size << 16 |
             op.iter_num;
     pc[2] = op.src_gap << 32 | op.offset;
@@ -1197,7 +1187,7 @@ struct vMultiLoad {
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vMultiLoad &op, const uint64_t *rounds) {
     uint64_t round_size = (op.round_rank + 1) / 2;
     uint64_t size = vMultiLoad::ROUND_OFFSET + round_size;
-    pc[0] = vMakeHead(id, op.tile_stride << 13 | vCompactX(op.xn), size, V_PIPE_LOAD);
+    pc[0] = vMakeAccHead(id, op.tile_stride << 13 | vCompactX(op.xn), size);
     pc[1] = reinterpret_cast<uint64_t>(op.from);
     pc[2] = op.round_rank << 60 | op.pad_size << 50 | op.iter_size << 32 | op.tail_iter << 16 | op.body_iter;
     for (uint64_t i = 0; i < round_size; ++i) {
@@ -1246,7 +1236,7 @@ struct vPingPongLoad {
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vPingPongLoad &op, const uint64_t *rounds) {
     uint64_t round_size = (op.round_rank + 1) / 2;
     uint64_t size = vPingPongLoad::ROUND_OFFSET + round_size;
-    pc[0] = vMakeHead(id, op.tile_stride << 13 | vCompactX(op.xn), size, V_PIPE_LOAD);
+    pc[0] = vMakeAccHead(id, op.tile_stride << 13 | vCompactX(op.xn), size);
     pc[1] = reinterpret_cast<uint64_t>(op.from);
     pc[2] = op.round_rank << 60 | op.pad_size << 50 | op.iter_size << 32 | op.tail_iter << 16 | op.body_iter;
     pc[3] = op.pingpong_stride << 32 | op.pingpong;
@@ -1290,7 +1280,7 @@ struct vPingPongPeerLoad {
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vPingPongPeerLoad &op, const uint64_t *rounds) {
     uint64_t round_size = (op.base.round_rank + 1) / 2;
     uint64_t size = vPingPongPeerLoad::ROUND_OFFSET + round_size;  // Do we need round?
-    pc[0] = vMakeHead(id, op.base.tile_stride << 13 | vCompactX(op.base.xn), size, V_PIPE_LOAD);
+    pc[0] = vMakeAccHead(id, op.base.tile_stride << 13 | vCompactX(op.base.xn), size);
     pc[1] = reinterpret_cast<uint64_t>(op.base.from);
     pc[2] = op.base.round_rank << 60 | op.base.pad_size << 50 | op.base.iter_size << 32 | op.base.tail_iter << 16 |
             op.base.body_iter;
@@ -1336,7 +1326,7 @@ struct vStore {
     uint64_t round_size = (op.round_rank + 1) / 2;
     uint64_t size = vStore::ROUND_OFFSET + round_size;
     uint64_t ext = op.tile_stride << 13 | vCompactX(op.xn);
-    pc[0] = vMakeHead(id, ext, size, V_PIPE_STORE);
+    pc[0] = vMakeAccHead(id, ext, size);
     pc[1] = op.round_rank << 60 | op.pad_size << 52 | op.iter_size << 34 | op.iter_tail << 16 | op.iter_num;
     pc[2] = op.to;
     for (uint64_t i = 0; i < round_size; ++i) {
@@ -1387,7 +1377,7 @@ struct vStoreCond {
     uint64_t round_size = (op.round_rank + 1) / 2;
     uint64_t size = vStore::ROUND_OFFSET + round_size;
     uint64_t ext = op.tile_stride << 13 | op.cond_offset;
-    pc[0] = vMakeHead(id, ext, size, V_PIPE_STORE);
+    pc[0] = vMakeAccHead(id, ext, size);
     pc[1] = op.round_rank << 60 | op.dtype_shift << 52 | op.iter_size << 34 | op.xn << 16 | op.pad_size;
     pc[2] = op.to;
     for (uint64_t i = 0; i < round_size; ++i) {
@@ -1437,7 +1427,7 @@ struct vStoreAtomic {
     uint64_t round_size = (op.round_rank + 1) / 2;
     uint64_t size = vStoreAtomic::ROUND_OFFSET + round_size;
     uint64_t ext = op.tile_stride << 13 | vCompactX(op.xn);
-    pc[0] = vMakeHead(id, ext, size, V_PIPE_STORE);
+    pc[0] = vMakeAccHead(id, ext, size);
     pc[1] = op.round_rank << 60 | op.cum_flag << 58 | op.pad_size << 50 | op.iter_size << 32 | op.iter_tail << 16 |
             op.atmoic_type << 14 | op.red_op << 12 | op.iter_num;
     pc[2] = op.to;
@@ -1481,7 +1471,7 @@ struct vStoreRS {
     uint64_t round_size = (op.round_rank + 1) / 2;
     uint64_t size = vStoreAtomic::ROUND_OFFSET + round_size;
     uint64_t ext = op.rank_id << 29 | op.iter_tail << 13 | vCompactX(op.xn);
-    pc[0] = vMakeHead(id, ext, size, V_PIPE_STORE);
+    pc[0] = vMakeAccHead(id, ext, size);
     pc[1] = op.round_rank << 60 | op.pad_size << 52 | op.iter_size << 34 | op.tile_stride << 16 | op.iter_num;
     pc[2] = op.to;
     for (uint64_t i = 0; i < round_size; ++i) {
@@ -1520,7 +1510,7 @@ struct vStoreAG {
   __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vStoreAG &op) {
     uint64_t size = 5;
     uint64_t ext = op.rank_id << 29 | op.rank_size << 24 | vCompactX(op.xn);
-    pc[0] = vMakeHead(id, ext, size, V_PIPE_STORE);
+    pc[0] = vMakeAccHead(id, ext, size);
     pc[1] = op.to;
     pc[2] = op.pad_size << 52 | op.iter_size << 34 | op.tile_stride << 16 | op.iter_num;
     pc[3] = op.iter_tail << 32 | op.xbuf_size;
@@ -1710,11 +1700,10 @@ struct vPeerDMA {
     data ^= ((data >> 37) & 1ul) << 38;
     data ^= 1ul << 37;
   }
-  __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, vPipe pipe, const vPeerDMA &op,
-                                    const uint64_t *rounds) {
+  __aicore_inline__ uint64_t Encode(bcodeptr_t pc, uint64_t id, const vPeerDMA &op, const uint64_t *rounds) {
     uint64_t round_size = (op.round_rank + 1) / 2;
     uint64_t size = vPeerDMA::ROUND_OFFSET + round_size;
-    pc[0] = vMakeHead(id, op.round_rank << 20 | op.xn, size, pipe);
+    pc[0] = vMakeAccHead(id, op.round_rank << 20 | op.xn, size);
     pc[1] = reinterpret_cast<uint64_t>(op.peer_mem);
     pc[2] = op.tile_stride << 32 | op.tail_lenburst << 16 | op.lenburst;
     pc[3] = reinterpret_cast<uint64_t>(op.flag_mem);

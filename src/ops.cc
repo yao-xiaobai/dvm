@@ -480,7 +480,7 @@ void NDObject::Dump(bool verbose, std::ostringstream &oss) { oss << "NDObject"; 
 
 uint64_t NDLoadDummy::Emit(VectorKernel &k) {
   ndd_.UpdateStride(k.LeadAlign());
-  *insn_ = vMakeHead(V_LOAD_DUMMY, 0, 1, V_PIPE_LOAD);
+  *insn_ = vMakeAccHead(V_LOAD_DUMMY, 0, 1);
   return 1;
 }
 
@@ -526,7 +526,7 @@ uint64_t NDLoad::Emit(VectorKernel &k) {
     constexpr int SHARD_M = 1;
     constexpr int SHARD_N = 0;
     if (flags_ & OBJ_FLAG_LOAD_FROM_CC_ONCE) {
-      *insn_ = vMakeHead(V_LOAD_DUMMY, 0, 1, V_PIPE_LOAD);
+      *insn_ = vMakeAccHead(V_LOAD_DUMMY, 0, 1);
       vCopy op;
       op.xd = xbuf_;
       op.xn = g_system.LocalMemSize();
@@ -861,7 +861,7 @@ uint64_t NDPadStore::Emit(VectorKernel &k) {
   }
   op.round_rank = 0;
   addr_.Update(insn_ + vSliceSL::RELOC_OFFSET);
-  return vSliceSL::Encode(insn_, vAccInsnID::V_SLICE_STORE, V_PIPE_STORE, op, nullptr);
+  return vSliceSL::Encode(insn_, vAccInsnID::V_SLICE_STORE, op, nullptr);
 }
 
 void NDPadStore::Dump(bool verbose, std::ostringstream &oss) { oss << "PadStore"; }
@@ -2855,7 +2855,7 @@ uint64_t ReduceScatterOp::Emit(VectorKernel &k) {
   p_store.tail_lenburst = p_store.lenburst;
   p_store.round_rank = 0;
   current_insn = insn_ + code_size;
-  code_size += vPeerDMA::Encode(current_insn, store_id, vPipe::V_PIPE_STORE, p_store, nullptr);
+  code_size += vPeerDMA::Encode(current_insn, store_id, p_store, nullptr);
   k.comm_op_->id_wrap_.ids_.emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPeerDMA::UNIQUEID_OFFSET));
   *current_insn |= 0x1ul << V_M_HEAD_WAIT_FLAG_OFFSET | forward_event << V_M_HEAD_WAIT_EVENT_OFFSET;
   *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | backward_event2 << V_M_HEAD_SET_EVENT_OFFSET;
@@ -2884,7 +2884,7 @@ uint64_t ReduceScatterOp::Emit(VectorKernel &k) {
       p_load.wait_flag = true;
     }
     current_insn = insn_ + code_size;
-    code_size += vPeerDMA::Encode(current_insn, load_id, vPipe::V_PIPE_LOAD, p_load, rounds);
+    code_size += vPeerDMA::Encode(current_insn, load_id, p_load, rounds);
     k.comm_op_->id_wrap_.ids_.emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPeerDMA::UNIQUEID_OFFSET));
     *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | forward_event << V_M_HEAD_SET_EVENT_OFFSET;
 
@@ -2942,7 +2942,7 @@ uint64_t ReduceScatterOp::MultiLoadEmit(VectorKernel &k) {
       p_load.wait_flag = true;
     }
     current_insn = insn_ + code_size;
-    code_size += vPeerDMA::Encode(current_insn, load_id, vPipe::V_PIPE_LOAD, p_load, nullptr);
+    code_size += vPeerDMA::Encode(current_insn, load_id, p_load, nullptr);
     k.comm_op_->id_wrap_.ids_.emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPeerDMA::UNIQUEID_OFFSET));
     *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | forward_event << V_M_HEAD_SET_EVENT_OFFSET;
 
@@ -3150,7 +3150,7 @@ uint64_t AllReduceOp<is_bf16>::MatmulEmit(VectorKernel &k) {
     p_store.tail_lenburst = p_store.lenburst;
     p_store.round_rank = 0;
     current_insn = insn_ + code_size;
-    code_size += vPeerDMA::Encode(current_insn, vAccInsnID::V_PEER_STORE_MIX, vPipe::V_PIPE_STORE, p_store, nullptr);
+    code_size += vPeerDMA::Encode(current_insn, vAccInsnID::V_PEER_STORE_MIX, p_store, nullptr);
     k.comm_op_->id_wrap_.ids_.emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPeerDMA::UNIQUEID_OFFSET));
     *current_insn |= 0x1ul << V_M_HEAD_WAIT_FLAG_OFFSET | forward_event << V_M_HEAD_WAIT_EVENT_OFFSET;
     *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | backward_event << V_M_HEAD_SET_EVENT_OFFSET;
@@ -3168,7 +3168,7 @@ uint64_t AllReduceOp<is_bf16>::MatmulEmit(VectorKernel &k) {
       p_load.tail_lenburst = p_load.lenburst;
       p_load.round_rank = 0;  // TODO: consider broadcast
       current_insn = insn_ + code_size;
-      code_size += vPeerDMA::Encode(current_insn, vAccInsnID::V_PEER_LOAD_MIX, vPipe::V_PIPE_LOAD, p_load, nullptr);
+      code_size += vPeerDMA::Encode(current_insn, vAccInsnID::V_PEER_LOAD_MIX, p_load, nullptr);
       k.comm_op_->id_wrap_.ids_.emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPeerDMA::UNIQUEID_OFFSET));
     }
     // last peerload sync copy
@@ -3332,7 +3332,7 @@ uint64_t AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
   p_store.lenburst = GetBlocks(tile_stride);
   p_store.tail_lenburst = p_store.lenburst;
   p_store.round_rank = 0;
-  code_size += vPeerDMA::Encode(current_insn, store_id, vPipe::V_PIPE_STORE, p_store, nullptr);
+  code_size += vPeerDMA::Encode(current_insn, store_id, p_store, nullptr);
   k.comm_op_->id_wrap_.ids_.emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPeerDMA::UNIQUEID_OFFSET));
   *current_insn |= 0x1ul << V_M_HEAD_WAIT_FLAG_OFFSET | forward_event << V_M_HEAD_WAIT_EVENT_OFFSET;
   *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | backward_event2 << V_M_HEAD_SET_EVENT_OFFSET;
@@ -3387,7 +3387,7 @@ uint64_t AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
       p_load.tail_lenburst = p_load.lenburst;
       p_load.round_rank = 0;  // TODO: consider broadcast
       current_insn = insn_ + code_size;
-      code_size += vPeerDMA::Encode(current_insn, load_id, vPipe::V_PIPE_LOAD, p_load, nullptr);
+      code_size += vPeerDMA::Encode(current_insn, load_id, p_load, nullptr);
       k.comm_op_->id_wrap_.ids_.emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPeerDMA::UNIQUEID_OFFSET));
       *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | forward_event << V_M_HEAD_SET_EVENT_OFFSET;
 
@@ -3449,7 +3449,7 @@ uint64_t AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
     p_store2.tail_lenburst = p_store2.lenburst;
     p_store2.round_rank = 0;
     current_insn = insn_ + code_size;
-    code_size += vPeerDMA::Encode(current_insn, store_id, vPipe::V_PIPE_STORE, p_store2, nullptr);
+    code_size += vPeerDMA::Encode(current_insn, store_id, p_store2, nullptr);
     k.comm_op_->id_wrap_.ids_.emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPeerDMA::UNIQUEID_OFFSET));
     *current_insn |= 0x1ul << V_M_HEAD_WAIT_FLAG_OFFSET | forward_event << V_M_HEAD_WAIT_EVENT_OFFSET;
     *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | backward_event << V_M_HEAD_SET_EVENT_OFFSET;
@@ -3467,7 +3467,7 @@ uint64_t AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
       p_load.tail_lenburst = p_load.lenburst;
       p_load.round_rank = 0;
       current_insn = insn_ + code_size;
-      code_size += vPeerDMA::Encode(current_insn, load_id, vPipe::V_PIPE_LOAD, p_load, nullptr);
+      code_size += vPeerDMA::Encode(current_insn, load_id, p_load, nullptr);
       if (i == 1) {
         *current_insn |= 0x1ul << V_M_HEAD_WAIT_FLAG_OFFSET | backward_event2 << V_M_HEAD_WAIT_EVENT_OFFSET;
       }
@@ -3530,7 +3530,7 @@ uint64_t AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
         p_load.wait_flag = true;
       }
       current_insn = insn_ + code_size;
-      code_size += vPeerDMA::Encode(current_insn, load_id, vPipe::V_PIPE_LOAD, p_load, nullptr);
+      code_size += vPeerDMA::Encode(current_insn, load_id, p_load, nullptr);
       k.comm_op_->id_wrap_.ids_.emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPeerDMA::UNIQUEID_OFFSET));
       *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | forward_event << V_M_HEAD_SET_EVENT_OFFSET;
 
@@ -3708,7 +3708,7 @@ uint64_t AllGatherOp::Emit(VectorKernel &k) {
   p_store.round_rank = round_tile_.size();
   p_store.rank_id = rank_id;
   current_insn = insn_ + code_size;
-  code_size += vPeerDMA::Encode(current_insn, vAccInsnID::V_PEER_STORE, vPipe::V_PIPE_STORE, p_store, rounds);
+  code_size += vPeerDMA::Encode(current_insn, vAccInsnID::V_PEER_STORE, p_store, rounds);
   k.comm_op_->id_wrap_.ids_.emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPeerDMA::UNIQUEID_OFFSET));
   *current_insn |= 0x1ul << V_M_HEAD_WAIT_FLAG_OFFSET | forward_event << V_M_HEAD_WAIT_EVENT_OFFSET;
   *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | backward_event << V_M_HEAD_SET_EVENT_OFFSET;
@@ -3728,7 +3728,7 @@ uint64_t AllGatherOp::Emit(VectorKernel &k) {
     p_load.round_rank = round_tile_.size();
     p_load.event_id = 0;
     current_insn = insn_ + code_size;
-    code_size += vPeerDMA::Encode(current_insn, vAccInsnID::V_PEER_LOAD, vPipe::V_PIPE_LOAD, p_load, rounds);
+    code_size += vPeerDMA::Encode(current_insn, vAccInsnID::V_PEER_LOAD, p_load, rounds);
     if (i == 0) {
       *current_insn |= 0x1ul << V_M_HEAD_WAIT_FLAG_OFFSET | backward_event << V_M_HEAD_WAIT_EVENT_OFFSET;
     }
@@ -3812,7 +3812,7 @@ uint64_t AllGatherV2Op::Emit(VectorKernel &k) {
   p_store.tail_lenburst = p_store.lenburst;
   p_store.round_rank = 0;
   current_insn = insn_ + code_size;
-  code_size += vPeerDMA::Encode(current_insn, vAccInsnID::V_PEER_STORE, vPipe::V_PIPE_STORE, p_store, nullptr);
+  code_size += vPeerDMA::Encode(current_insn, vAccInsnID::V_PEER_STORE, p_store, nullptr);
   k.comm_op_->id_wrap_.ids_.emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPeerDMA::UNIQUEID_OFFSET));
   *current_insn |= 0x1ul << V_M_HEAD_WAIT_FLAG_OFFSET | forward_event << V_M_HEAD_WAIT_EVENT_OFFSET;
   *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | backward_event << V_M_HEAD_SET_EVENT_OFFSET;
@@ -3833,7 +3833,7 @@ uint64_t AllGatherV2Op::Emit(VectorKernel &k) {
     p_load.round_rank = 0;
     p_load.event_id = 0;
     current_insn = insn_ + code_size;
-    code_size += vPeerDMA::Encode(current_insn, vAccInsnID::V_PEER_LOAD, vPipe::V_PIPE_LOAD, p_load, nullptr);
+    code_size += vPeerDMA::Encode(current_insn, vAccInsnID::V_PEER_LOAD, p_load, nullptr);
     k.comm_op_->id_wrap_.ids_.emplace_back(reinterpret_cast<uint32_t *>(current_insn + vPeerDMA::UNIQUEID_OFFSET));
     if (i == rank_size - 1 || (rank_id == rank_size - 1 && i == rank_size - 2)) {
       *current_insn |= 0x1ul << V_M_HEAD_SET_FLAG_OFFSET | forward_event << V_M_HEAD_SET_EVENT_OFFSET;

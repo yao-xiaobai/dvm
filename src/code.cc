@@ -742,6 +742,13 @@ std::unordered_map<uint64_t, std::tuple<DumpFunc *, std::string, std::string>> o
   {V_ONE_HOT_B16, {&DumpOneHot, "OneHot", "b16"}},
 };
 
+enum vPipe {
+  V_PIPE_LOAD = 0,
+  V_PIPE_STORE,
+  V_PIPE_SIMD,
+  V_PIPE_ALL,
+};
+
 size_t DumpInsn(uint64_t *insn, std::ostringstream &oss, uint64_t &pipe) {
   auto convert_id = [](const uint64_t offsets[], uint64_t none_idx, uint64_t id) -> uint64_t {
     for (uint64_t i = 0; i <= none_idx; ++i) {

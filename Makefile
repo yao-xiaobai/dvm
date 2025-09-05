@@ -41,7 +41,6 @@ endif
 ifneq ($(DVM_SOC_NAME),)
 LD_FLAGS = -L${ASCEND_PATH}/toolkit/tools/simulator/${DVM_SOC_NAME}/lib -lruntime_camodel -L${ASCEND_PATH}/lib64 -lascendcl
 CFLGAS += -DVK_SIM_MODEL
-CCE_FLGAS_C220 += -g
 else
 LD_FLAGS = -L${ASCEND_PATH}/lib64 -lascendcl -lhccl
 endif
