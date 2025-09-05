@@ -925,45 +925,95 @@ class DisAssembler {
     oss << indent << "}";
   }
 
+  class VisitDumper {
+   public:
+    VisitDumper(std::ostringstream &oss, const std::string &indent) : oss_(oss), indent_(indent) {}
+    void Dump(uint64_t visit_id, uint64_t *visit_addr) {
+      for (uint64_t i = 0; i < V_VISIT_NONE; ++i) {
+        if (g_system.g_visit_func_offset_[i] == visit_id) {
+          visit_id = i;
+          break;
+        }
+      }
+      constexpr uint64_t MASK_32 = 0xfffffffful;
+      oss_ << indent_ << "// ";
+      switch (visit_id) {
+        case V_VISIT_RED_1: {
+          auto v = reinterpret_cast<vVisitRed1 *>(visit_addr);
+          oss_ << ".visit: red_1, e=" << (v->e >> 32) << ", r1=" << (v->r1) << std::endl;
+          break;
+        }
+        case V_VISIT_RED_2: {
+          auto v = reinterpret_cast<vVisitRed2 *>(visit_addr);
+          oss_ << ".visit: red_2, e=" << (v->e >> 32) << ", r1=" << (v->e1_r1 & MASK_32) << ", e1="
+               << (v->e1_r1 >> 32) << std::endl;
+          break;
+        }
+        case V_VISIT_RED_3: {
+          auto v = reinterpret_cast<vVisitRed3 *>(visit_addr);
+          oss_ << ".visit: red_3, e=" << (v->e >> 32) << ", r1=" << (v->r1) << ", e1=" << (v->e1_r2 >> 32)
+              << ", r2=" << (v->e1_r2 & MASK_32) << std::endl;
+          break;
+        }
+        case V_VISIT_RED_4: {
+          auto v = reinterpret_cast<vVisitRed4 *>(visit_addr);
+          oss_ << ".visit: red_4, e=" << (v->e >> 32) << ", r1=" << (v->e1_r1 & MASK_32) << ", e1=" << (v->e1_r1 >> 32)
+              << ", r2=" << (v->e2_r2 & MASK_32) << ", e2=" << (v->e2_r2 >> 32) << std::endl;
+          break;
+        }
+        case V_VISIT_REORDER: {
+          vVisitReorder op;
+          vVisitReorder::Decode(visit_addr, op);
+          oss_ << ".visit: reorder, offset=" << op.offset << ", blockstride=" << op.block_stride
+               << ", loop=[:" << op.loop_num << '(' << op.loop_tail << "):" << op.loop_stride << "], coord=(";
+          for (uint64_t i = 0; i < op.coord_num; ++i) {
+            uint64_t stride, extent, coord_val;
+            vVisitReorder::DecodeCoord(visit_addr, i, stride, extent, coord_val);
+            oss_ << "[:" << extent << ':' << stride << ']';
+            if (i < op.coord_num - 1) {
+              oss_ << ", ";
+            }
+          }
+          oss_ << ')' << std::endl;
+          break;
+        }
+        case V_VISIT_PIPE_SET: {
+          DumpPipeSet(visit_addr);
+          break;
+        }
+        case V_VISIT_PIPE_WAIT: {
+          DumpPipeWait(visit_addr);
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    void DumpPipeSet(uint64_t *visit_addr) {
+      vVisitPipeSet op;
+      vVisitPipeSet::Decode(visit_addr, op);
+      oss_ << ".visit: pipe_set, step=" << op.step << ", addr=" << reinterpret_cast<void *>(op.gm) << std::endl;
+      Dump(op.visit_id, visit_addr + vVisitPipeSet::NEST_VISIT_OFFSET);
+    }
+    void DumpPipeWait(uint64_t *visit_addr) {
+      vVisitPipeWait op;
+      vVisitPipeWait::Decode(visit_addr, op);
+      oss_ << ".visit: pipe_wait, step=" << op.step << ", prod_num=" << op.prod_num
+           << ", addr=" << reinterpret_cast<void *>(op.gm) << std::endl;
+      Dump(op.visit_id, visit_addr + vVisitPipeWait::NEST_VISIT_OFFSET);
+    }
+
+   private:
+    std::ostringstream &oss_;
+    const std::string &indent_;
+  };
+
   void DasVecEx(uint64_t entry, uint8_t *bcode, uint64_t bcode_size, const std::string &indent) {
     auto visit_id = vGetBitRange(entry, V_ENTRY_VE_VISIT_ID_OFFSET, V_ENTRY_VE_VISIT_ID_BITS);
     auto offset = vGetBitRange(entry, V_ENTRY_VE_VISIT_OFFSET_OFFSET, V_ENTRY_VE_VISIT_OFFSET_BITS);
-    oss << indent << "aiv(visit={";
-    auto visit_addr = bcode + offset * sizeof(uint64_t);
-    constexpr uint64_t MASK_32 = 0xfffffffful;
-    for (uint64_t i = 0; i < V_VISIT_NONE; ++i) {
-      if (g_system.g_visit_func_offset_[i] == visit_id) {
-        visit_id = i;
-        break;
-      }
-    }
-    switch (visit_id) {
-      case V_VISIT_RED_1: {
-        auto v = reinterpret_cast<vVisitRed1 *>(visit_addr);
-        oss << "e:" << (v->e >> 32) << ", r1:" << (v->r1);
-        break;
-      }
-      case V_VISIT_RED_2: {
-        auto v = reinterpret_cast<vVisitRed2 *>(visit_addr);
-        oss << "e:" << (v->e >> 32) << ", r1:" << (v->e1_r1 & MASK_32) << ", e1:" << (v->e1_r1 >> 32);
-        break;
-      }
-      case V_VISIT_RED_3: {
-        auto v = reinterpret_cast<vVisitRed3 *>(visit_addr);
-        oss << "e:" << (v->e >> 32) << ", r1:" << (v->r1) << ", e1:" << (v->e1_r2 >> 32)
-            << ", r2:" << (v->e1_r2 & MASK_32);
-        break;
-      }
-      case V_VISIT_RED_4: {
-        auto v = reinterpret_cast<vVisitRed4 *>(visit_addr);
-        oss << "e:" << (v->e >> 32) << ", r1:" << (v->e1_r1 & MASK_32) << ", e1:" << (v->e1_r1 >> 32)
-            << ", r2:" << (v->e2_r2 & MASK_32) << ", e2:" << (v->e2_r2 >> 32);
-        break;
-      }
-      default:
-        break;
-    }
-    oss << "}) {" << std::endl;
+    VisitDumper dumper(oss, indent);
+    dumper.Dump(visit_id, reinterpret_cast<uint64_t *>(bcode) + offset);
+    oss << indent << "aiv() {" << std::endl;
     DasVecBody(bcode, bcode_size, indent + "  ");
     oss << indent << "}";
   }
@@ -1034,7 +1084,7 @@ class DisAssembler {
       auto lookup = (entry >> V_ENTRY_P_AIC_LKUP_OFFSET) & V_ENTRY_P_LKUP_MASK;
       auto programs = get_programs(g_system.CoreNum(kCube), lookup);
       for (auto &prog : programs) {
-        oss << child_indent << "// block_range=[" << prog.b_begin << ", " << prog.b_begin + prog.b_num << ")" << std::endl;
+        oss << child_indent << "// block_range=[" << prog.b_begin << ", " << prog.b_begin + prog.b_num << "]" << std::endl;
         uint64_t prog_size = vGetBitRange(prog.entry, V_ENTRY_CODE_SIZE_OFFSET, V_ENTRY_CODE_SIZE_BITS) * sizeof(uint64_t);
         DasCube(prog.entry, bcode + prog.offset, prog_size, child_indent);
         oss << std::endl;
@@ -1044,7 +1094,7 @@ class DisAssembler {
       auto lookup = (entry >> V_ENTRY_P_AIV_LKUP_OFFSET) & V_ENTRY_P_LKUP_MASK;
       auto programs = get_programs(g_system.CoreNum(kVector), lookup);
       for (auto &prog : programs) {
-        oss << child_indent << "// block_range=[" << prog.b_begin << ", " << prog.b_begin + prog.b_num << ")" << std::endl;
+        oss << child_indent << "// block_range=[" << prog.b_begin << ", " << prog.b_begin + prog.b_num << "]" << std::endl;
         uint64_t prog_size = vGetBitRange(prog.entry, V_ENTRY_CODE_SIZE_OFFSET, V_ENTRY_CODE_SIZE_BITS) * sizeof(uint64_t);
         uint64_t ktype = prog.entry & V_ENTRY_MASK_TYPE;
         if (ktype == V_ENTRY_TYPE_V) {

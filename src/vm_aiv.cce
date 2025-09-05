@@ -51,21 +51,21 @@ constexpr uint64_t WORKSPACE = 192ul * 1024ul - UB_WORKSPACE_SIZE;
 struct vRegTable {
   uint32_t blockidx;
   uint32_t blocknum;
-  uint64_t reserved[3];
+  uint8_t *vm_code_base;
+  uint64_t reserved[2];
 };
+
+__aicore_inline__ __ubuf__ vRegTable *__restrict__ RegTable() {
+  return reinterpret_cast<__ubuf__ vRegTable *>(get_imm(VREG_TABLE_BASE));
+}
 
 __aicore_inline__ void vBlockInit(uint64_t blockidx, uint64_t blocknum) {
   auto reg = (__ubuf__ uint64_t *)get_imm(VREG_TABLE_BASE);
   *reg = blocknum << 32 | blockidx;
 }
 
-__aicore_inline__ uint64_t vBlockIdx() {
-  return reinterpret_cast<__ubuf__ const vRegTable *>(VREG_TABLE_BASE)->blockidx;
-}
-
-__aicore_inline__ uint64_t vBlockNum() {
-  return reinterpret_cast<__ubuf__ const vRegTable *>(VREG_TABLE_BASE)->blocknum;
-}
+__aicore_inline__ uint64_t vBlockIdx() { return RegTable()->blockidx; }
+__aicore_inline__ uint64_t vBlockNum() { return RegTable()->blocknum; }
 
 __aicore_inline__ uint64_t GetBlock(uint64_t stride, uint64_t type_size) {
   return (stride * type_size + 31) >> 5;
@@ -1970,6 +1970,98 @@ __aicore_inline__ uint8_t *GetFunc(uint64_t id, uint8_t *base_addr) {
 }
 #endif
 
+__aicore_inline__ uint64_t VisitReorder(bcodeptr_t pc) {
+  vVisitReorder op;
+  vVisitReorder::Decode(pc, op);
+  if (op.coord_num == 0) {
+    return 0;
+  }
+  uint64_t blockidx = vBlockIdx();
+  uint64_t tidx = op.offset + op.block_stride * blockidx;
+  bool acc = false;
+  for (uint64_t cidx = 0; cidx < op.coord_num; ++cidx) {
+    uint64_t stride, extent, value;
+    vVisitReorder::DecodeCoord(pc, cidx, stride, extent, value);
+    tidx += stride * value;
+    if (!acc) {
+      if (value < extent - 1) {
+        value++;
+        acc = true;
+      } else {
+        value = 0;
+      }
+      vVisitReorder::UpdateCoord(pc, cidx, value);
+    }
+  }
+  bool last_block = blockidx == vBlockNum() - 1;
+  uint64_t tile = tidx << V_TILE_CUR_IDX_OFFSET | (last_block ? op.loop_tail : op.loop_num) << V_TILE_COUNT_OFFSET;
+  if (!acc) {
+    vVisitReorder::ClearCoord(pc);
+    if (last_block) {
+      tile |= 1ul << V_TILE_TAIL_FLAG_OFFSET;
+    }
+  }
+  if (op.loop_stride > 1) {
+    PushSkipStride(op.loop_stride);
+  }
+  return tile;
+}
+
+__aicore_inline__ uint64_t VisitPipeSet(bcodeptr_t pc) {
+  vVisitPipeSet op;
+  vVisitPipeSet::Decode(pc, op);
+  // idx(32): set_cnt(16) << 16 | end_cnt(16)
+  uint64_t end_cnt = op.idx & 0xfffful;
+  uint64_t set_cnt = (op.idx >> 16) & 0xfffful;
+  if (uint64_t next_set = set_cnt + 1; op.step * next_set == end_cnt) {
+    set_flag(PIPE_MTE3, PIPE_S, EVENT_ID0);
+    wait_flag(PIPE_MTE3, PIPE_S, EVENT_ID0);
+    __gm__ uint64_t *sync_addr = (__gm__ uint64_t *)(op.gm + vBlockIdx() * CACHE_LINE_SIZE);
+    *sync_addr = op.gm << 32 | next_set;
+    dcci(sync_addr, 0);
+    op.idx += 1ul << 16;
+  }
+  vVisitPipeSet::UpdateIdx(pc, op.idx + 1);
+  VisitFunc nest_func = (VisitFunc)GetFunc(op.visit_id, RegTable()->vm_code_base);
+  return nest_func(pc + vVisitPipeSet::NEST_VISIT_OFFSET);
+}
+
+__aicore_inline__ uint64_t VisitPipeWait(bcodeptr_t pc) {
+  vVisitPipeWait op;
+  vVisitPipeWait::Decode(pc, op);
+  VisitFunc nest_func = (VisitFunc)GetFunc(op.visit_id, RegTable()->vm_code_base);
+  uint64_t tile = nest_func(pc + vVisitPipeWait::NEST_VISIT_OFFSET);
+  if (tile) {
+    // idx(32): wait_cnt(16) << 16 | start_idx(16)
+    uint64_t start_idx = op.idx & 0xfffful;
+    uint64_t wait_cnt = (op.idx >> 16) & 0xfffful;
+    if (start_idx >= op.step * wait_cnt) {
+      uint64_t mask = (1ul << op.prod_num) - 1;
+      uint64_t min_set_cnt = INVALID_INT;
+      while (mask) {
+        __gm__ volatile uint64_t *sync_addr = (__gm__ uint64_t *)(op.gm);
+        for (uint64_t i = 0; i < op.prod_num; ++i) {
+          if (mask & (1ul << i)) {
+            dcci(sync_addr, 0);
+            uint64_t sync_val = *sync_addr;
+            uint64_t set_cnt = sync_val & 0xfffful;
+            if (set_cnt > wait_cnt && (sync_val - set_cnt == (op.gm << 32))) {
+              mask ^= 1ul << i;
+              if (set_cnt < min_set_cnt) {
+                min_set_cnt = set_cnt;
+              }
+            }
+          }
+          sync_addr += CACHE_LINE_SIZE / sizeof(uint64_t);
+        }
+      }
+      op.idx += (min_set_cnt - wait_cnt) << 16;
+    }
+    vVisitPipeWait::UpdateIdx(pc, op.idx + 1);
+  }
+  return tile;
+}
+
 extern "C" __global__ __aicore__ void dvm_mix_aiv(uint64_t ffts_addr, uint64_t entry) {
   __gm__ uint8_t * body_addr = (__gm__ uint8_t*)(get_para_base()) + sizeof(ffts_addr) + sizeof(entry);
   if (entry & V_ENTRY_FLAG_EXTERN_CODE) {
@@ -2021,6 +2113,7 @@ extern "C" __global__ __aicore__ void dvm_mix_aiv(uint64_t ffts_addr, uint64_t e
     uint64_t visit_id = vGetBitRange(entry, V_ENTRY_VE_VISIT_ID_OFFSET, V_ENTRY_VE_VISIT_ID_BITS);
     uint64_t visit_offset = vGetBitRange(entry, V_ENTRY_VE_VISIT_OFFSET_OFFSET, V_ENTRY_VE_VISIT_OFFSET_BITS);
     bcodeptr_t visit_code = reinterpret_cast<bcodeptr_t>(VA_BCODE_BASE_UB) + visit_offset;
+    RegTable()->vm_code_base = main_addr;
     wait_flag(PIPE_MTE2, PIPE_S, EVENT_ID0);
     if (entry & V_ENTRY_FLAG_CUBE_MIX) {
       vVisitMix::UpdateCube(visit_code, body_addr - sizeof(vCubeOp));
@@ -2123,6 +2216,9 @@ DEF_DISP_VISIT(V_VISIT_RED_2, VisitRed_2);
 DEF_DISP_VISIT(V_VISIT_RED_3, VisitRed_3);
 DEF_DISP_VISIT(V_VISIT_RED_4, VisitRed_4);
 DEF_DISP_VISIT(V_VISIT_MIX, VisitMix);
+DEF_DISP_VISIT(V_VISIT_REORDER, VisitReorder);
+DEF_DISP_VISIT(V_VISIT_PIPE_SET, VisitPipeSet);
+DEF_DISP_VISIT(V_VISIT_PIPE_WAIT, VisitPipeWait);
 
 DEF_DISP_LOAD(V_LOAD, Load(pc, head, tile))
 DEF_DISP_LOAD(V_LOAD_DUMMY, void(0))

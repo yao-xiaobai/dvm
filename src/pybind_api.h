@@ -61,21 +61,11 @@ class ShapeRefPy {
   std::vector<int64_t> shape_;
 };
 
-class StageNodePy {
- public:
-  explicit StageNodePy(StageNode *node) : node_(node) {}
-  ~StageNodePy() = default;
-  StageNode *Get() const { return node_; }
- private:
-  StageNode *node_;
-};
-
 class KernelRunner;
 class KernelPy {
  public:
   using NDOpPyPtr = std::shared_ptr<NDObjectPy>;
   using ShapeRefPyPtr = std::shared_ptr<ShapeRefPy>;
-  using StageNodePtr = std::shared_ptr<StageNodePy>;
   friend class ShapeRefPy;
 
   KernelPy(const std::string &ker_type, const std::string &run_type, int dev_id);
@@ -118,10 +108,8 @@ class KernelPy {
   py::object StageStore(const py::object &input);
   py::object StagePadStore(const py::object &input, const py::object &pad_shape);
 
-  py::object AddStage(const std::string &stage_type);
-  void SetMaxThread(const py::object &node, int max_thread);
-  py::object Parallel(const py::args &nodes);
-  void Schedule();
+  py::object NewStage(const std::string &name);
+  py::object GetSchedule();
 
   void Reset();
 
@@ -187,6 +175,59 @@ class KernelPy {
 
   void *workspace_{nullptr};
   KernelRunner *runner_;
+};
+
+class HandlePy {
+ public:
+  explicit HandlePy(void *p) : handle_(p) {}
+  ~HandlePy() = default;
+  template <typename T>
+  T *As() const { return static_cast<T *>(handle_); }
+
+ private:
+  void *handle_;
+};
+
+class SchedulePy {
+ public:
+  explicit SchedulePy(Schedule &sch) : sch_(sch) {}
+  ~SchedulePy() = default;
+
+  py::object BlockDomain(const py::object &parent) {
+    return ToPy(sch_.BlockDomain(parent.is_none() ? sch_.RootDomain() : FromPy<NDDomain>(parent)));
+  }
+  void AddStage(const py::object &dom, const py::object &stage) {
+    sch_.AddStage(FromPy<NDDomain>(dom), FromPy<NDStage>(stage));
+  }
+  void Normalize() { sch_.Normalize(); }
+
+  py::object Tiling(const py::object &stage) { return ToPy(sch_.Tiling(FromPy<NDStage>(stage))); }
+  py::object TilingV(const py::object &stage, int depth, uint64_t last_factor) {
+    return ToPy(sch_.TilingV(FromPy<NDStage>(stage), depth, last_factor));
+  }
+  py::object TilingC(const py::object &stage, uint32_t m0, uint32_t k0, uint32_t n0, uint32_t swiz_dir,
+                     uint32_t swiz_cnt) {
+    return ToPy(sch_.TilingC(FromPy<NDStage>(stage), m0, k0, n0, swiz_dir, swiz_cnt));
+  }
+
+  void Reorder(const py::list &all_axis);
+  py::object Split(const py::object &axis, uint64_t npart) { return ToPy(sch_.Split(FromPy<TileAxis>(axis), npart)); }
+  py::object Fuse(const py::object &a1, const py::object &a2) {
+    return ToPy(sch_.Fuse(FromPy<TileAxis>(a1), FromPy<TileAxis>(a2)));
+  }
+  uint64_t GetExtent(const py::object &axis) { return sch_.GetExtent(FromPy<TileAxis>(axis)); }
+
+  void Bind(const py::object &axis, const py::object &dom) { sch_.Bind(FromPy<TileAxis>(axis), FromPy<NDDomain>(dom)); }
+  void Pipeline(const py::object &from, const py::object &to) {
+    sch_.Pipeline(FromPy<TileAxis>(from), FromPy<TileAxis>(to));
+  }
+
+  static py::object ToPy(void *p) { return py::cast(std::make_shared<HandlePy>(p)); }
+  template <typename T>
+  static T *FromPy(const py::object &x) { return x.cast<std::shared_ptr<HandlePy>>()->As<T>(); }
+
+ private:
+  Schedule &sch_;
 };
 }  // namespace dvm
 #endif  // _DVM_PYBIND_API_H_

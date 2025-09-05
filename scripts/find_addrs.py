@@ -95,6 +95,9 @@ if __name__ == '__main__':
                 stripped_line = line.strip()
                 if not stripped_line.startswith("//"):
                     ins_name = extract_instruction_name(stripped_line)
+                    if "[" in stripped_line and arch not in stripped_line:
+                        print('0x0000, // ' + ins_name)
+                        continue
                     if ins_name != None:
                         if ins_name.endswith("_NONE"):
                             in_insn = False

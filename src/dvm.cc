@@ -497,7 +497,7 @@ void Kernel::Reset(KernelType type) {
     kernel_ = new CommPipeKernel();
   } else if (type == kHccl) {
     kernel_ = new HcclCommKernel();
-  } else if (type == kSchStage) {
+  } else if (type == kSchedule) {
     kernel_ = new SchKernel();
   } else {
     ASSERT(0);
@@ -1066,40 +1066,63 @@ const char *Kernel::Das() const {
   return das.c_str();
 }
 
-StageNode *Kernel::AddStage(MetaStageType meta_type) {
-  ASSERT(kernel_->KType() == kSchStage);
+NDStage *Kernel::NewStage(StageType type) {
+  ASSERT(kernel_->KType() == kSchedule);
   auto kernel = static_cast<SchKernel *>(kernel_);
-  MetaNode *node;
-  if (meta_type == kMetaVector) {
-    node = new VectorNode();
-  } else if (meta_type == kMetaCube) {
-    node = new CubeNode();
+  NDStage *stage = nullptr;
+  if (type == StageType::kVector) {
+    stage = new VectorNode();
+  } else if (type == StageType::kCube) {
+    stage = new CubeNode();
   } else {
-    node = nullptr;  // TODO:
+    stage = nullptr;  // TODO:
   }
-  kernel->root_.Add(node);
-  kernel->SetCurrent(node);
-  return node;
+  kernel->SetCurrent(stage);
+  return stage;
 }
 
-int Kernel::Schedule() {
-  ASSERT(kernel_->KType() == kSchStage);
-  return static_cast<SchKernel *>(kernel_)->Schedule();
+Schedule &Kernel::GetSchedule() {
+  ASSERT(kernel_->KType() == kSchedule);
+  return static_cast<SchKernel *>(kernel_)->sch_;
 }
 
-void Kernel::SetMaxThread(StageNode *node, size_t max_thread) { node->SetMaxThread(max_thread); }
+NDDomain *Schedule::BlockDomain(NDDomain *parent) {
+  auto dom = new ParallelNode();
+  parent->Add(dom);
+  return dom;
+}
 
-StageNode *Kernel::Parallel(StageNode **nodes, size_t node_num) {
-  auto parent = nodes[0]->parent_;
-  auto node = new ParallelNode();
-  parent->Replace(nodes[0], node);
-  for (size_t i = 1; i < node_num; ++i) {
-    nodes[i]->parent_->Remove(nodes[i]);
-  }
-  for (size_t i = 0; i < node_num; ++i) {
-    node->Add(nodes[i]);
-  }
-  return node;
+void Schedule::AddStage(NDDomain *dom, NDStage *stage) { dom->Add(stage); }
+
+void Schedule::Normalize() { static_cast<SequenceNode *>(root_)->Normalize(); }
+
+TileAxis *Schedule::Tiling(NDStage *stage) { return stage->Tiling(); }
+
+TileAxis *Schedule::TilingV(NDStage *stage, int depth, uint64_t last_factor) {
+  ASSERT(stage->type_ == kNodeVector);
+  return static_cast<VectorNode *>(stage)->Tiling(depth, last_factor);
+}
+
+TileAxis *Schedule::TilingC(NDStage *stage, uint32_t m0, uint32_t k0, uint32_t n0, uint32_t swiz_dir, uint32_t swiz_cnt) {
+  ASSERT(stage->type_ == kNodeCube);
+  return static_cast<CubeNode *>(stage)->Tiling(m0, k0, n0, swiz_dir, swiz_cnt);
+}
+
+void Schedule::Reorder(TileAxis **axises, size_t num) {
+  auto stage = axises[0]->stage_;
+  stage->Reorder(axises, num);
+}
+
+TileAxis *Schedule::Split(TileAxis *a, uint64_t npart) { return a->stage_->Split(a, npart); }
+
+TileAxis *Schedule::Fuse(TileAxis *a1, TileAxis *a2) { return a1->stage_->Fuse(a1, a2); }
+
+uint64_t Schedule::GetExtent(TileAxis *a) { return a->extent_; }
+
+void Schedule::Bind(TileAxis *a, NDDomain *dom) { dom->Bind(a); }
+void Schedule::Pipeline(TileAxis *from, TileAxis *to) {
+  auto set = from->stage_->AddPipeSet(from);
+  to->stage_->AddPipeWait(to, set);
 }
 
 void SetDeterministic(bool enable) { g_system.deterministic_ = enable; }

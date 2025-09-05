@@ -17,15 +17,14 @@
 #define _DVM_SCHEDULE_H_
 
 #include "kernel.h"
+#include "tuning.h"
 
 namespace dvm {
 enum NodeType : int {
   kNodeVector = 0,
   kNodeCube,
   kNodeHccl,
-  kNodeCode,
   kNodeParallel,
-  kNodePipeline,
   kNodeSequence,
   kNodeEnd,
 };
@@ -74,65 +73,110 @@ class StageEncoder : public PCodeEncoder {
     PCodeEncoder::Submit(block_num);
   }
   Code *CurCode() const { return code_; }
+  uint64_t ws_size_{0};
 
  protected:
   uint64_t aic_block_begin_{0};
   uint64_t aiv_block_begin_{0};
 };
 
-class StageNode {
+class TileAxis {
  public:
-  explicit StageNode(NodeType type) : type_(type) {}
-  virtual ~StageNode();
+  enum Type {
+    kLoop = 0,
+    kParallel,
+  };
 
-  virtual void SetMaxThread(size_t max_thread);
+  TileAxis() = default;
+  TileAxis(NDStage *stage, uint64_t extent, uint64_t stride) : stage_(stage), extent_(extent), stride_(stride) {}
 
-  void Add(StageNode *node) {
+  Type type_{kLoop};
+  NDStage *stage_;
+  uint64_t extent_;
+  uint64_t stride_;
+  TileAxis *next_{nullptr};
+};
+
+class NDNode {
+ public:
+  explicit NDNode(NodeType type) : type_(type) {}
+  virtual ~NDNode();
+
+  NodeType type_;
+  NDNode *parent_{nullptr};
+};
+
+class NDDomain : public NDNode {
+ public:
+  explicit NDDomain(NodeType type) : NDNode(type) {}
+  ~NDDomain() override;
+
+  virtual void Bind(TileAxis *axis);
+
+  void Add(NDNode *node) {
     children_.push_back(node);
     node->parent_ = this;
   }
-  void Insert(StageNode *pos, StageNode *node) {
-    auto it = std::find(children_.begin(), children_.end(), pos);
-    ASSERT(it != children_.end());
-    children_.insert(it, node);
-    node->parent_ = this;
-  }
-  void Replace(StageNode *pos, StageNode *node) {
-    auto it = std::find(children_.begin(), children_.end(), pos);
-    ASSERT(it != children_.end());
-    *it = node;
-    node->parent_ = this;
-  }
-  void Remove(StageNode *node) {
-    auto it = std::find(children_.begin(), children_.end(), node);
-    ASSERT(it != children_.end());
-    children_.erase(it);
-  }
 
-  NodeType type_;
-  StageNode *parent_{nullptr};
-  std::vector<StageNode *> children_;
+  std::vector<NDNode *> children_;
 };
 
-class MetaNode : public StageNode {
+class NDStage : public NDNode {
  public:
-  explicit MetaNode(NodeType type) : StageNode(type) {}
+  struct PipeSet {
+    PipeSet(TileAxis *a) : axis(a) {}
+    TileAxis *axis;
+    uint64_t prod_num{0};
+    RelocAddr addr;
+  };
+  struct PipeWait {
+    PipeWait(TileAxis *a, PipeSet *s) : axis(a), set(s) {}
+    TileAxis *axis;
+    PipeSet *set;
+    RelocAddr addr;
+  };
+
+  explicit NDStage(NodeType type) : NDNode(type) {}
+  ~NDStage() override;
+
   virtual void AppendOp(NDObject *obj) = 0;
+  virtual TileAxis *Tiling() = 0;
+
+  void Reorder(TileAxis **axises, size_t num);
+  TileAxis *Fuse(TileAxis *a1, TileAxis *a2);
+  TileAxis *Split(TileAxis *axis, uint64_t npart);
+
+  PipeSet *AddPipeSet(TileAxis *a) {
+    ASSERT(pipe_set_ == nullptr || pipe_set_->axis == a);
+    if (pipe_set_ == nullptr) {
+      pipe_set_ = new PipeSet(a);
+    }
+    return pipe_set_;
+  }
+  void AddPipeWait(TileAxis *a, PipeSet *s) {
+    ASSERT(pipe_wait_ == nullptr);
+    pipe_wait_ = new PipeWait(a, s);
+  }
 
   std::vector<NDAccess *> swap_ops_;
+  TileAxis *axis_{nullptr};
+  PipeSet *pipe_set_{nullptr};
+  PipeWait *pipe_wait_{nullptr};
 };
 
-class VectorNode : public MetaNode {
+class VectorNode : public NDStage {
  public:
-  VectorNode() : MetaNode(kNodeVector) {}
+  VectorNode() : NDStage(kNodeVector) {}
   void AppendOp(NDObject *obj) override;
-  void SetMaxThread(size_t max_thread) override;
+
+  TileAxis *Tiling() override;
+  TileAxis *Tiling(int depth, uint64_t last_factor);
+  int CodeGen(StageEncoder &encoder) { return kernel_.StageCodeGen(this, encoder); }
 
   class _Kernel : public VKernelD {
    public:
     void DoNorm() { broker_succ_ = NormBuild(); }
-    int StageCodeGen(StageEncoder &encoder);
-    size_t max_thread_{0};
+    int StageCodeGen(VectorNode *node, StageEncoder &encoder);
     bool broker_succ_{false};
   };
   _Kernel kernel_;
@@ -168,14 +212,10 @@ class CubeGen {
   }
 
   void SetTuner(CubeTuner *tuner) { tuner_ = tuner; }
-  void SetMaxBlock(uint64_t max_block) { max_block_ = max_block; }
 
   void CodeGen(uint8_t *code_ptr) {
     auto code = reinterpret_cast<vCubeOp *>(code_ptr);
     cube_->CodeGen(code, tuner_);
-    if (max_block_) {
-      cube_->block_dim_ = cube_->core_loop_ < max_block_ ? cube_->core_loop_ : max_block_;
-    }
     static_cast<NDAccess *>(cube_->lhs_)->addr_.Update(&code->gm_a);
     static_cast<NDAccess *>(cube_->rhs_)->addr_.Update(&code->gm_b);
     if (code->flags & V_CUBE_FLAG_WITH_BIAS) {
@@ -195,48 +235,59 @@ class CubeGen {
 
   CubeOp *cube_{nullptr};
   CubeTuner *tuner_{nullptr};
-  uint64_t max_block_{0};
 };
 
-class CubeNode : public MetaNode {
+class CubeNode : public NDStage {
  public:
-  CubeNode() : MetaNode(kNodeCube) {}
+  CubeNode() : NDStage(kNodeCube), tuner_(this) {}
   void AppendOp(NDObject *obj) override;
-  void SetMaxThread(size_t max_thread) override;
+
+  TileAxis *Tiling() override;
+  TileAxis *Tiling(uint32_t m0, uint32_t k0, uint32_t n0, uint32_t swiz_dir, uint32_t swiz_cnt);
+
+  class _Tuner : public CubeTuner {
+   public:
+    _Tuner(CubeNode *node) : CubeTuner(kUnknownTuner), node_(node) {}
+    void GenTile(CubeOp *op, vCubeOp *code) override;
+    uint32_t m0_, k0_, n0_, swizzle_;
+    uint32_t core_loop_;
+    CubeNode *node_;
+  };
   CubeGen gen_;
+  _Tuner tuner_;
 };
 
-class CodeNode : public StageNode {
+class ParallelNode : public NDDomain {
  public:
-  CodeNode() : StageNode(kNodeCode) {}
+  ParallelNode() : NDDomain(kNodeParallel) {}
+  void Bind(TileAxis *axis) override;
   Code code_;
   CodeInfo info_;
 };
 
-template <NodeType node_type>
-class GeneralNode : public StageNode {
+class SequenceNode : public NDDomain {
  public:
-  GeneralNode() : StageNode(node_type) {}
+  SequenceNode() : NDDomain(kNodeSequence) {}
+  void Normalize();
+  std::vector<NDObject *> init_ops_;
 };
-using ParallelNode = GeneralNode<kNodeParallel>;
-using SequenceNode = GeneralNode<kNodeSequence>;
 
 class SchKernel : public VKernel {
  public:
-  SchKernel() : VKernel(kSchStage), wrap_(this) { code_.InsertWrap(&wrap_); }
+  SchKernel() : VKernel(kSchedule), sch_(&root_), wrap_(this) { code_.InsertWrap(&wrap_); }
 
   void Append(NDObject *obj) override;
   uint64_t CodeGen() override;
   void Dump(std::ostringstream &oss, const std::string &indent) override;
 
-  void SetCurrent(MetaNode *node) { current_ = node; }
-  int Schedule();
+  void SetCurrent(NDStage *node) { current_ = node; }
 
-  static void SetMetaNode(NDObject *op, MetaNode *node) { op->insn_ = reinterpret_cast<uint64_t *>(node); }
-  static MetaNode *GetMetaNode(NDObject *op) { return reinterpret_cast<MetaNode *>(op->insn_); }
+  static void SetMetaNode(NDObject *op, NDStage *node) { op->insn_ = reinterpret_cast<uint64_t *>(node); }
+  static NDStage *GetMetaNode(NDObject *op) { return reinterpret_cast<NDStage *>(op->insn_); }
   static void SetStore(NDObject *op, NDObject *store) { op->tail_insn_ = reinterpret_cast<uint64_t *>(store); }
   static NDAccess *GetStore(NDObject *op) { return reinterpret_cast<NDAccess *>(op->tail_insn_); }
 
+  Schedule sch_;
   SequenceNode root_;
 
  protected:
@@ -251,8 +302,7 @@ class SchKernel : public VKernel {
 
   _CodeWrap wrap_;
   std::vector<Code *> codes_;
-  MetaNode *current_{nullptr};
-  std::vector<NDObject *> init_ops_;
+  NDStage *current_{nullptr};
 };
 }  // namespace dvm
 #endif // _DVM_SCHEDULE_H_

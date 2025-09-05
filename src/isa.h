@@ -190,6 +190,9 @@ enum vVisitID {
   V_VISIT_RED_3,
   V_VISIT_RED_4,
   V_VISIT_MIX,
+  V_VISIT_REORDER, // [c220]
+  V_VISIT_PIPE_SET, // [c220]
+  V_VISIT_PIPE_WAIT, // [c220]
   V_VISIT_NONE,
 };
 
@@ -1726,6 +1729,104 @@ struct vPeerDMA {
       pc[vPeerDMA::ROUND_OFFSET + i] = rounds[i];
     }
     return size;
+  }
+};
+
+struct vVisitReorder {
+  uint64_t offset;
+  uint64_t block_stride;
+  uint64_t loop_stride;
+  uint64_t loop_num;
+  uint64_t loop_tail;
+  uint64_t coord_num;
+  // pc[0]: coord_num(4) << 60 | block_stride(30) << 30 | offset(30)
+  // pc[1]: loop_stride(32) << 32 | loop_tail(16) << 16 | loop_num(16)
+  // pc[2:]: stride(32) << 32 | extent(16) << 16 | coord_value(16)
+  __aicore_inline__ uint64_t Encode(bcodeptr_t pc, const vVisitReorder &op) {
+    pc[0] = op.coord_num << 60 | op.block_stride << 30 | op.offset;
+    pc[1] = op.loop_stride << 32 | op.loop_tail << 16 | op.loop_num;
+    return op.coord_num + 2;
+  }
+  __aicore_inline__ void EncodeCoord(bcodeptr_t pc, int idx, uint64_t stride, uint64_t extent) {
+    pc[idx + 2] = stride << 32 | extent << 16;
+  }
+  __aicore_inline__ void Decode(bcodeptr_t pc, vVisitReorder &op) {
+    uint64_t data = pc[0];
+    op.coord_num = data >> 60;
+    op.block_stride = vGetBitRange(data, 30, 30);
+    op.offset = vGetBitRange(data, 0, 30);
+    data = pc[1];
+    op.loop_stride = data >> 32;
+    op.loop_tail = (data >> 16) & 0xfffful;
+    op.loop_num = data & 0xfffful;
+  }
+  __aicore_inline__ void DecodeCoord(bcodeptr_t pc, int idx, uint64_t &stride, uint64_t &extent, uint64_t &value) {
+    uint64_t data = pc[idx + 2];
+    stride = data >> 32;
+    extent = (data >> 16) & 0xfffful;
+    value = data & 0xfffful;
+  }
+  __aicore_inline__ void UpdateCoord(bcodeptr_t pc, int idx, uint16_t value) {
+    *reinterpret_cast<__bcode__ uint16_t *>(pc + (idx + 2)) = value;
+  }
+  __aicore_inline__ void ClearCoord(bcodeptr_t pc) { pc[0] = 0; }
+};
+
+struct vVisitPipeSet {
+  enum { RELOC_OFFSET = 1 };
+  enum { NEST_VISIT_OFFSET = 2 };
+  uint32_t idx;
+  uint64_t visit_id;
+  uint64_t step;
+  uint64_t gm;
+  // pc[0]: visit_id(16) << 48 | step(16) << 32 | idx(32)
+  // pc[1]: gm
+  // pc[2:]: visit code
+  __aicore_inline__ void Decode(bcodeptr_t pc, vVisitPipeSet &op) {
+    uint64_t data = pc[0];
+    op.idx = vGetBitRange(data, 0, 32);
+    op.visit_id = data >> 48;
+    op.step = (data >> 32) & 0xfffful;
+    op.gm = pc[1];
+  }
+  __aicore_inline__ void UpdateIdx(bcodeptr_t pc, uint32_t idx) {
+    *reinterpret_cast<__bcode__ uint32_t *>(pc) = idx;
+  }
+  __aicore_inline__ uint64_t Encode(bcodeptr_t pc, const vVisitPipeSet &op) {
+    pc[0] = op.visit_id << 48 | op.step << 32;
+    pc[1] = op.gm;
+    return NEST_VISIT_OFFSET;
+  }
+};
+
+struct vVisitPipeWait {
+  enum { RELOC_OFFSET = 2 };
+  enum { NEST_VISIT_OFFSET = 3 };
+  uint32_t idx;
+  uint64_t visit_id;
+  uint64_t prod_num;
+  uint64_t step;
+  uint64_t gm;
+  // pc[0]: visit_id(16) << 48 | step(16) << 32 | idx(32)
+  // pc[1]: prod_num
+  // pc[2]: gm
+  // pc[3:]: visit code
+  __aicore_inline__ void Decode(bcodeptr_t pc, vVisitPipeWait &op) {
+    uint64_t data = pc[0];
+    op.idx = vGetBitRange(data, 0, 32);
+    op.visit_id = data >> 48;
+    op.step = (data >> 32) & 0xfffful;
+    op.prod_num = pc[1];
+    op.gm = pc[2];
+  }
+  __aicore_inline__ void UpdateIdx(bcodeptr_t pc, uint32_t idx) {
+    *reinterpret_cast<__bcode__ uint32_t *>(pc) = idx;
+  }
+  __aicore_inline__ uint64_t Encode(bcodeptr_t pc, const vVisitPipeWait &op) {
+    pc[0] = op.visit_id << 48 | op.step << 32;
+    pc[1] = op.prod_num;
+    pc[2] = op.gm;
+    return NEST_VISIT_OFFSET;
   }
 };
 

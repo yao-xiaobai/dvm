@@ -129,7 +129,7 @@ static std::unordered_map<std::string, ReduceOpType> reduce_map = {
 std::unordered_map<std::string, KernelType> kernel_type_map = {
   {"", kStaticShape},   {"static", kStaticShape},      {"dyn", kDynShape},        {"mix", kStaticMix},
   {"dyn_mix", kDynMix}, {"parallel", kStaticParallel}, {"stages", kStaticStages}, {"eager", kEager},
-  {"hccl", kHccl},      {"comm_pipe", kCommPipe},      {"sch", kSchStage}};
+  {"hccl", kHccl},      {"comm_pipe", kCommPipe},      {"sch", kSchedule}};
 
 template <typename T>
 T &FindVectorInfo(std::vector<T> &infos, NDObject *op) {
@@ -1005,42 +1005,31 @@ int KernelPy::RankId() { return g_mpc.rank_id; }
 
 int KernelPy::RankSize() { return g_mpc.rank_size; }
 
-py::object KernelPy::AddStage(const std::string &stage_type) {
-  MetaStageType type;
-  if (stage_type == "aiv") {
-    type = kMetaVector;
-  } else if (stage_type == "aic") {
-    type = kMetaCube;
-  } else if (stage_type == "hccl") {
-    type = kMetaHccl;
+py::object KernelPy::NewStage(const std::string &name) {
+  StageType type;
+  if (name == "aiv") {
+    type = StageType::kVector;
+  } else if (name == "aic") {
+    type = StageType::kCube;
   } else {
     DvmException("invalid stage type");
-    type = kMetaEnd;
+    type = StageType::kEnd;
   }
-  auto node = kernel_.AddStage(type);
-  return py::cast(std::make_shared<StageNodePy>(node));
+  auto stage = kernel_.NewStage(type);
+  return py::cast(std::make_shared<HandlePy>(stage));
 }
 
-void KernelPy::Schedule() {
-  int err = kernel_.Schedule();
-  if (err) {
-    DvmException("schedule fail");
-  }
+py::object KernelPy::GetSchedule() {
+  Schedule &sch = kernel_.GetSchedule();
+  return py::cast(std::make_shared<SchedulePy>(sch));
 }
 
-void KernelPy::SetMaxThread(const py::object &in_node, int max_thread) {
-  auto node = in_node.cast<StageNodePtr>()->Get();
-  kernel_.SetMaxThread(node, max_thread);
-}
-
-py::object KernelPy::Parallel(const py::args &nodes) {
-  size_t size = nodes.size();
-  std::vector<StageNode *> node_vec(size);
-  for (size_t i = 0; i < size; ++i) {
-    node_vec[i] = py::cast<StageNodePtr>(nodes[i])->Get();
+void SchedulePy::Reorder(const py::list &all_axis) {
+  std::vector<TileAxis *> axises;
+  for (size_t i = 0; i < all_axis.size(); ++i) {
+    axises.push_back(FromPy<TileAxis>(all_axis[i]));
   }
-  auto out_node = kernel_.Parallel(node_vec.data(), size);
-  return py::cast(std::make_shared<StageNodePy>(out_node));
+  sch_.Reorder(axises.data(), axises.size());
 }
 
 class DevicePy {
@@ -1072,7 +1061,7 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("shape", &ShapeRefPy::GetShape, "get shape")
     .def("update", &ShapeRefPy::Update, "update shape");
 
-  (void)py::class_<StageNodePy, std::shared_ptr<StageNodePy>>(m, "StageNode");
+  (void)py::class_<HandlePy, std::shared_ptr<HandlePy>>(m, "NDHandle");
 
   (void)py::class_<KernelPy, std::shared_ptr<KernelPy>>(m, "Kernel")
     .def(py::init<const std::string &, const std::string &, int>())
@@ -1110,10 +1099,8 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("stage_load", &KernelPy::StageLoad, "stage load")
     .def("stage_store", &KernelPy::StageStore, "stage store")
     .def("stage_pad_store", &KernelPy::StagePadStore, "stage store")
-    .def("add_stage", &KernelPy::AddStage, "add stage")
-    .def("set_max_thread", &KernelPy::SetMaxThread, "set max thread")
-    .def("parallel", &KernelPy::Parallel, "parallel nodes")
-    .def("schedule", &KernelPy::Schedule, "schedule nodes")
+    .def("new_stage", &KernelPy::NewStage, "add stage")
+    .def("schedule", &KernelPy::GetSchedule, "get schedule")
     .def("reset", &KernelPy::Reset, "reset eager")
     .def("input", &KernelPy::Input, "get ouput array")
     .def("output", &KernelPy::Output, "get ouput array")
@@ -1135,6 +1122,20 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def_static("barrier", &KernelPy::Barrier, "barrier process")
     .def_static("rank_id", &KernelPy::RankId, "get current rank id")
     .def_static("rank_size", &KernelPy::RankSize, "get current rank size");
+
+  (void)py::class_<SchedulePy, std::shared_ptr<SchedulePy>>(m, "Schedule")
+    .def("block_domain", &SchedulePy::BlockDomain, "build block domain", py::arg("parent") = py::none())
+    .def("add_stage", &SchedulePy::AddStage, "add stage to domain")
+    .def("normalize", &SchedulePy::Normalize, "normalize domain")
+    .def("tiling", &SchedulePy::Tiling, "auto tiling")
+    .def("tiling_v", &SchedulePy::TilingV, "tiling vector")
+    .def("tiling_c", &SchedulePy::TilingC, "tiling cube")
+    .def("reorder", &SchedulePy::Reorder, "reorder axis")
+    .def("split", &SchedulePy::Split, "split axis")
+    .def("fuse", &SchedulePy::Fuse, "fuse axis")
+    .def("extent", &SchedulePy::GetExtent, "get axis extent")
+    .def("bind", &SchedulePy::Bind, "bind axis to domain")
+    .def("pipeline", &SchedulePy::Pipeline, "pipeline of stage");
 
   (void)py::class_<DevicePy, std::shared_ptr<DevicePy>>(m, "Device")
     .def_static("arch", &DevicePy::Arch, "Get system architecture")

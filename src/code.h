@@ -109,13 +109,8 @@ class Code : public CodeWrap {
     uint64_t data = block_tile << V_ENTRY_V_TILE_BODY_OFFSET | block_tail << V_ENTRY_V_TILE_TAIL_OFFSET;
     return GenEntry(data, V_ENTRY_TYPE_V, data_size);
   }
-  static inline uint64_t GenEntryVE(const RedVisitCoder *visit, uint64_t *visit_code, uint64_t visit_offset,
-                                    uint64_t data_size) {
-    memcpy_s(visit_code, visit->code_size_, visit->code_, visit->code_size_);
-    for (auto &r : visit->rel_relocs_) {
-      *r.first |= static_cast<uint64_t>(visit_code - r.first) << V_HEAD_EXT_OFFSET;
-    }
-    uint64_t data = g_system.g_visit_func_offset_[visit->visit_id_] << V_ENTRY_VE_VISIT_ID_OFFSET |
+  static inline uint64_t GenEntryVE(uint64_t visit_id, uint64_t visit_offset, uint64_t data_size) {
+    uint64_t data = g_system.g_visit_func_offset_[visit_id] << V_ENTRY_VE_VISIT_ID_OFFSET |
                     visit_offset << V_ENTRY_VE_VISIT_OFFSET_OFFSET;
     return GenEntry(data, V_ENTRY_TYPE_VE, data_size);
   }
@@ -139,7 +134,11 @@ class Code : public CodeWrap {
     uint64_t *visit_code = reinterpret_cast<uint64_t *>(data_ + data_size_);
     data_size_ += visit->code_size_;
     uint64_t offset = visit_code - reinterpret_cast<uint64_t *>(data_) - 2;
-    UpdateHead(GenEntryVE(visit, visit_code, offset, data_size_ - HeadSize()));
+    memcpy_s(visit_code, visit->code_size_, visit->code_, visit->code_size_);
+    for (auto &r : visit->rel_relocs_) {
+      *r.first |= static_cast<uint64_t>(visit_code - r.first) << V_HEAD_EXT_OFFSET;
+    }
+    UpdateHead(GenEntryVE(visit->visit_id_, offset, data_size_ - HeadSize()));
   }
 
   void UpdateC() {
@@ -157,9 +156,8 @@ class Code : public CodeWrap {
     }
     uint64_t offset =
       visit_code - reinterpret_cast<uint64_t *>(data_) - (HeadSize() + sizeof(vCubeOp)) / sizeof(uint64_t);
-    uint64_t data = g_system.g_visit_func_offset_[V_VISIT_MIX] << V_ENTRY_VE_VISIT_ID_OFFSET |
-                    offset << V_ENTRY_VE_VISIT_OFFSET_OFFSET | V_ENTRY_FLAG_CUBE_MIX;
-    UpdateHead(GenEntry(data, V_ENTRY_TYPE_VE, data_size_ - HeadSize()));
+    uint64_t entry = GenEntryVE(V_VISIT_MIX, offset, data_size_ - HeadSize());
+    UpdateHead(entry | V_ENTRY_FLAG_CUBE_MIX);
   }
 
   static constexpr uint64_t HeadSize() { return sizeof(uint64_t) * 2; }  // ffts + entry

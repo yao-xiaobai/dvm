@@ -89,22 +89,23 @@ enum KernelType {
   kHccl,
   kCommPipe,
   kEager,
-  kSchStage,
+  kSchedule,
   kKernelTypelEnd,
 };
 
-enum MetaStageType {
-  kMetaVector = 0,
-  kMetaCube,
-  kMetaHccl,
-  kMetaEnd,
+enum class StageType {
+  kVector = 0,
+  kCube,
+  kMix,
+  kEnd,
 };
 
 class NDObject;
 class VKernel;
 class MsprofHelper;
 class Communicator;
-class StageNode;
+class NDStage;
+class Schedule;
 
 struct ShapeRef {
   ShapeRef() {}
@@ -231,10 +232,8 @@ class Kernel {
   NDObject *StageStore(NDObject *input);
   NDObject *StagePadStore(NDObject *input, int64_t pad_size);
 
-  StageNode *AddStage(MetaStageType meta_type);
-  int Schedule();
-  void SetMaxThread(StageNode *node, size_t max_thread);
-  StageNode *Parallel(StageNode **nodes, size_t node_num);
+  NDStage *NewStage(StageType type);
+  Schedule &GetSchedule();
 
   uint64_t CodeGen();
   // only used for dynamic-shape kernel shape inference
@@ -261,6 +260,35 @@ class Kernel {
  protected:
   VKernel *kernel_;
   MsprofHelper *msprof_helper_;
+};
+
+class NDDomain;
+class TileAxis;
+
+class Schedule {
+ public:
+  explicit Schedule(NDDomain *root) : root_(root) {}
+  ~Schedule() = default;
+
+  NDDomain *RootDomain() const { return root_; }
+  NDDomain *BlockDomain(NDDomain *parent);
+  void AddStage(NDDomain *dom, NDStage *stage);
+  void Normalize();
+
+  TileAxis *Tiling(NDStage *stage);
+  TileAxis *TilingV(NDStage *stage, int depth, uint64_t last_factor);
+  TileAxis *TilingC(NDStage *stage, uint32_t m0, uint32_t k0, uint32_t n0, uint32_t swiz_dir, uint32_t swiz_cnt);
+
+  void Reorder(TileAxis **axises, size_t num);
+  TileAxis *Split(TileAxis *a, uint64_t npart);
+  TileAxis *Fuse(TileAxis *a1, TileAxis *a2);
+  uint64_t GetExtent(TileAxis *a);
+
+  void Bind(TileAxis *a, NDDomain *dom);
+  void Pipeline(TileAxis *from, TileAxis *to);
+
+ protected:
+  NDDomain *root_;
 };
 
 void SetDeterministic(bool enable);
