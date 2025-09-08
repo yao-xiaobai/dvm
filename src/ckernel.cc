@@ -367,10 +367,6 @@ CommPipeKernel::~CommPipeKernel() {
 }
 
 void CommPipeKernel::StageSwitch(KernelType type) {
-  if (type == kHccl) {
-    curr_ = nullptr;
-    return;
-  }
   if (type == kStaticShape || type == kDynShape) {
     curr_ = new ShardVector(type);
   } else {

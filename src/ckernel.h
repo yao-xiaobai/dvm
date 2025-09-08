@@ -186,7 +186,7 @@ class HcclCommWrap : public CodeWrap {
 
 class HcclCommKernel : public VKernel {
  public:
-  HcclCommKernel() : VKernel(KernelType::kHccl) {}
+  HcclCommKernel() : VKernel(KernelType::kKernelTypelEnd) {}
   ~HcclCommKernel() override;
 
   void Append(NDObject *obj) override;
@@ -231,7 +231,7 @@ class CommPostWrap : public PrevCommWrap {
 
 class CommPipeKernel : public VKernel {
  public:
-  CommPipeKernel() : VKernel(KernelType::kCommPipe) {}
+  CommPipeKernel() : VKernel(KernelType::kKernelTypelEnd) {}
   ~CommPipeKernel() override;
 
   void StageStore(NDAccess *store) {
@@ -246,6 +246,7 @@ class CommPipeKernel : public VKernel {
     Append(load);
   }
 
+  void SwitchComm() { curr_ = nullptr; }
   void StageSwitch(KernelType type);
   void Append(NDObject *obj) override;
   uint64_t CodeGen() override;

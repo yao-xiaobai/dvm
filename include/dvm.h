@@ -85,9 +85,6 @@ enum KernelType {
   kStaticParallel,
   kStaticMix,
   kDynMix,
-  kStaticStages,
-  kHccl,
-  kCommPipe,
   kEager,
   kSchedule,
   kKernelTypelEnd,
@@ -226,11 +223,6 @@ class Kernel {
   NDObject *AllGather(NDObject *input, const Comm *comm);
   NDObject *AllGatherV2(NDObject *input, const Comm *comm);
   NDObject *ReduceScatter(NDObject *input, const Comm *comm);
-
-  void StageSwitch(KernelType type);
-  NDObject *StageLoad(NDObject *stage_store);
-  NDObject *StageStore(NDObject *input);
-  NDObject *StagePadStore(NDObject *input, int64_t pad_size);
 
   NDStage *NewStage(StageType type);
   Schedule &GetSchedule();

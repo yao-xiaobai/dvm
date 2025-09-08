@@ -489,14 +489,8 @@ void Kernel::Reset(KernelType type) {
     kernel_ = new VKernelP();
   } else if (type == kStaticMix) {
     kernel_ = new MixKernel();
-  } else if (type == kStaticStages) {
-    kernel_ = new StagesKernel();
   } else if (type == kDynMix) {
     kernel_ = new DynMixKernel();
-  } else if (type == kCommPipe) {
-    kernel_ = new CommPipeKernel();
-  } else if (type == kHccl) {
-    kernel_ = new HcclCommKernel();
   } else if (type == kSchedule) {
     kernel_ = new SchKernel();
   } else {
@@ -780,10 +774,6 @@ NDObject *Kernel::Store(void *addr, NDObject *input) {
 }
 
 NDObject *Kernel::PadStore(void *addr, NDObject *input, int64_t pad_size) {
-  auto ktype = kernel_->KType();
-  if (ktype == kStaticStages) {
-    ktype = static_cast<StagesKernel *>(kernel_)->Current()->KType();
-  }
   NDObject *obj = new NDPadStore(addr, input, pad_size);
   kernel_->Append(obj);
   return obj;
@@ -849,56 +839,10 @@ NDObject *Kernel::GroupedMatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool
 int Kernel::ParallelNext() {
   if (kernel_->KType() == KernelType::kStaticParallel) {
     static_cast<VKernelP *>(kernel_)->AppendNext();
-  } else if (kernel_->KType() == KernelType::kStaticStages) {
-    static_cast<StagesKernel *>(kernel_)->ParallelSwitch();
   } else {
     ASSERT(0);
   }
   return 0;
-}
-
-void Kernel::StageSwitch(KernelType type) {
-  auto ktype = kernel_->KType();
-  if (ktype == KernelType::kStaticStages) {
-    static_cast<StagesKernel *>(kernel_)->StageSwitch(type);
-  } else if (ktype == KernelType::kCommPipe) {
-    static_cast<CommPipeKernel *>(kernel_)->StageSwitch(type);
-  } else {
-    ASSERT(0);
-  }
-}
-
-NDObject *Kernel::StageLoad(NDObject *stage_store) {
-  auto op = new NDLoad(nullptr, stage_store->shape_ref_, stage_store->type_id_);
-  auto ktype = kernel_->KType();
-  if (ktype == KernelType::kStaticStages) {
-    static_cast<StagesKernel *>(kernel_)->StageLoad(op, static_cast<NDStore *>(stage_store));
-  } else if (ktype == KernelType::kCommPipe) {
-    static_cast<CommPipeKernel *>(kernel_)->StageLoad(op, static_cast<NDStore *>(stage_store));
-  } else {
-    ASSERT(0);
-  }
-  return op;
-}
-
-NDObject *Kernel::StageStore(NDObject *input) {
-  auto op = new NDStore(nullptr, input);
-  auto ktype = kernel_->KType();
-  if (ktype == KernelType::kStaticStages) {
-    static_cast<StagesKernel *>(kernel_)->StageStore(op);
-  } else if (ktype == KernelType::kCommPipe) {
-    static_cast<CommPipeKernel *>(kernel_)->StageStore(op);
-  } else {
-    ASSERT(0);
-  }
-  return op;
-}
-
-NDObject *Kernel::StagePadStore(NDObject *input, int64_t pad_size) {
-  ASSERT(kernel_->KType() == KernelType::kStaticStages);
-  auto op = new NDPadStore(nullptr, input, pad_size);
-  static_cast<StagesKernel *>(kernel_)->StageStore(op);
-  return op;
 }
 
 ShapeRef *Kernel::GetShape(NDObject *op) const { return op->shape_ref_; }

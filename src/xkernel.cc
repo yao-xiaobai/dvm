@@ -98,7 +98,7 @@ void MixKernel::EmplacePostFusion(NDObject *replaced_node, NDObject *replacing_n
   for (auto &op : post_fusion_->build_ops_) {
     if (op != replaced_node) {
       ReplaceOperands(replaced_node, replacing_node, op);
-      stage_kernel_->GetImpl()->Append(op);
+      stage_kernel_->Append(op);
     }
   }
 }
@@ -108,7 +108,7 @@ void MixKernel::Release() {
   if (!stage_kernel_) {
     return;
   }
-  auto current_kernel = static_cast<MixKernel *>(static_cast<StagesKernel *>(stage_kernel_->GetImpl())->Current());
+  auto current_kernel = static_cast<MixKernel *>(stage_kernel_->Current());
   auto target_post_fusion = current_kernel->post_fusion_;
   if (post_fusion_) {
     std::unordered_set<NDObject *> post_ops_set(post_fusion_->build_ops_.begin(), post_fusion_->build_ops_.end());
@@ -132,35 +132,35 @@ void MixKernel::Release() {
 }
 
 uint64_t MixKernel::UnAlignCodeGen() {
-  stage_kernel_ = new Kernel();
-  stage_kernel_->Reset(KernelType::kStaticStages);
+  stage_kernel_ = new StagesKernel();
+  auto &builder = stage_kernel_->builder_;
   int64_t pad_size[2] = {cube_op_->tactics_.lhs_pad_size, cube_op_->tactics_.rhs_pad_size};
   NDObject *inputs[2], *pad_inputs[2];
   NDObject *src_inputs[2] = {cube_op_->lhs_, cube_op_->rhs_};
   for (size_t i = 0; i < 2; i++) {
     if (pad_size[i]) {
-      stage_kernel_->StageSwitch(dvm::KernelType::kStaticShape);
-      pad_inputs[i] = stage_kernel_->Load(nullptr, src_inputs[i]->shape_ref_, src_inputs[i]->type_id_);
-      auto load = stage_kernel_->Copy(pad_inputs[i]);
-      inputs[i] = stage_kernel_->StagePadStore(load, pad_size[i]);
+      builder.StageSwitch(dvm::KernelType::kStaticShape);
+      pad_inputs[i] = builder.Load(nullptr, src_inputs[i]->shape_ref_, src_inputs[i]->type_id_);
+      auto load = builder.Copy(pad_inputs[i]);
+      inputs[i] = builder.StagePadStore(load, pad_size[i]);
     }
   }
-  stage_kernel_->StageSwitch(ktype_);
+  builder.StageSwitch(ktype_);
   for (size_t i = 0; i < 2; i++) {
     if (pad_size[i]) {
-      inputs[i] = stage_kernel_->StageLoad(inputs[i]);
+      inputs[i] = builder.StageLoad(inputs[i]);
     } else {
-      inputs[i] = stage_kernel_->Load(nullptr, src_inputs[i]->shape_ref_, src_inputs[i]->type_id_);
+      inputs[i] = builder.Load(nullptr, src_inputs[i]->shape_ref_, src_inputs[i]->type_id_);
       pad_inputs[i] = inputs[i];
     }
   }
   NDObject *matmul_op;
   if (cube_op_->GetObjectType() == kCubeOp) {
-    matmul_op = stage_kernel_->MatMul(inputs[0], inputs[1], cube_op_->trans_a_, cube_op_->trans_b_, cube_op_->bias_);
+    matmul_op = builder.MatMul(inputs[0], inputs[1], cube_op_->trans_a_, cube_op_->trans_b_, cube_op_->bias_);
   } else {
-    matmul_op = stage_kernel_->GroupedMatMul(inputs[0], inputs[1], cube_op_->trans_a_, cube_op_->trans_b_,
-                                             cube_op_->bias_, static_cast<GmmOp *>(cube_op_)->group_list_,
-                                             static_cast<GmmOp *>(cube_op_)->group_type_);
+    matmul_op = builder.GroupedMatMul(inputs[0], inputs[1], cube_op_->trans_a_, cube_op_->trans_b_,
+                                      cube_op_->bias_, static_cast<GmmOp *>(cube_op_)->group_list_,
+                                      static_cast<GmmOp *>(cube_op_)->group_type_);
   }
   static_cast<CubeOp *>(matmul_op)->SetRealShape(cube_op_->m_real_, cube_op_->n_real_, cube_op_->k_real_, 0, 0);
   if (post_fusion_) {
@@ -168,11 +168,11 @@ uint64_t MixKernel::UnAlignCodeGen() {
   }
   NDAccess *real_out{nullptr};
   if (!cube_op_->output_->CheckFlag(OBJ_FLAG_STAGE_IO)) {
-    real_out = static_cast<NDAccess *>(stage_kernel_->Store(nullptr, matmul_op));
+    real_out = static_cast<NDAccess *>(builder.Store(nullptr, matmul_op));
   }
   auto stage_workspace_size = stage_kernel_->CodeGen();
   auto workspace_size = stage_workspace_size;
-  code_ = std::move(stage_kernel_->GetImpl()->code_);
+  code_ = std::move(stage_kernel_->code_);
 
   auto src_lhs = static_cast<NDAccess *>(cube_op_->lhs_);
   auto src_rhs = static_cast<NDAccess *>(cube_op_->rhs_);
@@ -189,8 +189,8 @@ uint64_t MixKernel::SplitKCodeGen() {
   auto split_num = CeilDiv(static_cast<size_t>(cube_op_->k_real_), k_stride);
   size_t k_tail = cube_op_->k_real_ % k_stride ? cube_op_->k_real_ % k_stride : k_stride;
 
-  stage_kernel_ = new Kernel();
-  stage_kernel_->Reset(KernelType::kStaticStages);
+  stage_kernel_ = new StagesKernel();
+  auto &builder = stage_kernel_->builder_;
   std::vector<NDAccess *> split_lhs;
   std::vector<NDAccess *> split_rhs;
   std::vector<NDAccess *> split_out;
@@ -199,37 +199,37 @@ uint64_t MixKernel::SplitKCodeGen() {
     size_t offset_b = i * k_stride;
     if (cube_op_->trans_a_) offset_a *= cube_op_->m_align_;
     if (!cube_op_->trans_b_) offset_b *= cube_op_->n_align_;
-    stage_kernel_->StageSwitch(ktype_);
-    auto x = stage_kernel_->Load(nullptr, cube_op_->lhs_->shape_ref_, cube_op_->lhs_->type_id_);
-    auto y = stage_kernel_->Load(nullptr, cube_op_->rhs_->shape_ref_, cube_op_->rhs_->type_id_);
+    builder.StageSwitch(ktype_);
+    auto x = builder.Load(nullptr, cube_op_->lhs_->shape_ref_, cube_op_->lhs_->type_id_);
+    auto y = builder.Load(nullptr, cube_op_->rhs_->shape_ref_, cube_op_->rhs_->type_id_);
     (void)split_lhs.emplace_back(static_cast<NDAccess *>(x));
     (void)split_rhs.emplace_back(static_cast<NDAccess *>(y));
     NDObject *matmul_op;
     NDObject *bias_op = (i + 1 == split_num ? cube_op_->bias_ : nullptr);
     if (cube_op_->GetObjectType() == kCubeOp) {
-      matmul_op = stage_kernel_->MatMul(x, y, cube_op_->trans_a_, cube_op_->trans_b_, bias_op);
+      matmul_op = builder.MatMul(x, y, cube_op_->trans_a_, cube_op_->trans_b_, bias_op);
     } else {
-      matmul_op = stage_kernel_->GroupedMatMul(x, y, cube_op_->trans_a_, cube_op_->trans_b_, bias_op,
-                                               static_cast<GmmOp *>(cube_op_)->group_list_,
-                                               static_cast<GmmOp *>(cube_op_)->group_type_);
+      matmul_op = builder.GroupedMatMul(x, y, cube_op_->trans_a_, cube_op_->trans_b_, bias_op,
+                                        static_cast<GmmOp *>(cube_op_)->group_list_,
+                                        static_cast<GmmOp *>(cube_op_)->group_type_);
     }
     static_cast<CubeOp *>(matmul_op)->SetRealShape(cube_op_->m_real_, cube_op_->n_real_,
                                                    i + 1 == split_num ? k_tail : k_stride, offset_a, offset_b);
     static_cast<CubeOp *>(matmul_op)->SetOutFp32(i != 0);
-    (void)split_out.emplace_back(static_cast<NDAccess *>(stage_kernel_->Store(nullptr, matmul_op)));
+    (void)split_out.emplace_back(static_cast<NDAccess *>(builder.Store(nullptr, matmul_op)));
   }
   auto matmul_fp32 = split_out.back()->lhs_;
-  auto matmul_fp16 = stage_kernel_->Cast(matmul_fp32, cube_op_->lhs_->type_id_);
+  auto matmul_fp16 = builder.Cast(matmul_fp32, cube_op_->lhs_->type_id_);
   if (post_fusion_) {
     EmplacePostFusion(sload_, matmul_fp16);
   }
   NDAccess *real_out{nullptr};
   if (!cube_op_->output_->CheckFlag(OBJ_FLAG_STAGE_IO)) {
-    real_out = static_cast<NDAccess *>(stage_kernel_->Store(nullptr, matmul_fp16));
+    real_out = static_cast<NDAccess *>(builder.Store(nullptr, matmul_fp16));
   }
   auto stage_workspace_size = stage_kernel_->CodeGen();
   auto workspace_size = stage_workspace_size + split_out.back()->Size();
-  code_ = std::move(stage_kernel_->GetImpl()->code_);
+  code_ = std::move(stage_kernel_->code_);
 
   auto src_lhs = static_cast<NDAccess *>(cube_op_->lhs_);
   auto src_rhs = static_cast<NDAccess *>(cube_op_->rhs_);
@@ -248,22 +248,22 @@ uint64_t MixKernel::SplitKCodeGen() {
 }
 
 uint64_t MixKernel::BiasBF16CodeGen() {
-  stage_kernel_ = new Kernel();
-  stage_kernel_->Reset(KernelType::kStaticStages);
-  stage_kernel_->StageSwitch(dvm::KernelType::kStaticShape);
-  auto bias_bf16 = stage_kernel_->Load(nullptr, cube_op_->bias_->shape_ref_, cube_op_->bias_->type_id_);
-  auto bias_fp32 = stage_kernel_->StageStore(stage_kernel_->Cast(bias_bf16, kFloat32));
+  stage_kernel_ = new StagesKernel();
+  auto &builder = stage_kernel_->builder_;
+  builder.StageSwitch(dvm::KernelType::kStaticShape);
+  auto bias_bf16 = builder.Load(nullptr, cube_op_->bias_->shape_ref_, cube_op_->bias_->type_id_);
+  auto bias_fp32 = builder.StageStore(builder.Cast(bias_bf16, kFloat32));
 
-  stage_kernel_->StageSwitch(ktype_);
-  auto x = stage_kernel_->Load(nullptr, cube_op_->lhs_->shape_ref_, cube_op_->lhs_->type_id_);
-  auto y = stage_kernel_->Load(nullptr, cube_op_->rhs_->shape_ref_, cube_op_->rhs_->type_id_);
+  builder.StageSwitch(ktype_);
+  auto x = builder.Load(nullptr, cube_op_->lhs_->shape_ref_, cube_op_->lhs_->type_id_);
+  auto y = builder.Load(nullptr, cube_op_->rhs_->shape_ref_, cube_op_->rhs_->type_id_);
   NDObject *matmul_op;
   if (cube_op_->GetObjectType() == kCubeOp) {
     matmul_op =
-      stage_kernel_->MatMul(x, y, cube_op_->trans_a_, cube_op_->trans_b_, stage_kernel_->StageLoad(bias_fp32));
+      builder.MatMul(x, y, cube_op_->trans_a_, cube_op_->trans_b_, builder.StageLoad(bias_fp32));
   } else {
-    matmul_op = stage_kernel_->GroupedMatMul(
-      x, y, cube_op_->trans_a_, cube_op_->trans_b_, stage_kernel_->StageLoad(bias_fp32),
+    matmul_op = builder.GroupedMatMul(
+      x, y, cube_op_->trans_a_, cube_op_->trans_b_, builder.StageLoad(bias_fp32),
       static_cast<GmmOp *>(cube_op_)->group_list_, static_cast<GmmOp *>(cube_op_)->group_type_);
   }
   if (post_fusion_) {
@@ -271,11 +271,11 @@ uint64_t MixKernel::BiasBF16CodeGen() {
   }
   NDAccess *real_out{nullptr};
   if (!cube_op_->output_->CheckFlag(OBJ_FLAG_STAGE_IO)) {
-    real_out = static_cast<NDAccess *>(stage_kernel_->Store(nullptr, matmul_op));
+    real_out = static_cast<NDAccess *>(builder.Store(nullptr, matmul_op));
   }
   auto stage_workspace_size = stage_kernel_->CodeGen();
   auto workspace_size = stage_workspace_size;
-  code_ = std::move(stage_kernel_->GetImpl()->code_);
+  code_ = std::move(stage_kernel_->code_);
 
   auto src_lhs = static_cast<NDAccess *>(cube_op_->lhs_);
   auto src_rhs = static_cast<NDAccess *>(cube_op_->rhs_);
@@ -681,6 +681,47 @@ void StagesKernel::Dump(std::ostringstream &oss, const std::string &indent) {
   oss << indent << "}";
 }
 
+void StagesKernel::_Builder::StageSwitch(KernelType type) {
+  VKernel *kernel = nullptr;
+  if (type == KernelType::kStaticShape) {
+    kernel = new VKernelS();
+  } else if (type == KernelType::kStaticMix) {
+    kernel = new MixKernel();
+  } else if (type == KernelType::kStaticParallel) {
+    kernel = new VKernelP();
+  } else if (type == KernelType::kDynMix) {
+    kernel = new DynMixKernel();
+  } else {
+    ASSERT(0);
+  }
+  _StagesKernel()->AddStage(kernel);
+}
+
+NDObject *StagesKernel::_Builder::StageLoad(NDObject *stage_store) {
+  auto store = static_cast<NDAccess *>(stage_store);
+  auto op = new NDLoad(nullptr, store->shape_ref_, store->type_id_);
+  auto current = _StagesKernel()->Current();
+  current->Append(op);
+  _StagesKernel()->StageLoad(current, op, store);
+  return op;
+}
+
+NDObject *StagesKernel::_Builder::StageStore(NDObject *input) {
+  auto op = new NDStore(nullptr, input);
+  auto current = _StagesKernel()->Current();
+  current->Append(op);
+  _StagesKernel()->StageStore(current, op);
+  return op;
+}
+
+NDObject *StagesKernel::_Builder::StagePadStore(NDObject *input, int64_t pad_size) {
+  auto op = new NDPadStore(nullptr, input, pad_size);
+  auto current = _StagesKernel()->Current();
+  current->Append(op);
+  _StagesKernel()->StageStore(current, op);
+  return op;
+}
+ 
 class CubeOptimizer {
  public:
   explicit CubeOptimizer(CubeOp *dom) : dom_(dom) { dom_->InferCubeConfig(); }

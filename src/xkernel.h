@@ -23,6 +23,7 @@
 #include "kernel.h"
 
 namespace dvm {
+class StagesKernel;
 class MixKernel : public VKernel {
  public:
   MixKernel() : VKernel(KernelType::kStaticMix), tuner_(g_system.online_tuner_) {}
@@ -45,7 +46,7 @@ class MixKernel : public VKernel {
   CubeOp *cube_op_{nullptr};
   NDAccess *sload_{nullptr};
 
-  Kernel *stage_kernel_{nullptr};
+  StagesKernel *stage_kernel_{nullptr};
   CubeTuner *tuner_;
   RelocAddr gm_pos_;
 };
@@ -61,7 +62,6 @@ class DynMixKernel : public MixKernel {
   GraphTracker tracker_;
 };
 
-class StagesKernel;
 class StageCodeWrap : public CodeWrap {
  public:
   explicit StageCodeWrap(StagesKernel *kernel) : kernel_(kernel) {}
@@ -74,43 +74,8 @@ class StageCodeWrap : public CodeWrap {
 
 class StagesKernel : public VKernel {
  public:
-  StagesKernel() : VKernel(KernelType::kStaticStages), code_wrap_(this) {}
+  StagesKernel() : VKernel(KernelType::kKernelTypelEnd), builder_(this), code_wrap_(this) {}
   ~StagesKernel() override;
-
-  void StageSwitch(KernelType type) {
-    VKernel *kernel = nullptr;
-    if (type == KernelType::kStaticShape) {
-      kernel = new VKernelS();
-    } else if (type == KernelType::kStaticMix) {
-      kernel = new MixKernel();
-    } else if (type == KernelType::kStaticParallel) {
-      kernel = new VKernelP();
-    } else if (type == KernelType::kDynMix) {
-      kernel = new DynMixKernel();
-    } else {
-      ASSERT(0);
-    }
-    stages_.push_back(new Stage(kernel));
-  }
-
-  void ParallelSwitch() {
-    auto current = stages_.back()->kernel;
-    ASSERT(current->KType() != KernelType::kStaticParallel);
-    static_cast<VKernelP *>(current)->AppendNext();
-  }
-
-  void StageStore(NDAccess *store) {
-    store->SetFlag(OBJ_FLAG_STAGE_IO);
-    stages_.back()->kernel->Append(store);
-    stages_.back()->ios.push_back(store);
-  }
-
-  void StageLoad(NDAccess *load, NDAccess *store) {
-    load->SetFlag(OBJ_FLAG_STAGE_IO);
-    SetStageStore(load, store);
-    stages_.back()->kernel->Append(load);
-    stages_.back()->ios.push_back(load);
-  }
 
   VKernel *Current() const { return stages_.back()->kernel; }
 
@@ -131,6 +96,17 @@ class StagesKernel : public VKernel {
   void Append(NDObject *obj) override;
   uint64_t CodeGen() override;
   void Dump(std::ostringstream &oss, const std::string &indent) override;
+
+  class _Builder : public KernelBuilder {
+   public:
+    _Builder(StagesKernel *impl) : KernelBuilder(impl) {}
+    void StageSwitch(KernelType type);
+    NDObject *StageLoad(NDObject *stage_store);
+    NDObject *StageStore(NDObject *input);
+    NDObject *StagePadStore(NDObject *input, int64_t pad_size);
+    StagesKernel *_StagesKernel() const { return static_cast<StagesKernel *>(kernel_); }
+  };
+  _Builder builder_;
 
  protected:
   static void SetWorkspace(NDAccess *op, int64_t offset) { op->addr_.ws = offset; }

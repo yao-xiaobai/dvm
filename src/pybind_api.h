@@ -61,6 +61,19 @@ class ShapeRefPy {
   std::vector<int64_t> shape_;
 };
 
+class PyKernelBuilder : public Kernel {
+ public:
+  static constexpr int kExtStages = kKernelTypelEnd + 1;
+  static constexpr int kExtHccl = kKernelTypelEnd + 2;
+  static constexpr int kExtCommPipe = kKernelTypelEnd + 3;
+  void Reset(int type);
+  void StageSwitch(int type);
+  NDObject *StageLoad(NDObject *stage_store);
+  NDObject *StageStore(NDObject *input);
+
+  int real_ktype_{0};
+};
+
 class KernelRunner;
 class KernelPy {
  public:
@@ -106,7 +119,6 @@ class KernelPy {
   void StageSwitch(const std::string &ker_type);
   py::object StageLoad(const py::object &store);
   py::object StageStore(const py::object &input);
-  py::object StagePadStore(const py::object &input, const py::object &pad_shape);
 
   py::object NewStage(const std::string &name);
   py::object GetSchedule();
@@ -165,7 +177,7 @@ class KernelPy {
   ShapeRef *GetShapeRef(const py::object &shape);
   void PrepareIO();
 
-  Kernel kernel_;
+  PyKernelBuilder kernel_;
   std::vector<std::vector<int64_t>> shape_vec_;
   std::vector<ShapeRef *> shape_;
   std::vector<LoadInfo> loads_;

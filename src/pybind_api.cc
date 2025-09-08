@@ -30,6 +30,8 @@
 #include "kernel.h"
 #include "pybind_api.h"
 #include "msprof.h"
+#include "ckernel.h"
+#include "xkernel.h"
 
 namespace dvm {
 namespace {
@@ -126,10 +128,11 @@ static std::unordered_map<std::string, ReduceOpType> reduce_map = {
   {"min", ReduceOpType::kMin},
 };
 
-std::unordered_map<std::string, KernelType> kernel_type_map = {
-  {"", kStaticShape},   {"static", kStaticShape},      {"dyn", kDynShape},        {"mix", kStaticMix},
-  {"dyn_mix", kDynMix}, {"parallel", kStaticParallel}, {"stages", kStaticStages}, {"eager", kEager},
-  {"hccl", kHccl},      {"comm_pipe", kCommPipe},      {"sch", kSchedule}};
+std::unordered_map<std::string, int> kernel_type_map = {
+  {"", kStaticShape},   {"static", kStaticShape},      {"dyn", kDynShape}, {"mix", kStaticMix},
+  {"dyn_mix", kDynMix}, {"parallel", kStaticParallel}, {"eager", kEager},  {"sch", kSchedule},
+  {"stages", PyKernelBuilder::kExtStages}, {"hccl", PyKernelBuilder::kExtHccl},
+  {"comm_pipe", PyKernelBuilder::kExtCommPipe}};
 
 template <typename T>
 T &FindVectorInfo(std::vector<T> &infos, NDObject *op) {
@@ -385,9 +388,65 @@ void *WsAllocCallback(uint64_t size, void *user_data) {
   return runner->AllocWS(size);
 }
 
+void PyKernelBuilder::Reset(int type) {
+  if (type < KernelType::kKernelTypelEnd) {
+    Kernel::Reset(static_cast<KernelType>(type));
+  } else if (type == kExtStages) {
+    kernel_ = new StagesKernel();
+  } else if (type == kExtHccl) {
+    kernel_ = new HcclCommKernel();
+  } else if (type == kExtCommPipe) {
+    kernel_ = new CommPipeKernel();
+  } else {
+    ASSERT(0);
+  }
+  real_ktype_ = type;
+}
+
+void PyKernelBuilder::StageSwitch(int type) {
+  auto ktype = static_cast<KernelType>(type);
+  if (real_ktype_ == kExtStages) {
+    static_cast<StagesKernel *>(kernel_)->builder_.StageSwitch(ktype);
+  } else if (real_ktype_ == kExtCommPipe) {
+    auto impl = static_cast<CommPipeKernel *>(kernel_);
+    if (type == kExtHccl) {
+      impl->SwitchComm();
+    } else {
+      impl->StageSwitch(ktype);
+    }
+  } else {
+    ASSERT(0);
+  }
+}
+
+NDObject *PyKernelBuilder::StageLoad(NDObject *stage_store) {
+  auto store = static_cast<NDStore *>(stage_store);
+  if (real_ktype_ == kExtStages) {
+    return static_cast<StagesKernel *>(kernel_)->builder_.StageLoad(store);
+  }
+  if (real_ktype_ == kExtCommPipe) {
+    auto op = new NDLoad(nullptr, store->shape_ref_, store->type_id_);
+    static_cast<CommPipeKernel *>(kernel_)->StageLoad(op, store);
+    return op;
+  }
+  return nullptr;
+}
+
+NDObject *PyKernelBuilder::StageStore(NDObject *input) {
+  if (real_ktype_ == kExtStages) {
+    return static_cast<StagesKernel *>(kernel_)->builder_.StageStore(input);
+  }
+  if (real_ktype_ == kExtCommPipe) {
+    auto op = new NDStore(nullptr, input);
+    static_cast<CommPipeKernel *>(kernel_)->StageStore(op);
+    return op;
+  }
+  return nullptr;
+}
+
 KernelPy::KernelPy(const std::string &ker_type, const std::string &run_type, int dev_id) {
   auto it = kernel_type_map.find(ker_type);
-  KernelType type = it != kernel_type_map.end() ? it->second : kStaticShape;
+  auto type = it != kernel_type_map.end() ? it->second : kStaticShape;
   runner_ = RunnerManager::Instance().Get(run_type, dev_id);
   if (type == kEager) {
     kernel_.EagerReset(WsAllocCallback, runner_);
@@ -701,7 +760,7 @@ void KernelPy::ParallelNext() { kernel_.ParallelNext(); }
 
 void KernelPy::StageSwitch(const std::string &ker_type) {
   auto it = kernel_type_map.find(ker_type);
-  KernelType type = it != kernel_type_map.end() ? it->second : kStaticShape;
+  auto type = it != kernel_type_map.end() ? it->second : kStaticShape;
   kernel_.StageSwitch(type);
 }
 
@@ -714,12 +773,6 @@ py::object KernelPy::StageLoad(const py::object &store) {
 py::object KernelPy::StageStore(const py::object &input) {
   auto in_obj = input.cast<NDOpPyPtr>()->Get();
   auto op = kernel_.StageStore(in_obj);
-  return py::cast(std::make_shared<NDObjectPy>(op));
-}
-
-py::object KernelPy::StagePadStore(const py::object &input, const py::object &pad_size) {
-  auto in_obj = input.cast<NDOpPyPtr>()->Get();
-  auto op = kernel_.StagePadStore(in_obj, pad_size.cast<int64_t>());
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
@@ -1098,7 +1151,6 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("stage_switch", &KernelPy::StageSwitch, "stage switch")
     .def("stage_load", &KernelPy::StageLoad, "stage load")
     .def("stage_store", &KernelPy::StageStore, "stage store")
-    .def("stage_pad_store", &KernelPy::StagePadStore, "stage store")
     .def("new_stage", &KernelPy::NewStage, "add stage")
     .def("schedule", &KernelPy::GetSchedule, "get schedule")
     .def("reset", &KernelPy::Reset, "reset eager")
