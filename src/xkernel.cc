@@ -34,6 +34,31 @@ void ReplaceOperands(NDObject *replaced, NDObject *replacing, NDObject *op) {
     InplaceOp(static_cast<FlexOp *>(op)->xhs_);
   }
 }
+
+void TryBatchFold(CubeOp *mm, int dim_size, const std::vector<NDObject *> &objects) {
+  PropRange range;
+  range.base = dim_size - 1;
+  range.depth = range.base;
+  range.affine = PropRange::ELEMWISE;
+  for (auto op : objects) {
+    op->FoldProp(range);
+  }
+  if (range.depth < range.base) {
+    mm->batch_fold_ = false;
+  } else {
+    for (auto op : objects) {
+      if (auto ndd = op->Ndd(); ndd != nullptr) {
+        auto &dims = ndd->dims;
+        if (dims.size() <= 2) continue;
+        for (size_t i = 2; i < dims.size(); ++i) {
+          dims[1] *= dims[i];
+        }
+        dims.resize(2);
+      }
+      op->DimChanged();
+    }
+  }
+}
 }  // namespace
 
 MixKernel::~MixKernel() {
@@ -300,28 +325,7 @@ uint64_t MixKernel::AlignCodeGen() {
     }
     if (!post_fusion_->NormBuild()) DvmException("MixKernel broker affine failed");
     if (cube_op_->batch_fold_) {
-      PropRange range;
-      range.base = sload_->nd_.size() - 1;
-      range.depth = range.base;
-      range.affine = PropRange::ELEMWISE;
-      for (auto op : post_fusion_->objects_) {
-        op->FoldProp(range);
-      }
-      if (range.depth < range.base) {
-        cube_op_->batch_fold_ = false;
-      } else {
-        for (auto op : post_fusion_->objects_) {
-          if (auto ndd = op->Ndd(); ndd != nullptr) {
-            auto &dims = ndd->dims;
-            if (dims.size() <= 2) continue;
-            for (size_t i = 2; i < dims.size(); ++i) {
-              dims[1] *= dims[i];
-            }
-            dims.resize(2);
-          }
-          op->DimChanged();
-        }
-      }
+      TryBatchFold(cube_op_, sload_->nd_.size(), post_fusion_->objects_);
     }
     post_reserve = post_fusion_->ReserveCodeSize();
   }
@@ -865,9 +869,11 @@ class EagerVector : public VectorKernel {
     size_t head_reserve = code_.HeadSize() + sizeof(vCubeOp);
     size_t post_reserve = ReserveCodeSize();  // TODO: visit size
     code_.Alloc(head_reserve + post_reserve);
+    if (mm->batch_fold_) {
+      TryBatchFold(mm, mm->nd_.size(), objects_);
+    }
     vCubeOp *cube_code = reinterpret_cast<vCubeOp *>(code_.data_ + code_.HeadSize());
     mm->CodeGen(cube_code, g_system.lazy_tuner_);
-    ASSERT(!mm->batch_fold_);
     BuildDomain();
     ShardParam shard;
     shard.base = 0;
@@ -1260,7 +1266,7 @@ NDObject *VKernelE::AppendCube(CubeOp *mm) {
   }
   int aid = area_used_++;
   auto area = EagerArea::Assign(this, aid);
-  area->ResetMix(mm, mm->batch_fold_ ? EagerArea::kSubmitted : EagerArea::kPending);
+  area->ResetMix(mm, EagerArea::kPending);
   area->depend_mask_ |= dep_mask;
   SetArea(mm, aid);
   SetStore(mm, output);

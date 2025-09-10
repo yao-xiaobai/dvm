@@ -460,6 +460,10 @@ def test_eager_cv_1():
     [[512, 512], [512, 1024], [512, 1]],
     [[2, 4, 512, 512], [512, 256], [2, 1, 512, 1]],
     [[2, 4, 512, 512], [2, 1, 512, 256], [256]],
+    [[1024, 1, 256], [256, 512], [1024, 1, 512]], # batch fold: all elemwise
+    [[1024, 1, 256], [256, 512], [1, 1, 512]], # batch fold: batch broadcast
+    [[1024, 1, 256], [256, 512], [1024, 1, 1]], # batch fold: n broadcast
+    [[4, 128, 1, 256], [256, 512], [4, 1, 1, 512]], # batch fold: check fail
 ])
 def test_eager_cv_broadcast(shape_a, shape_b, shape_broadcast):
     t = Tester("eager")
