@@ -1122,8 +1122,9 @@ class CubeOp : public NDObject {
 class GmmOp : public CubeOp {
  public:
   GmmOp(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias, NDObject *group_list,
-        GroupType group_type);
+        GroupType group_type, GroupListType group_list_type);
 
+  void Dump(bool verbose, std::ostringstream &oss) override;
   void InferCubeConfig();
   void NormalizeOutput() override;
   void CodeGen(vCubeOp *code, CubeTuner *tuner) override;
@@ -1131,6 +1132,7 @@ class GmmOp : public CubeOp {
 
   NDObject *group_list_;
   GroupType group_type_;
+  GroupListType group_list_type_;
 };
 
 class CommIdWrap : public CodeWrap {

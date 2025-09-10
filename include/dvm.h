@@ -53,6 +53,12 @@ enum GroupType {
   kGroupTypeEnd,
 };
 
+enum class GroupListType {
+  kBound = 0,
+  kSize,
+  kEnd,
+};
+
 enum BinaryOpType {
   kEqual = 0,
   kNotEqual,
@@ -164,9 +170,7 @@ class Comm {
   Comm() = default;
   ~Comm();
   bool Init(int rank_id, int rank_size, int comm_type, const uint32_t *group_ranks = nullptr);
-  bool Init(int rank_id, int rank_size) {
-    return Init(rank_id, rank_size, kMemory);
-  }
+  bool Init(int rank_id, int rank_size) { return Init(rank_id, rank_size, kMemory); }
   void Init(void *hccl_comm);
   inline const Communicator *GetImpl() const { return comm_; }
 
@@ -216,7 +220,7 @@ class Kernel {
 
   NDObject *MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias);
   NDObject *GroupedMatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias,
-                          NDObject *group_list, GroupType group_type);
+                          NDObject *group_list, GroupType group_type, GroupListType group_list_type);
 
   // collective communication
   NDObject *AllReduce(int op_type, NDObject *input, const Comm *comm);

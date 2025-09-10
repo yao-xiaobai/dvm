@@ -827,8 +827,8 @@ NDObject *Kernel::MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_
 }
 
 NDObject *Kernel::GroupedMatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias,
-                                NDObject *group_list, GroupType group_type) {
-  GmmOp *obj = new GmmOp(lhs, rhs, trans_a, trans_b, bias, group_list, group_type);
+                                NDObject *group_list, GroupType group_type, GroupListType group_list_type) {
+  GmmOp *obj = new GmmOp(lhs, rhs, trans_a, trans_b, bias, group_list, group_type, group_list_type);
   if (kernel_->KType() == KernelType::kEager) {
     return static_cast<VKernelE *>(kernel_)->AppendCube(obj);
   }
@@ -917,7 +917,7 @@ int Kernel::EagerMsprofLaunch(void *stream) {
     if (target > Code::kTargetVec) {
       auto cube_op = VKernelE::GetCubeOp(kernels[i]);
       if (cube_op) {
-        oss << "MatMul";
+        cube_op->Dump(false, oss);
         inputs.emplace_back(cube_op->lhs_);
         inputs.emplace_back(cube_op->rhs_);
         if (cube_op->bias_) {
@@ -1047,7 +1047,8 @@ TileAxis *Schedule::TilingV(NDStage *stage, int depth, uint64_t last_factor) {
   return static_cast<VectorNode *>(stage)->Tiling(depth, last_factor);
 }
 
-TileAxis *Schedule::TilingC(NDStage *stage, uint32_t m0, uint32_t k0, uint32_t n0, uint32_t swiz_dir, uint32_t swiz_cnt) {
+TileAxis *Schedule::TilingC(NDStage *stage, uint32_t m0, uint32_t k0, uint32_t n0, uint32_t swiz_dir,
+                            uint32_t swiz_cnt) {
   ASSERT(stage->type_ == kNodeCube);
   return static_cast<CubeNode *>(stage)->Tiling(m0, k0, n0, swiz_dir, swiz_cnt);
 }

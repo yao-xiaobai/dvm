@@ -82,7 +82,6 @@ def np_gmm_split_k(x, w, b, group_list):
 @pytest.mark.parametrize(
     "m, n, k, group_list",
     [
-        [1024, 4096, 512, [512, 1024]],
         [2333, 1111, 2222, [777, 2333]],
         [4096, 4096, 4096, [10, 256, 256, 3000, 4096]],
     ],
@@ -110,11 +109,12 @@ def test_gmm(m, n, k, group_list, trans):
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
+@pytest.mark.parametrize("mode", ["mix", "eager"])
 @pytest.mark.parametrize(
     "m, n, k, group_list",
-    [[1024, 4096, 512, [512, 1024]], [4096, 4096, 4096, [10, 1024, 2048, 4096]]],
+    [[1024, 4096, 512, [512, 1024]], [4096, 4096, 4096, [10, 500, 1024, 2048, 3333, 4096]]],
 )
-def test_gmm_bias(m, n, k, group_list):
+def test_gmm_bias(mode, m, n, k, group_list):
     b = len(group_list)
     x_shape = [m, k]
     w_shape = [b, k, n]
@@ -124,7 +124,7 @@ def test_gmm_bias(m, n, k, group_list):
     bias = Tester.fast_random_normal(0, 0.01, bias_shape).astype(np.float16)
     group_list = np.array(group_list).astype(np.int64)
     expect = np_gmm_split_m(x, w, bias, group_list)
-    t = Tester("mix")
+    t = Tester(mode)
     x_d = t.load(x)
     w_d = t.load(w)
     bias_d = t.load(bias)
@@ -232,20 +232,20 @@ def test_gmm_type2_zero(m, n, k, group_list):
     w_d = t.load(w)
     group_list_d = t.load(group_list)
     res = t.gmm(x_d, w_d, False, False, None, group_list_d, 2)
-    s = t.store_expect(res, expect)
-    t.clear_store_memory(s)
+    t.store_expect(res, expect)
     assert t.run_check()
 
 
 @pytest.mark.mix
+@pytest.mark.parametrize("mode", ["mix", "eager"])
 @pytest.mark.parametrize(
     "m, n, k, group_list",
     [
-        [1280, 2560, 1024, [256, 512, 800, 1024]],
+        [1280, 2560, 1024, [0, 256, 256, 800, 1024, 1024]],
         [4096, 4096, 4096, [10, 256, 3000, 4096]],
     ],
 )
-def test_gmm_type2_postfusion(m, n, k, group_list):
+def test_gmm_type2_postfusion(mode, m, n, k, group_list):
     b = len(group_list)
     x_shape = [m, k]
     w_shape = [k, n]
@@ -254,9 +254,8 @@ def test_gmm_type2_postfusion(m, n, k, group_list):
     w = Tester.fast_random_normal(0, 0.01, w_shape).astype(np.float16)
     d = Tester.fast_random_normal(0, 0.01, d_shape).astype(np.float32)
     group_list = np.array(group_list).astype(np.int64)
-    expect = np_gmm_split_k(
-        x, w, None, group_list)
-    t = Tester("mix")
+    expect = np_gmm_split_k(x, w, None, group_list)
+    t = Tester(mode)
     x_d = t.load(x)
     w_d = t.load(w)
     d_d = t.load(d)
@@ -297,3 +296,34 @@ def test_dyn_gmm_type2():
         t.input(group_list, group_list_data)
         t.run()
         assert (t.check(out, expect + z_data, 1e-3))
+
+
+@pytest.mark.mix
+@pytest.mark.parametrize(
+    "m, n, k, group_list",
+    [
+        [1280, 2560, 1024, [256, 512, 800, 1024]],
+    ],
+)
+def test_gmm_group_list_type_2(m, n, k, group_list):
+    b = len(group_list)
+    x_shape = [m, k]
+    w_shape = [k, n]
+    d_shape = [b, m, n]
+    x = Tester.fast_random_normal(0, 0.01, x_shape).astype(np.float16)
+    w = Tester.fast_random_normal(0, 0.01, w_shape).astype(np.float16)
+    d = Tester.fast_random_normal(0, 0.01, d_shape).astype(np.float32)
+    group_list = np.array(group_list).astype(np.int64)
+    expect = np_gmm_split_k(
+        x, w, None, group_list)
+    group_list = np.diff(group_list, prepend=0)
+    t = Tester("mix")
+    x_d = t.load(x)
+    w_d = t.load(w)
+    d_d = t.load(d)
+    group_list_d = t.load(group_list)
+    res = t.gmm(x_d, w_d, False, False, None, group_list_d, 2,  1)
+    res = t.cast(res, "float32")
+    res = t.binary("Add", d_d, res)
+    t.store_expect(res, expect.astype(np.float16).astype(np.float32) + d, 1e-3)
+    assert t.run_check()
