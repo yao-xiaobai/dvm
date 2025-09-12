@@ -96,6 +96,17 @@ def test_slice_loop_3d():
     t.tile(5, 5, 3)
     assert (t.run_check())
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_slice_dim_fold():
+    t = Tester()
+    in_shape = [4, 2, 64, 96]
+    s_shape = [4, 2, 64, 64]
+    a = np.random.normal(0, 1, in_shape).astype(np.float32)
+    x = t.view_load(s_shape, [12288, 6144, 96, 1], a)
+    y = t.binary("Add", x, 0.1)
+    t.store_expect(y, a[:, :, :, 0:64] + 0.1)
+    t.tile(3, 3, 4)
+    assert (t.run_check())
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("shape, dim0, dim1", [
