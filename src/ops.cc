@@ -705,7 +705,7 @@ uint64_t NDViewLoad::Emit(VectorKernel &k) {
       fold_dim[fold_idx] = ndd_.dims[i];
       fold_stride[fold_idx] = src_stride_[i];
     } else {
-      fold_dim[fold_idx] *= ndd_.dims[i - 1];
+      fold_dim[fold_idx] *= ndd_.dims[i];
     }
   }
   int tile_start = fold_idx + 1;
