@@ -45,6 +45,7 @@ rtError_t rtFunctionRegister(void *binHandle, const void *stubFunc, const char_t
 rtError_t rtKernelLaunch(const void *stubFunc, uint32_t blockDim, void *args, uint32_t argsSize, rtSmDesc_t *smDesc,
                          rtStream_t stm);
 rtError_t rtGetC2cCtrlAddr(uint64_t *addr, uint32_t *len);
+rtError_t rtGetL2CacheOffset(uint32_t deviceId, uint64_t *offset);
 #if defined(__cplusplus)
 }
 #endif
@@ -178,6 +179,7 @@ void System::DoInit() {
   auto rt_binary_register = rtDevBinaryRegister;
   auto rt_function_register = rtFunctionRegister;
   rt_kernel_launch_ = ::rtKernelLaunch;
+  rt_get_l2_cache_offset_ = ::rtGetL2CacheOffset;
 #else
   rt_handle_ = dlopen("libruntime.so", RTLD_LAZY | RTLD_LOCAL);
   EXCEPTION_IF(rt_handle_ == nullptr, "Load libruntime.so failed");
@@ -192,6 +194,9 @@ void System::DoInit() {
     reinterpret_cast<rtError_t (*)(const void *, uint32_t, void *, uint32_t, rtSmDesc_t *, rtStream_t)>(
       dlsym(rt_handle_, "rtKernelLaunch"));
   EXCEPTION_IF(!rt_kernel_launch_, "load rt_kernel_launch symbol failed");
+  rt_get_c2c_addr_ = reinterpret_cast<rtError_t (*)(uint64_t *, uint32_t *)>(dlsym(rt_handle_, "rtGetC2cCtrlAddr"));
+  rt_get_l2_cache_offset_ =
+    reinterpret_cast<rtError_t (*)(uint32_t, uint64_t *)>(dlsym(rt_handle_, "rtGetL2CacheOffset"));
 #endif
   rtError_t err;
   void *module = nullptr;
@@ -219,11 +224,15 @@ void System::DoInit() {
   stub_func = reinterpret_cast<uint8_t *>(this) + Code::kTargetMix;
   err = rt_function_register(module, stub_func, "dvm", "dvm", 0);
   EXCEPTION_IF(err != RT_ERROR_NONE, "reg mix function failed");
-#ifdef VK_SIM_MODEL
-  rt_get_c2c_addr_ = ::rtGetC2cCtrlAddr;
-#else
-  rt_get_c2c_addr_ = reinterpret_cast<rtError_t (*)(uint64_t *, uint32_t *)>(dlsym(rt_handle_, "rtGetC2cCtrlAddr"));
-#endif
+}
+
+uint64_t System::L2CacheOffset() {
+  int32_t dev_id;
+  auto err = aclrtGetDevice(&dev_id);
+  EXCEPTION_IF(err != RT_ERROR_NONE, "get device id failed");
+  uint64_t offset;
+  err = rt_get_l2_cache_offset_(dev_id, &offset);
+  return offset;
 }
 
 System::~System() {

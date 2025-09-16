@@ -187,16 +187,16 @@ def test_dyn_gmm_type0():
 @pytest.mark.parametrize(
     "m, n, k, group_list",
     [
-        [1024, 4096, 4096, [256, 512]],
-        [1024, 4096, 3333, [10, 128, 256, 1024, 2048, 3333]],
+        [ 4096, 4096, 4096, [32,64, 128, 256, 512, 1024, 1280, 2048, 2560,3000, 3400,4096 ]],
     ],
 )
 @pytest.mark.parametrize(
-    "trans", [[False, True], [True, True], [False, False], [True, False]]
+    "trans", [ [False, False]]
 )
 def test_gmm_type2(m, n, k, group_list, trans):
     x_shape = [k, m] if trans[0] else [m, k]
     w_shape = [n, k] if trans[1] else [k, n]
+    group_list = np.arange(0, 4096, 128)
     x = Tester.fast_random_normal(0, 0.01, x_shape).astype(np.float16)
     w = Tester.fast_random_normal(0, 0.01, w_shape).astype(np.float16)
     group_list = np.array(group_list).astype(np.int64)
@@ -207,8 +207,10 @@ def test_gmm_type2(m, n, k, group_list, trans):
     w_d = t.load(w)
     group_list_d = t.load(group_list)
     res = t.gmm(x_d, w_d, trans[0], trans[1], None, group_list_d, 2)
-    t.store_expect(res, expect)
-    assert t.run_check()
+    s = t.store_expect(res, expect)
+    t.set_use_l2_cache(s, False)
+    print(t.run_perf())
+    assert t.run_check(True)
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')

@@ -53,7 +53,7 @@ class MixVisitCoder : public VisitCoder {};
 struct RelocAddr {
   void Reloc(void *dst) {
     if (reloc_) {
-      *reloc_ = reinterpret_cast<uint64_t>(dst);
+      *reloc_ = reinterpret_cast<uint64_t>(dst) + (use_l2_cache_ ? 0 :g_system.L2CacheOffset());
     }
   }
   void Update(uint64_t *insn) { reloc_ = insn; }
@@ -70,6 +70,7 @@ struct RelocAddr {
   };
   uint64_t *reloc_{nullptr};
   RelocAddr *bind_list_{nullptr};
+  bool use_l2_cache_{true};  
 };
 
 class Code;

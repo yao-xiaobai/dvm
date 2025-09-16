@@ -964,6 +964,11 @@ py::object KernelPy::Output(const py::object &store) {
   return py::array(py::dtype(buf), buf.shape, buf.strides, buf.ptr, store);
 }
 
+void KernelPy::SetUseL2Cache(const py::object &input, bool flag) {
+  auto op = input.cast<NDOpPyPtr>()->Get();
+  static_cast<NDAccess *>(op)->SetUseL2Cache(flag);
+}
+
 void KernelPy::ClearStoreMemory(const py::object &store) {
   auto op = store.cast<NDOpPyPtr>()->Get();
   auto &info = FindVectorInfo(stores_, op);
@@ -1164,6 +1169,7 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("reset", &KernelPy::Reset, "reset eager")
     .def("input", &KernelPy::Input, "get ouput array")
     .def("output", &KernelPy::Output, "get ouput array")
+    .def("set_use_l2_cache", &KernelPy::SetUseL2Cache, "get ouput array")
     .def("clear_store_memory", &KernelPy::ClearStoreMemory, "clear store memory")
     .def("tile", &KernelPy::Tile, "set tiling", py::arg("start"), py::arg("end"), py::arg("num"), py::arg("factor") = 0)
     .def("codegen", &KernelPy::CodeGen, "generate code")

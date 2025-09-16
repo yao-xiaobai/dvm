@@ -130,6 +130,7 @@ class System {
     }
     return comm_stream_;
   }
+  uint64_t L2CacheOffset();
 
   // features config
   bool deterministic_{false};
@@ -169,6 +170,7 @@ class System {
   void *rt_handle_{nullptr};
   void *comm_stream_{nullptr};
   rtError_t (*rt_get_c2c_addr_)(uint64_t *addr, uint32_t *len){nullptr};
+  rtError_t (*rt_get_l2_cache_offset_)(uint32_t deviceId, uint64_t *offset){nullptr};
 };
 
 extern System g_system;

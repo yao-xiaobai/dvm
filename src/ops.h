@@ -477,6 +477,7 @@ class NDAccess : public NDObject {
  public:
   NDAccess(void *gm, NDObject *lhs, DType type_id, ObjectType obj_id)
       : NDObject(lhs, nullptr, type_id, obj_id), addr_({gm}) {}
+  void SetUseL2Cache(bool flag) { addr_.use_l2_cache_ = flag; }
   RelocAddr addr_;
 };
 
@@ -1217,7 +1218,7 @@ class AllReduceOpBase : public CommOp {
 template <bool is_bf16>
 class AllReduceOp : public AllReduceOpBase {
  public:
-  AllReduceOp(int op_type, NDObject *input, const Communicator *comm) : AllReduceOpBase(op_type, input, comm){};
+  AllReduceOp(int op_type, NDObject *input, const Communicator *comm) : AllReduceOpBase(op_type, input, comm) {};
   void Normalize(std::vector<NDObject *> &run_ops) override;
   uint64_t Emit(VectorKernel &k) override;
   uint64_t MatmulEmit(VectorKernel &k);  // used when lhs_ is Matmul

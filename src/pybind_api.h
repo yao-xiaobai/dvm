@@ -128,6 +128,7 @@ class KernelPy {
 
   void Input(const py::object &load, const py::object &array);
   py::object Output(const py::object &store);
+  void SetUseL2Cache(const py::object &input, bool flag);
   void ClearStoreMemory(const py::object &store);
   void Tile(int start, int end, int64_t num, int64_t factor);
   void CodeGen(const py::object &pass_names);
@@ -195,7 +196,9 @@ class HandlePy {
   explicit HandlePy(void *p) : handle_(p) {}
   ~HandlePy() = default;
   template <typename T>
-  T *As() const { return static_cast<T *>(handle_); }
+  T *As() const {
+    return static_cast<T *>(handle_);
+  }
 
  private:
   void *handle_;
@@ -237,7 +240,9 @@ class SchedulePy {
 
   static py::object ToPy(void *p) { return py::cast(std::make_shared<HandlePy>(p)); }
   template <typename T>
-  static T *FromPy(const py::object &x) { return x.cast<std::shared_ptr<HandlePy>>()->As<T>(); }
+  static T *FromPy(const py::object &x) {
+    return x.cast<std::shared_ptr<HandlePy>>()->As<T>();
+  }
 
  private:
   Schedule &sch_;
