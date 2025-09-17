@@ -276,11 +276,12 @@ class Schedule {
   TileAxis *TilingC(NDStage *stage, uint32_t m0, uint32_t k0, uint32_t n0, uint32_t swiz_dir, uint32_t swiz_cnt);
 
   void Reorder(TileAxis **axises, size_t num);
-  TileAxis *Split(TileAxis *a, uint64_t npart);
+  TileAxis *Split(TileAxis *a, uint64_t stride);
+  TileAxis *View(TileAxis *a, uint64_t stride);
   TileAxis *Fuse(TileAxis *a1, TileAxis *a2);
   uint64_t GetExtent(TileAxis *a);
 
-  void Bind(TileAxis *a, NDDomain *dom);
+  void Parallel(TileAxis *a, NDDomain *dom, size_t block_num);
   void Pipeline(TileAxis *from, TileAxis *to);
 
  protected:

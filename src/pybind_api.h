@@ -224,13 +224,16 @@ class SchedulePy {
   }
 
   void Reorder(const py::list &all_axis);
-  py::object Split(const py::object &axis, uint64_t npart) { return ToPy(sch_.Split(FromPy<TileAxis>(axis), npart)); }
+  py::object Split(const py::object &axis, uint64_t stride) { return ToPy(sch_.Split(FromPy<TileAxis>(axis), stride)); }
+  py::object View(const py::object &axis, uint64_t stride) { return ToPy(sch_.View(FromPy<TileAxis>(axis), stride)); }
   py::object Fuse(const py::object &a1, const py::object &a2) {
     return ToPy(sch_.Fuse(FromPy<TileAxis>(a1), FromPy<TileAxis>(a2)));
   }
   uint64_t GetExtent(const py::object &axis) { return sch_.GetExtent(FromPy<TileAxis>(axis)); }
 
-  void Bind(const py::object &axis, const py::object &dom) { sch_.Bind(FromPy<TileAxis>(axis), FromPy<NDDomain>(dom)); }
+  void Parallel(const py::object &axis, const py::object &dom, uint64_t block_num) {
+    sch_.Parallel(FromPy<TileAxis>(axis), FromPy<NDDomain>(dom), block_num);
+  }
   void Pipeline(const py::object &from, const py::object &to) {
     sch_.Pipeline(FromPy<TileAxis>(from), FromPy<TileAxis>(to));
   }

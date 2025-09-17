@@ -1973,36 +1973,43 @@ __aicore_inline__ uint8_t *GetFunc(uint64_t id, uint8_t *base_addr) {
 __aicore_inline__ uint64_t VisitReorder(bcodeptr_t pc) {
   vVisitReorder op;
   vVisitReorder::Decode(pc, op);
-  if (op.coord_num == 0) {
-    return 0;
-  }
-  uint64_t blockidx = vBlockIdx();
-  uint64_t tidx = op.offset + op.block_stride * blockidx;
-  bool acc = false;
-  for (uint64_t cidx = 0; cidx < op.coord_num; ++cidx) {
-    uint64_t stride, extent, value;
-    vVisitReorder::DecodeCoord(pc, cidx, stride, extent, value);
-    tidx += stride * value;
-    if (!acc) {
-      if (value < extent - 1) {
-        value++;
-        acc = true;
-      } else {
-        value = 0;
+  if (op.wave_block >= op.parallel_extent) {
+    if (op.coord_num == 0) {
+      return 0;
+    }
+    op.wave_tidx -= op.parallel_stride * op.wave_block;
+    op.wave_block = 0;
+    for (uint64_t cidx = 0; cidx < op.coord_num; ++cidx) {
+      uint64_t stride, extent, value;
+      vVisitReorder::DecodeCoord(pc, cidx, stride, extent, value);
+      if (uint64_t n_value = value + 1; n_value < extent) {
+        op.wave_tidx += stride;
+        vVisitReorder::UpdateCoord(pc, cidx, n_value);
+        if (cidx == op.coord_num - 1 && n_value == extent - 1) {
+          vVisitReorder::ClearCoord(pc);
+        }
+        break;
       }
-      vVisitReorder::UpdateCoord(pc, cidx, value);
+      op.wave_tidx -= stride * value;
+      vVisitReorder::UpdateCoord(pc, cidx, 0);
     }
   }
-  bool last_block = blockidx == vBlockNum() - 1;
+  uint64_t blocknum = vBlockNum();
+  uint64_t blockidx = vBlockIdx();
+  vVisitReorder::UpdateWave(pc, op.wave_block + blocknum, op.wave_tidx + op.parallel_stride * blocknum);
+  uint64_t parallel_idx = op.wave_block + blockidx;
+  if (parallel_idx >= op.parallel_extent) {
+    return 1ul << V_TILE_CUR_IDX_OFFSET;
+  }
+  uint64_t tidx = op.wave_tidx + op.parallel_stride * blockidx;
+  bool last_block = parallel_idx == op.parallel_extent - 1;
   uint64_t tile = tidx << V_TILE_CUR_IDX_OFFSET | (last_block ? op.loop_tail : op.loop_num) << V_TILE_COUNT_OFFSET;
-  if (!acc) {
-    vVisitReorder::ClearCoord(pc);
-    if (last_block) {
-      tile |= 1ul << V_TILE_TAIL_FLAG_OFFSET;
-    }
+  if (last_block && op.coord_num == 0) {
+    tile |= 1ul << V_TILE_TAIL_FLAG_OFFSET;
   }
   if (op.loop_stride > 1) {
     PushSkipStride(op.loop_stride);
+    tile |= 1ul << V_TILE_SKIP_FLAG_OFFSET;
   }
   return tile;
 }
@@ -2014,11 +2021,14 @@ __aicore_inline__ uint64_t VisitPipeSet(bcodeptr_t pc) {
   uint64_t end_cnt = op.idx & 0xfffful;
   uint64_t set_cnt = (op.idx >> 16) & 0xfffful;
   if (uint64_t next_set = set_cnt + 1; op.step * next_set == end_cnt) {
+    auto msg = (__gm__ vPipeMsg *)(op.gm + vBlockIdx() * CACHE_LINE_SIZE);
     set_flag(PIPE_MTE3, PIPE_S, EVENT_ID0);
     wait_flag(PIPE_MTE3, PIPE_S, EVENT_ID0);
-    __gm__ uint64_t *sync_addr = (__gm__ uint64_t *)(op.gm + vBlockIdx() * CACHE_LINE_SIZE);
-    *sync_addr = op.gm << 32 | next_set;
-    dcci(sync_addr, 0);
+    msg->pipe_cnt = next_set;
+    if (next_set == 1) {
+      msg->magic_id = vPipeMsg::MagicID(op.uid);
+    }
+    dcci(msg, 0);
     op.idx += 1ul << 16;
   }
   vVisitPipeSet::UpdateIdx(pc, op.idx + 1);
@@ -2039,20 +2049,20 @@ __aicore_inline__ uint64_t VisitPipeWait(bcodeptr_t pc) {
       uint64_t mask = (1ul << op.prod_num) - 1;
       uint64_t min_set_cnt = INVALID_INT;
       while (mask) {
-        __gm__ volatile uint64_t *sync_addr = (__gm__ uint64_t *)(op.gm);
+        uint64_t msg_addr = op.gm;
         for (uint64_t i = 0; i < op.prod_num; ++i) {
           if (mask & (1ul << i)) {
-            dcci(sync_addr, 0);
-            uint64_t sync_val = *sync_addr;
-            uint64_t set_cnt = sync_val & 0xfffful;
-            if (set_cnt > wait_cnt && (sync_val - set_cnt == (op.gm << 32))) {
+            auto msg = (__gm__ volatile vPipeMsg *)(msg_addr);
+            dcci(msg, 0);
+            uint64_t pipe_cnt = msg->pipe_cnt;
+            if (pipe_cnt > wait_cnt && (wait_cnt > 0 || msg->magic_id == vPipeMsg::MagicID(op.uid))) {
               mask ^= 1ul << i;
-              if (set_cnt < min_set_cnt) {
-                min_set_cnt = set_cnt;
+              if (pipe_cnt < min_set_cnt) {
+                min_set_cnt = pipe_cnt;
               }
             }
           }
-          sync_addr += CACHE_LINE_SIZE / sizeof(uint64_t);
+          msg_addr += CACHE_LINE_SIZE;
         }
       }
       op.idx += (min_set_cnt - wait_cnt) << 16;

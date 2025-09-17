@@ -74,6 +74,7 @@ class StageEncoder : public PCodeEncoder {
   }
   Code *CurCode() const { return code_; }
   uint64_t ws_size_{0};
+  uint64_t uid_{0};
 
  protected:
   uint64_t aic_block_begin_{0};
@@ -85,6 +86,7 @@ class TileAxis {
   enum Type {
     kLoop = 0,
     kParallel,
+    kView,
   };
 
   TileAxis() = default;
@@ -110,8 +112,6 @@ class NDDomain : public NDNode {
  public:
   explicit NDDomain(NodeType type) : NDNode(type) {}
   ~NDDomain() override;
-
-  virtual void Bind(TileAxis *axis);
 
   void Add(NDNode *node) {
     children_.push_back(node);
@@ -144,7 +144,8 @@ class NDStage : public NDNode {
 
   void Reorder(TileAxis **axises, size_t num);
   TileAxis *Fuse(TileAxis *a1, TileAxis *a2);
-  TileAxis *Split(TileAxis *axis, uint64_t npart);
+  TileAxis *Split(TileAxis *axis, uint64_t stride);
+  TileAxis *View(TileAxis *axis, uint64_t stride);
 
   PipeSet *AddPipeSet(TileAxis *a) {
     ASSERT(pipe_set_ == nullptr || pipe_set_->axis == a);
@@ -162,6 +163,7 @@ class NDStage : public NDNode {
   TileAxis *axis_{nullptr};
   PipeSet *pipe_set_{nullptr};
   PipeWait *pipe_wait_{nullptr};
+  uint64_t block_num_{0};
 };
 
 class VectorNode : public NDStage {
@@ -260,7 +262,7 @@ class CubeNode : public NDStage {
 class ParallelNode : public NDDomain {
  public:
   ParallelNode() : NDDomain(kNodeParallel) {}
-  void Bind(TileAxis *axis) override;
+  void Bind(TileAxis *axis, size_t block_num);
   Code code_;
   CodeInfo info_;
 };

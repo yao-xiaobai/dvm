@@ -1058,13 +1058,19 @@ void Schedule::Reorder(TileAxis **axises, size_t num) {
   stage->Reorder(axises, num);
 }
 
-TileAxis *Schedule::Split(TileAxis *a, uint64_t npart) { return a->stage_->Split(a, npart); }
+TileAxis *Schedule::Split(TileAxis *a, uint64_t stride) { return a->stage_->Split(a, stride); }
+
+TileAxis *Schedule::View(TileAxis *a, uint64_t stride) { return a->stage_->View(a, stride); }
 
 TileAxis *Schedule::Fuse(TileAxis *a1, TileAxis *a2) { return a1->stage_->Fuse(a1, a2); }
 
 uint64_t Schedule::GetExtent(TileAxis *a) { return a->extent_; }
 
-void Schedule::Bind(TileAxis *a, NDDomain *dom) { dom->Bind(a); }
+void Schedule::Parallel(TileAxis *a, NDDomain *dom, size_t block_num) {
+  ASSERT(dom->type_ == kNodeParallel);
+  static_cast<ParallelNode *>(dom)->Bind(a, block_num);
+}
+
 void Schedule::Pipeline(TileAxis *from, TileAxis *to) {
   auto set = from->stage_->AddPipeSet(from);
   to->stage_->AddPipeWait(to, set);

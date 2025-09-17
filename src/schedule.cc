@@ -18,6 +18,8 @@
 
 namespace dvm {
 void StageEncoder::Reset(Code *code, const CodeInfo &info) {
+  static uint64_t uid_gen = 0;
+  uid_ = uid_gen++;
   aic_block_begin_ = 0;
   aiv_block_begin_ = 0;
   int target;
@@ -51,8 +53,6 @@ NDDomain::~NDDomain() {
   }
 }
 
-void NDDomain::Bind(TileAxis *axis) {}
-
 NDStage::~NDStage() {
   auto a = axis_;
   while (a) {
@@ -85,20 +85,20 @@ TileAxis *NDStage::Fuse(TileAxis *a1, TileAxis *a2) {
   return a1;
 }
 
-TileAxis *NDStage::Split(TileAxis *axis, uint64_t npart) {
-  axis->extent_ = CeilDiv(axis->extent_, npart);
-  auto new_axis = new TileAxis(this, npart, axis->extent_ * axis->stride_);
-  new_axis->next_ = axis;
-  if (axis == axis_) {
-    axis_ = new_axis;
-  } else {
-    auto prev = axis_;
-    while (prev && prev->next_ != axis) {
-      prev = prev->next_;
-    }
-    ASSERT(prev);
-    prev->next_ = new_axis;
-  }
+TileAxis *NDStage::Split(TileAxis *axis, uint64_t stride) {
+  auto new_axis = new TileAxis(this, stride, axis->stride_);
+  axis->extent_ = CeilDiv(axis->extent_, stride);
+  axis->stride_ *= stride;
+  new_axis->next_ = axis->next_;
+  axis->next_ = new_axis;
+  return new_axis;
+}
+
+TileAxis *NDStage::View(TileAxis *axis, uint64_t stride) {
+  auto new_axis = new TileAxis(this, CeilDiv(axis->extent_, stride), stride * axis->stride_);
+  new_axis->type_ = TileAxis::kView;
+  new_axis->next_ = axis->next_;
+  axis->next_ = new_axis;
   return new_axis;
 }
 
@@ -121,11 +121,11 @@ int VectorNode::_Kernel::StageCodeGen(VectorNode *node, StageEncoder &encoder) {
   PrepareTiling();
   auto code_reserve = ReserveCodeSize();
   auto prog_data = encoder.ProgData();
-  uint64_t block_num = block_axis->extent_;
+  uint64_t block_num = node->block_num_;
   auto prog_end = DoCodeGen(block_num, prog_data, code_reserve);
   encoder.CurCode()->Combine(code_, 0);
   uint64_t entry, code_size;
-  if (coord_num <= 1 && node->axis_ == block_axis) {
+  if (coord_num <= 1 && node->axis_ == block_axis && !node->pipe_set_ && !node->pipe_wait_) {
     block_num = CompactBlockDim(block_num);
     code_size = prog_end - prog_data;
     entry = Code::GenEntryV(tile_num_, block_num, code_size);
@@ -139,6 +139,7 @@ int VectorNode::_Kernel::StageCodeGen(VectorNode *node, StageEncoder &encoder) {
       op.visit_id = g_system.g_visit_func_offset_[node->pipe_wait_ ? V_VISIT_PIPE_WAIT : V_VISIT_REORDER];
       op.step = set->axis->stride_ / (block_num * loop_axis->extent_);
       op.gm = 0;
+      op.uid = encoder.uid_;
       set->addr.Update(visit_pc + vVisitPipeSet::RELOC_OFFSET);
       code->BindWorkspace(set->addr, encoder.ws_size_);
       encoder.ws_size_ += block_num * CACHE_LINE_SIZE;
@@ -153,6 +154,7 @@ int VectorNode::_Kernel::StageCodeGen(VectorNode *node, StageEncoder &encoder) {
       op.step = wait->axis->stride_ / (block_num * loop_axis->extent_);
       op.prod_num = wait->set->prod_num;
       op.gm = 0;
+      op.uid = encoder.uid_;
       wait->addr.Update(visit_pc + vVisitPipeWait::RELOC_OFFSET);
       code->BindOpFast(wait->addr, wait->set->addr);
       visit_pc += vVisitPipeWait::Encode(visit_pc, op);
@@ -160,8 +162,10 @@ int VectorNode::_Kernel::StageCodeGen(VectorNode *node, StageEncoder &encoder) {
     }
     coord_num--;
     vVisitReorder visit;
-    visit.offset = 0;
-    visit.block_stride = block_axis->stride_;
+    visit.wave_block = 0;
+    visit.wave_tidx = 0;
+    visit.parallel_stride = block_axis->stride_;
+    visit.parallel_extent = block_axis->extent_;
     visit.coord_num = coord_num;
     visit.loop_num = loop_axis->extent_;
     visit.loop_tail = visit.loop_num;
@@ -207,13 +211,7 @@ void CubeNode::_Tuner::GenTile(CubeOp *op, vCubeOp *code) {
   op->n0_ = code->n0 = n0_;
   code->swizzle = swizzle_;
   op->core_loop_ = core_loop_;
-  op->block_dim_ = 1;
-  for (auto a = node_->axis_; a; a = a->next_) {
-    if (a->type_ == TileAxis::kParallel) {
-      op->block_dim_ = a->extent_;
-      break;
-    }
-  }
+  op->block_dim_ = node_->block_num_;
 }
 
 void CubeNode::AppendOp(NDObject *obj) { gen_.Append(obj); }
@@ -240,7 +238,10 @@ TileAxis *CubeNode::Tiling(uint32_t m0, uint32_t k0, uint32_t n0, uint32_t swiz_
   return axis_;
 }
 
-void ParallelNode::Bind(TileAxis *axis) { axis->type_ = TileAxis::kParallel; }
+void ParallelNode::Bind(TileAxis *axis, size_t block_num) {
+  axis->type_ = TileAxis::kParallel;
+  axis->stage_->block_num_ = block_num;
+}
 
 namespace {
 class NodeVisitor {
@@ -289,7 +290,7 @@ class NodeNormalizer : public NodeVisitor {
   }
   void Visit(CubeNode *node) override {
     node->gen_.Normalize();
-    info_->reserve_size += node->gen_.CodeSize();
+    info_->reserve_size += sizeof(vPipeCubeOp);
     info_->prog_num++;
     info_->flags |= CodeInfo::kFlagAic;
   }
@@ -344,8 +345,33 @@ class CodeGenerator : public NodeVisitor {
   }
   void Visit(CubeNode *node) override {
     auto &gen = node->gen_;
-    gen.CodeGen(encoder_.ProgData());
-    auto code_size = gen.CodeSize();
+    auto data = encoder_.ProgData();
+    gen.CodeGen(data);
+    if (node->pipe_set_ || node->pipe_wait_) {
+      auto op = reinterpret_cast<vPipeCubeOp *>(data);
+      auto code = encoder_.CurCode();
+      op->base.flags |= V_CUBE_FLAG_PIPELINE;
+      uint64_t set_step = 0;
+      if (auto set = node->pipe_set_) {
+        op->set_gm = 0;
+        set->addr.Update(&op->set_gm);
+        code->BindWorkspace(set->addr, encoder_.ws_size_);
+        encoder_.ws_size_ += node->block_num_ * CACHE_LINE_SIZE;
+        set->prod_num = node->block_num_;
+        set_step = set->axis->stride_;
+      }
+      uint64_t wait_step = 0;
+      uint64_t wait_prod_num = 0;
+      if (auto wait = node->pipe_wait_) {
+        op->wait_gm = 0;
+        wait->addr.Update(&op->wait_gm);
+        code->BindOpFast(wait->addr, wait->set->addr);
+        wait_step = wait->axis->stride_;
+        wait_prod_num = wait->set->prod_num;
+      }
+      op->step = vPipeCubeOp::EncodeStep(set_step, wait_step, wait_prod_num, encoder_.uid_);
+    }
+    auto code_size = sizeof(vPipeCubeOp);
     auto prog = encoder_.Append(Code::GenEntryC(code_size), code_size);
     encoder_.AssignAic(gen.BlockDim(), prog);
     SwapBind(node);
