@@ -971,8 +971,8 @@ class DisAssembler {
         case V_VISIT_REORDER: {
           vVisitReorder op;
           vVisitReorder::Decode(visit_addr, op);
-          oss_ << ".visit: reorder, offset=" << op.offset << ", blockstride=" << op.block_stride
-               << ", loop=[:" << op.loop_num << '(' << op.loop_tail << "):" << op.loop_stride << "], coord=(";
+          oss_ << ".visit: reorder, offset=" << op.wave_tidx << ", parallel=[:" << op.parallel_extent << ":" << op.parallel_stride
+               << "], loop=[:" << op.loop_num << '(' << op.loop_tail << "):" << op.loop_stride << "], iter_coord=(";
           for (uint64_t i = 0; i < op.coord_num; ++i) {
             uint64_t stride, extent, coord_val;
             vVisitReorder::DecodeCoord(visit_addr, i, stride, extent, coord_val);
@@ -999,13 +999,13 @@ class DisAssembler {
     void DumpPipeSet(uint64_t *visit_addr) {
       vVisitPipeSet op;
       vVisitPipeSet::Decode(visit_addr, op);
-      oss_ << ".visit: pipe_set, step=" << op.step << ", addr=" << reinterpret_cast<void *>(op.gm) << std::endl;
+      oss_ << ".visit: pipe_set, step=" << op.step << ", uid=" << op.uid << ", addr=" << reinterpret_cast<void *>(op.gm) << std::endl;
       Dump(op.visit_id, visit_addr + vVisitPipeSet::NEST_VISIT_OFFSET);
     }
     void DumpPipeWait(uint64_t *visit_addr) {
       vVisitPipeWait op;
       vVisitPipeWait::Decode(visit_addr, op);
-      oss_ << ".visit: pipe_wait, step=" << op.step << ", prod_num=" << op.prod_num
+      oss_ << ".visit: pipe_wait, step=" << op.step << ", uid=" << op.uid << ", prod_num=" << op.prod_num
            << ", addr=" << reinterpret_cast<void *>(op.gm) << std::endl;
       Dump(op.visit_id, visit_addr + vVisitPipeWait::NEST_VISIT_OFFSET);
     }
@@ -1026,8 +1026,21 @@ class DisAssembler {
   }
 
   void DasCube(uint64_t entry, uint8_t *bcode, uint64_t bcode_size, const std::string &indent) {
-    oss << indent << "aic() {" << std::endl;
     vCubeOp *cube = reinterpret_cast<vCubeOp *>(bcode);
+    if (cube->flags & V_CUBE_FLAG_PIPELINE) {
+      vPipeCubeOp *pipe = reinterpret_cast<vPipeCubeOp *>(bcode);
+      uint64_t set_step, wait_step, wait_prod_num, uid;
+      vPipeCubeOp::DecodeStep(pipe->step, set_step, wait_step, wait_prod_num, uid);
+      if (set_step) {
+        oss << indent << "// .visit: pipe_set, step=" << set_step << ", uid=" << uid
+            << ", addr=" << reinterpret_cast<void *>(pipe->set_gm) << std::endl;
+      }
+      if (wait_step) {
+        oss << indent << "// .visit: pipe_wait, step=" << wait_step << ", prod_num=" << wait_prod_num << ", uid=" << uid
+            << ", addr=" << reinterpret_cast<void *>(pipe->wait_gm) << std::endl;
+      }
+    }
+    oss << indent << "aic() {" << std::endl;
     DasCubeBody(cube, indent + "  ");
     oss << std::endl << indent << "}";
   }
@@ -1091,7 +1104,7 @@ class DisAssembler {
       auto lookup = (entry >> V_ENTRY_P_AIC_LKUP_OFFSET) & V_ENTRY_P_LKUP_MASK;
       auto programs = get_programs(g_system.CoreNum(kCube), lookup);
       for (auto &prog : programs) {
-        oss << child_indent << "// block_range=[" << prog.b_begin << ", " << prog.b_begin + prog.b_num << "]" << std::endl;
+        oss << child_indent << "// block_range=[" << prog.b_begin << ", " << prog.b_begin + prog.b_num << ")" << std::endl;
         uint64_t prog_size = vGetBitRange(prog.entry, V_ENTRY_CODE_SIZE_OFFSET, V_ENTRY_CODE_SIZE_BITS) * sizeof(uint64_t);
         DasCube(prog.entry, bcode + prog.offset, prog_size, child_indent);
         oss << std::endl;
@@ -1101,7 +1114,7 @@ class DisAssembler {
       auto lookup = (entry >> V_ENTRY_P_AIV_LKUP_OFFSET) & V_ENTRY_P_LKUP_MASK;
       auto programs = get_programs(g_system.CoreNum(kVector), lookup);
       for (auto &prog : programs) {
-        oss << child_indent << "// block_range=[" << prog.b_begin << ", " << prog.b_begin + prog.b_num << "]" << std::endl;
+        oss << child_indent << "// block_range=[" << prog.b_begin << ", " << prog.b_begin + prog.b_num << ")" << std::endl;
         uint64_t prog_size = vGetBitRange(prog.entry, V_ENTRY_CODE_SIZE_OFFSET, V_ENTRY_CODE_SIZE_BITS) * sizeof(uint64_t);
         uint64_t ktype = prog.entry & V_ENTRY_MASK_TYPE;
         if (ktype == V_ENTRY_TYPE_V) {

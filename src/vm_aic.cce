@@ -78,6 +78,7 @@ class MatMul {
     k_loop = op->k_loop;
     shuffle_k = blockidx % k_loop;
     k_actual = (shuffle_k == k_loop - 1) ? (k_real - shuffle_k * k0) : k0;
+    op_ = op;
   }
 
   __force_inline__ __aicore__ void LoadA(__cbuf__ T *__restrict__ dst,
@@ -439,6 +440,7 @@ class MatMul {
   uint64_t m0, n0, k0;
   uint64_t flags;
   uint64_t k_actual, shuffle_k;
+  __gm__ vCubeOp *__restrict__ op_;
 };
 
 #define V_GMM_BLOCK_OFF_OFFSET 32
@@ -505,6 +507,49 @@ class TileVisitor {
     tile_loop_ += (m.m_loop * m.n_loop) << 32;
   }
 
+  __force_inline__ __aicore__ void PipelineSync(const M &m) {
+    auto op = reinterpret_cast<__gm__ vPipeCubeOp * __restrict__>(m.op_);
+    uint64_t set_step, wait_step, wait_prod_num, uid;
+    vPipeCubeOp::DecodeStep(op->step, set_step, wait_step, wait_prod_num, uid);
+    uint64_t n_tile_idx = vGetBitRange(tile_loop_, 0, 32);
+    uint64_t blocknum = vBlockNum();
+    if (set_step && n_tile_idx >= blocknum) {
+      uint64_t step_idx = (n_tile_idx - blocknum) / set_step;
+      if (n_tile_idx >= (step_idx + 1) * set_step || !HasNext()) {
+        set_flag(PIPE_FIX, PIPE_S, EVENT_ID0);
+        wait_flag(PIPE_FIX, PIPE_S, EVENT_ID0);
+        auto msg = (__gm__ vPipeMsg *)(op->set_gm + vBlockIdx() * CACHE_LINE_SIZE);
+        msg->pipe_cnt = step_idx + 1;
+        if (step_idx == 0) {
+          msg->magic_id = vPipeMsg::MagicID(uid);
+        }
+        dcci(msg, 0);
+      }
+    }
+    uint64_t tile_num = tile_loop_ >> 32;
+    if (uint64_t fetch_idx = n_tile_idx + blocknum; wait_step && fetch_idx < tile_num) {
+      uint64_t fetch_step_idx = fetch_idx / wait_step;
+      if (n_tile_idx < blocknum || n_tile_idx < fetch_step_idx * wait_step) {
+        uint64_t mask = (1ul << wait_prod_num) - 1;
+        while (mask) {
+          uint64_t msg_addr = op->wait_gm;
+          for (uint64_t i = 0; i < wait_prod_num; ++i) {
+            if (mask & (1ul << i)) {
+              auto msg = (__gm__ volatile vPipeMsg *)(msg_addr);
+              dcci(msg, 0);
+              if (msg->pipe_cnt > fetch_step_idx && (fetch_step_idx > 0 || msg->magic_id == vPipeMsg::MagicID(uid))) {
+                mask ^= 1ul << i;
+              }
+            }
+            msg_addr += CACHE_LINE_SIZE;
+          }
+        }
+      }
+      set_flag(PIPE_S, PIPE_MTE2, EVENT_ID0);
+      wait_flag(PIPE_S, PIPE_MTE2, EVENT_ID0);
+    }
+  }
+
   __force_inline__ __aicore__ bool Forward(M &m) {
     if ((m.flags & V_CUBE_FLAG_GROUP_SET) && pos_ != INVALID_TILE_POS) {
       uint64_t pos = pos_;
@@ -521,6 +566,9 @@ class TileVisitor {
       if (tile_idx > vBlockIdx() + vBlockNum()) {
         wait_flag_dev(1);
       }
+    }
+    if (unlikely(m.flags & V_CUBE_FLAG_PIPELINE)) {
+      PipelineSync(m);
     }
     while (GroupListSize() > 0 && !HasNext()) {
       UpdateGmm<false>(m);

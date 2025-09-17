@@ -199,6 +199,7 @@ namespace {
 uint64_t block_idx{0};
 uint64_t block_num{0};
 uint64_t g_subblockid{0};
+uint64_t g_subblocknum{1};
 bool g_cube_core{false};
 void *g_bytecode{nullptr};
 uint8_t *g_ubuf_mem{nullptr};
@@ -212,7 +213,7 @@ struct FuncEntry {
 };
 std::vector<FuncEntry> g_functable;
 
-uint64_t get_subblockdim() { return 2; }
+uint64_t get_subblockdim() { return g_subblocknum; }
 uint64_t get_subblockid() { return g_subblockid; }
 void *get_para_base() { return g_bytecode; }
 uint8_t *GetFunc(uint64_t id, uint8_t *base_addr) {
@@ -254,6 +255,7 @@ rtError_t DryLaunch(const void *stub, uint32_t block, void *args, uint32_t size,
   memcpy_s(g_bytecode, size, args, size);
   uint64_t ffts_addr = *(reinterpret_cast<uint64_t*>(g_bytecode));
   uint64_t entry = *(reinterpret_cast<uint64_t*>(g_bytecode) + 1);
+  block_num = block;
   if (!g_cube_core) {
     g_ubuf_mem = reinterpret_cast<uint8_t *>(std::malloc(size + PC_BASE));
     dvm_mix_aiv(ffts_addr, entry);
@@ -265,18 +267,17 @@ rtError_t DryLaunch(const void *stub, uint32_t block, void *args, uint32_t size,
   return 0;
 }
 
-void DryRunEntry(uint64_t core_idx, bool is_cube) {
+void DryRunEntry(uint64_t core_idx, bool is_cube, int target) {
   auto &sys = g_system;
   g_origin_launch = sys.rt_kernel_launch_;
   sys.rt_kernel_launch_ = DryLaunch;
   g_cube_core = is_cube;
+  g_subblocknum = target > 0 ? 2 : 1;
   if (is_cube) {
     block_idx = core_idx;
-    block_num = sys.CoreNum(CoreType::kCube);
   } else {
-    block_idx = core_idx / 2;
+    block_idx = core_idx / g_subblocknum;
     g_subblockid = core_idx & 1;
-    block_num = sys.CoreNum(CoreType::kVector) / 2;
   }
 }
 

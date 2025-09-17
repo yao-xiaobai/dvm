@@ -178,14 +178,7 @@ class KernelRunner {
 
 class DevRunner : public KernelRunner {
  public:
-  DevRunner(int dev_id) {
-    uint32_t dev_count = 0;
-    ERROR_CHECK(aclrtGetDeviceCount(&dev_count));
-    ASSERT(static_cast<uint32_t>(dev_id) < dev_count);
-    ERROR_CHECK(aclrtSetDevice(dev_id));
-    dev_id_ = dev_id;
-  }
-
+  DevRunner(int dev_id) { dev_id_ = dev_id; }
   ~DevRunner() override {
     Reset();
     aclrtResetDevice(dev_id_);
@@ -244,7 +237,7 @@ class DevRunner : public KernelRunner {
   int dev_id_{0};
 };
 
-void DryRunEntry(uint64_t core_idx, bool is_cube);
+void DryRunEntry(uint64_t core_idx, bool is_cube, int target);
 void DryRunExit();
 
 class DryRunner : public KernelRunner {
@@ -279,7 +272,8 @@ class DryRunner : public KernelRunner {
   }
 
   void DryRun(Kernel &kernel, void *workspace, int core_id, bool is_cube) {
-    DryRunEntry(core_id, is_cube);
+    int target = kernel.GetImpl()->code_.target_;
+    DryRunEntry(core_id, is_cube || target == Code::kTargetCube, target);
     if (kernel.GetImpl()->KType() == kEager) {
       kernel.EagerLaunch(nullptr);
     } else {
@@ -451,6 +445,10 @@ NDObject *PyKernelBuilder::StageStore(NDObject *input) {
 }
 
 KernelPy::KernelPy(const std::string &ker_type, const std::string &run_type, int dev_id) {
+  uint32_t dev_count = 0;
+  ERROR_CHECK(aclrtGetDeviceCount(&dev_count));
+  ASSERT(static_cast<uint32_t>(dev_id) < dev_count);
+  ERROR_CHECK(aclrtSetDevice(dev_id));
   auto it = kernel_type_map.find(ker_type);
   auto type = it != kernel_type_map.end() ? it->second : kStaticShape;
   runner_ = RunnerManager::Instance().Get(run_type, dev_id);
@@ -1192,9 +1190,10 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("tiling_c", &SchedulePy::TilingC, "tiling cube")
     .def("reorder", &SchedulePy::Reorder, "reorder axis")
     .def("split", &SchedulePy::Split, "split axis")
+    .def("view", &SchedulePy::View, "view axis")
     .def("fuse", &SchedulePy::Fuse, "fuse axis")
     .def("extent", &SchedulePy::GetExtent, "get axis extent")
-    .def("bind", &SchedulePy::Bind, "bind axis to domain")
+    .def("parallel", &SchedulePy::Parallel, "parallel axis to domain")
     .def("pipeline", &SchedulePy::Pipeline, "pipeline of stage");
 
   (void)py::class_<DevicePy, std::shared_ptr<DevicePy>>(m, "Device")

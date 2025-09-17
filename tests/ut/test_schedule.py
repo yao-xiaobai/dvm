@@ -46,12 +46,12 @@ def test_vector_parallel():
     sch.normalize()
 
     a1 = sch.tiling_v(n1, 1, 1)
-    sch.bind(a1, b1)
+    sch.parallel(a1, b1, 4)
     a2 = sch.tiling_v(n2, 2, 2)
-    a2_1 = sch.split(a2, 3)
-    sch.bind(a2_1, b1)
+    sch.split(a2, 2)
+    sch.parallel(a2, b1, 3)
     a3 = sch.tiling_v(n3, 2, 1)
-    sch.bind(a3, b2)
+    sch.parallel(a3, b2, 6)
     assert (t.run_check())
 
 
@@ -86,11 +86,9 @@ def test_cube_parallel():
     sch.normalize()
 
     a1 = sch.tiling_c(n1, 128, 128, 256, 0, 4)
-    a1_1 = sch.split(a1, 4)
-    sch.bind(a1_1, b1)
+    sch.parallel(a1, b1, 4)
     a2 = sch.tiling_c(n2, 128, 128, 256, 0, 4)
-    a2_1 = sch.split(a2, 12)
-    sch.bind(a2_1, b1)
+    sch.parallel(a2, b1, 12)
     assert (t.run_check())
 
 
@@ -116,12 +114,12 @@ def test_cube_vector_parallel():
     sch.normalize()
 
     a1 = sch.tiling_c(n1, 128, 128, 256, 0, 4)
-    a1_1 = sch.split(a1, 16)
-    sch.bind(a1_1, b1)
+    sch.parallel(a1, b1, 16)
     a2 = sch.tiling_v(n2, 1, 1)
-    a2_1 = sch.split(a2, 16)
-    sch.bind(a2_1, b1)
+    sch.split(a2, 64)
+    sch.parallel(a2, b1, 16)
     assert (t.run_check())
+
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_vector_pipeline():
@@ -142,12 +140,68 @@ def test_vector_pipeline():
     sch.normalize()
 
     a1 = sch.tiling_v(n1, 1, 128)
-    a1_1 = sch.split(a1, 8)
-    a1_2 = sch.split(a1, 4)
+    a1_1 = sch.split(a1, 16)
+    sch.split(a1_1, 4)
     a2 = sch.tiling_v(n2, 1, 128)
-    a2_1 = sch.split(a2, 8)
-    a2_2 = sch.split(a2, 4)
-    sch.bind(a1_2, b1)
-    sch.bind(a2_2, b1)
-    sch.pipeline(a1_1, a2_1)
+    a2_1 = sch.split(a2, 16)
+    sch.split(a2_1, 4)
+    sch.parallel(a1_1, b1, 4)
+    sch.parallel(a2_1, b1, 4)
+    sch.pipeline(a1, a2)
     assert (t.run_check())
+
+
+def test_cv_pipeline():
+    t = Tester("sch")
+    n1 = t.new_stage("aic")
+    a = np.random.normal(0, 0.1, [2048, 512]).astype(np.float16)
+    b = np.random.normal(0, 0.1, [512, 2048]).astype(np.float16)
+    x0 = t.matmul(t.load(a), t.load(b), False, False)
+
+    n2 = t.new_stage("aiv")
+    y1 = t.binary("Mul", x0, 0.5)
+    t.store_expect(y1, _matmul_expect(a, b) * 0.5)
+
+    sch = t.schedule()
+    b1 = sch.block_domain()
+    sch.add_stage(b1, n1)
+    sch.add_stage(b1, n2)
+    sch.normalize()
+
+    a1 = sch.tiling_c(n1, 128, 256, 128, 0, 4)
+    a1_1 = sch.view(a1, 64)
+    a2 = sch.tiling_v(n2, 1, 1)
+    a2_1 = sch.view(a2, 512)
+    sch.split(a2, 128)
+    sch.parallel(a1, b1, 8)
+    sch.parallel(a2, b1, 4)
+    sch.pipeline(a1_1, a2_1)
+    assert(t.run_check())
+
+
+def test_vc_pipeline():
+    t = Tester("sch")
+    n1 = t.new_stage("aiv")
+    a = np.random.normal(0, 0.1, [2048, 512]).astype(np.float16)
+    x0 = t.binary("Mul", t.load(a), 0.5)
+
+    n2 = t.new_stage("aic")
+    b = np.random.normal(0, 0.1, [512, 2048]).astype(np.float16)
+    y0 = t.matmul(x0, t.load(b), False, False)
+    t.store_expect(y0, _matmul_expect(a * 0.5, b))
+
+    sch = t.schedule()
+    b1 = sch.block_domain()
+    sch.add_stage(b1, n1)
+    sch.add_stage(b1, n2)
+    sch.normalize()
+
+    a1 = sch.tiling_v(n1, 1, 1)
+    a1_1 = sch.view(a1, 512)
+    a2 = sch.tiling_c(n2, 128, 256, 128, 0, 4)
+    a2_1 = sch.view(a2, 64)
+    sch.split(a1, 128)
+    sch.parallel(a1, b1, 4)
+    sch.parallel(a2, b1, 8)
+    sch.pipeline(a1_1, a2_1)
+    assert(t.run_check())
