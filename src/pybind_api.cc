@@ -39,9 +39,7 @@ const size_t TEST_NUM = 10;
 
 class ProfileMgr {
  public:
-  ProfileMgr() = default;
-  ~ProfileMgr() = default;
-  void ProfStart(const std::string &path) {
+  ProfileMgr(const std::string &path) {
     aclprofInit(path.c_str(), path.length());
     int32_t device_id;
     aclrtGetDevice(&device_id);
@@ -50,15 +48,13 @@ class ProfileMgr {
     uint64_t mask =
       ACL_PROF_ACL_API | ACL_PROF_AICORE_METRICS | ACL_PROF_TASK_TIME | ACL_PROF_TRAINING_TRACE | ACL_PROF_AICPU;
     acl_config_ = aclprofCreateConfig(device_list, device_num, ACL_AICORE_ARITHMETIC_UTILIZATION, nullptr, mask);
-
-    aclprofStart(acl_config_);
   }
-
-  void ProfStop() {
-    aclprofStop(acl_config_);
+  ~ProfileMgr() {
     aclprofDestroyConfig(acl_config_);
     aclprofFinalize();
   }
+  void ProfStart() { aclprofStart(acl_config_); }
+  void ProfStop() { aclprofStop(acl_config_); }
 
  private:
   aclprofConfig *acl_config_;
@@ -883,19 +879,20 @@ py::object KernelPy::Perf() {
 }
 
 py::object KernelPy::Msprof(const std::string &path, int64_t test_num) {
-  ProfileMgr mgr;
+  ProfileMgr mgr(path);
   if (kernel_.GetImpl()->KType() == kEager) {
     runner_->Run(kernel_, workspace_, true);
-    mgr.ProfStart(path);
+    mgr.ProfStart();
     while (test_num--) {
       ResetStoreMemory(stores_);
-      kernel_.EagerMsprofLaunch(nullptr);
+      kernel_.EagerLaunch(nullptr);
     }
   } else {
+    constexpr const char *kTempFusionOp = "DvmOp";
+    kernel_.SetOpName(kTempFusionOp, kTempFusionOp);
     PrepareIO();
     runner_->Run(kernel_, workspace_, true);
-    mgr.ProfStart(path);
-    constexpr const char *kTempFusionOp = "TempFusionOp";
+    mgr.ProfStart();
     RelocTable reloc_table;
     std::vector<void *> inputs_addr;
     std::vector<void *> outputs_addr;
@@ -915,8 +912,7 @@ py::object KernelPy::Msprof(const std::string &path, int64_t test_num) {
     reloc_table.outputs_size = outputs.size();
     while (test_num--) {
       ResetStoreMemory(stores_);
-      ERROR_CHECK(kernel_.MsprofLaunch(kTempFusionOp, kTempFusionOp, reloc_table, inputs_addr.data(),
-                                       outputs_addr.data(), workspace_, nullptr));
+      ERROR_CHECK(kernel_.Launch(reloc_table, inputs_addr.data(), outputs_addr.data(), workspace_, nullptr));
     }
   }
   aclrtSynchronizeStream(nullptr);
