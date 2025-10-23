@@ -470,7 +470,9 @@ void Comm::Init(void *hccl_comm) {
   comm_ = new HcclComm(hccl_comm);
 }
 
-Kernel::Kernel() : kernel_{nullptr}, msprof_helper_{nullptr} { g_system.Init(); }
+Kernel::Kernel() : kernel_{nullptr}, msprof_helper_{nullptr}, op_name_{nullptr}, op_fullname_{nullptr} {
+  g_system.Init();
+}
 
 Kernel::~Kernel() {
   delete kernel_;
@@ -868,13 +870,36 @@ int Kernel::Launch(void *workspace, void *stream) {
   return code.Launch(workspace, stream);
 }
 
-int Kernel::MsprofLaunch(const char *op_name, const char *op_fullname, const RelocTable &reloc_table, void **inputs,
-                         void **outputs, void *workspace, void *stream) {
+void Kernel::SetOpName(const char *op_name, const char *op_fullname) {
+  op_fullname_ = op_fullname;
+  op_name_ = op_name;
+}
+
+int Kernel::Launch(const RelocTable &reloc_table, void **inputs, void **outputs, void *workspace, void *stream) {
+  auto launch = [&]() {
+    auto loads = reinterpret_cast<NDAccess **>(reloc_table.inputs);
+    for (size_t i = 0; i < reloc_table.inputs_size; ++i) {
+      (*loads++)->addr_.Reloc(*inputs++);
+    }
+
+    auto stores = reinterpret_cast<NDAccess **>(reloc_table.outputs);
+    for (size_t i = 0; i < reloc_table.outputs_size; ++i) {
+      (*stores++)->addr_.Reloc(*outputs++);
+    }
+
+    auto &code = kernel_->code_;
+    code.RelocBinds(workspace);
+    return code.Launch(workspace, stream);
+  };
+
+  if (!g_system.enable_profile_) {
+    return launch();
+  }
   if (msprof_helper_ == nullptr) {
     msprof_helper_ = new MsprofHelper();
     auto &info = msprof_helper_->info_;
-    info.op_name = op_name;
-    info.op_fullname = op_fullname;
+    info.op_name = op_name_;
+    info.op_fullname = op_fullname_;
     info.block_dim = kernel_->code_.block_dim_;
     auto loads = reinterpret_cast<NDAccess **>(reloc_table.inputs);
     for (size_t i = 0; i < reloc_table.inputs_size; ++i) {
@@ -888,89 +913,81 @@ int Kernel::MsprofLaunch(const char *op_name, const char *op_fullname, const Rel
   } else if (kernel_->KType() == kDynShape) {
     msprof_helper_->UpdateReportNode(kernel_->code_.block_dim_);
   }
-  std::lock_guard<std::mutex> lock(g_rt_kernel_launch_mutex);
-  ScopedValueGuard<LaunchFunc> guard(g_system.rt_kernel_launch_, [real_rt_launch = g_system.rt_kernel_launch_, this](
-                                                                   const void *stub, auto &&...rest_args) {
-    uint32_t target = reinterpret_cast<const uint8_t *>(stub) - reinterpret_cast<uint8_t *>(&g_system);
-    msprof_helper_->Update(target);
-    auto ret = real_rt_launch(stub, std::forward<decltype(rest_args)>(rest_args)...);
-    msprof_helper_->ReportTask();
-    return ret;
-  });
-  return Launch(reloc_table, inputs, outputs, workspace, stream);
+  {
+    std::lock_guard<std::mutex> lock(g_rt_kernel_launch_mutex);
+    ScopedValueGuard<LaunchFunc> guard(g_system.rt_kernel_launch_, [real_rt_launch = g_system.rt_kernel_launch_, this](
+                                                                     const void *stub, auto &&...rest_args) {
+      uint32_t target = reinterpret_cast<const uint8_t *>(stub) - reinterpret_cast<uint8_t *>(&g_system);
+      msprof_helper_->Update(target);
+      auto ret = real_rt_launch(stub, std::forward<decltype(rest_args)>(rest_args)...);
+      msprof_helper_->ReportTask();
+      return ret;
+    });
+    return launch();
+  }
 }
 
-int Kernel::EagerMsprofLaunch(void *stream) {
+int Kernel::EagerLaunch(void *stream) {
   auto kernel = static_cast<VKernelE *>(kernel_);
-  int kernel_begin, kernel_end;
-  const auto &kernels = kernel->GetKernels(kernel_begin, kernel_end);
-  for (int i = kernel_begin; i < kernel_end; ++i) {
-    MsprofHelper msprof_helper;
-    auto &info = msprof_helper.info_;
-    auto vector_kernel = reinterpret_cast<VectorKernel *>(kernels[i]);
-    info.block_dim = vector_kernel->code_.block_dim_;
-    auto target = vector_kernel->code_.target_;
-    std::ostringstream oss;
-    oss << "Dvm";
-    std::vector<NDObject *> inputs;
-    std::vector<NDObject *> outputs;
-    if (target > Code::kTargetVec) {
-      auto cube_op = VKernelE::GetCubeOp(kernels[i]);
-      if (cube_op) {
-        cube_op->Dump(false, oss);
-        inputs.emplace_back(cube_op->lhs_);
-        inputs.emplace_back(cube_op->rhs_);
-        if (cube_op->bias_) {
-          inputs.emplace_back(cube_op->bias_);
+  if (!g_system.enable_profile_) {
+    kernel->Launch(stream);
+  } else {
+    int kernel_begin, kernel_end;
+    const auto &kernels = kernel->GetKernels(kernel_begin, kernel_end);
+    for (int i = kernel_begin; i < kernel_end; ++i) {
+      MsprofHelper msprof_helper;
+      auto &info = msprof_helper.info_;
+      auto vector_kernel = reinterpret_cast<VectorKernel *>(kernels[i]);
+      info.block_dim = vector_kernel->code_.block_dim_;
+      auto target = vector_kernel->code_.target_;
+      std::ostringstream oss;
+      oss << "Dvm";
+      std::vector<NDObject *> inputs;
+      std::vector<NDObject *> outputs;
+      if (target > Code::kTargetVec) {
+        auto cube_op = VKernelE::GetCubeOp(kernels[i]);
+        if (cube_op) {
+          cube_op->Dump(false, oss);
+          inputs.emplace_back(cube_op->lhs_);
+          inputs.emplace_back(cube_op->rhs_);
+          if (cube_op->bias_) {
+            inputs.emplace_back(cube_op->bias_);
+          }
+          if (cube_op->output_->IsStore()) {
+            outputs.emplace_back(cube_op->output_);
+          }
         }
-        if (cube_op->output_->IsStore()) {
-          outputs.emplace_back(cube_op->output_);
+      }
+      for (auto op : vector_kernel->objects_) {
+        if (op->IsLoad()) {
+          inputs.emplace_back(op);
+        } else if (op->IsStore()) {
+          outputs.emplace_back(op);
+        }
+        if (op->GetObjectType() != kStore && op->GetObjectType() != kLoad) {
+          op->Dump(false, oss);
         }
       }
-    }
-    for (auto op : vector_kernel->objects_) {
-      if (op->IsLoad()) {
-        inputs.emplace_back(op);
-      } else if (op->IsStore()) {
-        outputs.emplace_back(op);
+      for (auto op : inputs) {
+        if (op->flags_ & OBJ_FLAG_EAGER) {
+          info.AppendInput(op);
+        }
       }
-      if (op->GetObjectType() != kStore && op->GetObjectType() != kLoad) {
-        op->Dump(false, oss);
+      for (auto op : outputs) {
+        if (op->flags_ & OBJ_FLAG_EAGER) {
+          info.AppendOutput(op);
+        }
       }
+      auto prof_name = oss.str();
+      info.op_name = prof_name.c_str();
+      info.op_fullname = info.op_name;
+      msprof_helper.InitReportNode();
+      msprof_helper.Update(target);
+      kernel->Launch(i, stream);
+      msprof_helper.ReportTask();
     }
-    for (auto op : inputs) {
-      if (op->flags_ & OBJ_FLAG_EAGER) {
-        info.AppendInput(op);
-      }
-    }
-    for (auto op : outputs) {
-      if (op->flags_ & OBJ_FLAG_EAGER) {
-        info.AppendOutput(op);
-      }
-    }
-    auto prof_name = oss.str();
-    info.op_name = prof_name.c_str();
-    info.op_fullname = info.op_name;
-    msprof_helper.InitReportNode();
-    msprof_helper.Update(target);
-    kernel->Launch(i, stream);
-    msprof_helper.ReportTask();
   }
   return 0;
-}
-
-int Kernel::Launch(const RelocTable &reloc_table, void **inputs, void **outputs, void *workspace, void *stream) {
-  auto loads = reinterpret_cast<NDAccess **>(reloc_table.inputs);
-  for (size_t i = 0; i < reloc_table.inputs_size; ++i) {
-    (*loads++)->addr_.Reloc(*inputs++);
-  }
-  auto stores = reinterpret_cast<NDAccess **>(reloc_table.outputs);
-  for (size_t i = 0; i < reloc_table.outputs_size; ++i) {
-    (*stores++)->addr_.Reloc(*outputs++);
-  }
-  auto &code = kernel_->code_;
-  code.RelocBinds(workspace);
-  return code.Launch(workspace, stream);
 }
 
 void Kernel::EagerReset(WsAllocFunc ws_alloc, void *user_data) {
@@ -987,12 +1004,6 @@ void Kernel::EagerCodeGen(const RelocEntry *reloc_table, size_t reloc_size) {
   }
   auto kernel = static_cast<VKernelE *>(kernel_);
   kernel->VKernelE::CodeGen();
-}
-
-int Kernel::EagerLaunch(void *stream) {
-  auto kernel = static_cast<VKernelE *>(kernel_);
-  kernel->Launch(stream);
-  return 0;
 }
 
 void Kernel::EagerClear() {

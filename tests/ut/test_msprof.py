@@ -5,6 +5,7 @@ import shutil
 from tests.mark_utils import arg_mark
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("mode", ["static", "eager"])
 def test_aiv(mode):
     path_name = "./profile_aiv"
@@ -17,8 +18,10 @@ def test_aiv(mode):
     info = t.run_msprof(path_name)
     shutil.rmtree(path_name)
     assert ("AI_VECTOR" in info)
+    assert ("Dvm" in info)
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("mode", ["mix", "eager"])
 def test_aic(mode):
     path_name = "./profile_aic"
@@ -35,8 +38,10 @@ def test_aic(mode):
     info = t.run_msprof(path_name)
     shutil.rmtree(path_name)
     assert ("AI_CORE" in info)
+    assert ("Dvm" in info)
 
 
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("mode", ["mix", "eager"])
 def test_mix_aic(mode):
     path_name = "./profile_mix_aic"
@@ -56,3 +61,4 @@ def test_mix_aic(mode):
     info = t.run_msprof(path_name)
     shutil.rmtree(path_name)
     assert ("MIX_AIC" in info)
+    assert ("Dvm" in info)

@@ -21,6 +21,9 @@
 #include "system.h"
 #include "code.h"
 #include "tuning.h"
+#include "experiment/msprof/toolchain/prof_api.h"
+#include "experiment/msprof/toolchain/prof_common.h"
+#include "experiment/msprof/toolchain/prof_data_config.h"
 
 // rts_runtime
 #if defined(__cplusplus)
@@ -108,6 +111,35 @@ void DvmException(const char *error_str) {
   throw std::runtime_error(oss.str());
 }
 
+using ProfCommandHandle = int32_t (*)(uint32_t type, VOID_PTR data, uint32_t len);
+int32_t ProfCommandHandler(uint32_t type, VOID_PTR data, uint32_t len) {
+  if (data == nullptr) {
+    return -1;
+  }
+  if (type != PROF_CTRL_SWITCH) {
+    return -1;
+  }
+  if (len < sizeof(MsprofCommandHandle)) {
+    return -1;
+  }
+  MsprofCommandHandle *profilerConfig = static_cast<MsprofCommandHandle *>(data);
+  const uint64_t profSwitch = profilerConfig->profSwitch;
+  const uint32_t profType = profilerConfig->type;
+  if (profType == PROF_COMMANDHANDLE_TYPE_START) {
+    g_system.enable_profile_ = true;
+  }
+  if (profType == PROF_COMMANDHANDLE_TYPE_STOP) {
+    g_system.enable_profile_ = false;
+  }
+  if ((profSwitch & MSPROF_TASK_TIME_L0) != 0) {
+    g_system.profiler_level_ = Level0;
+  }
+  if ((profSwitch & PROF_TASK_TIME_L1) != 0) {
+    g_system.profiler_level_ = Level1;
+  }
+  return 0;
+}
+
 struct SocConfig {
   const char *name;
   SocType type;
@@ -178,6 +210,7 @@ void System::DoInit() {
   auto rt_binary_register = rtDevBinaryRegister;
   auto rt_function_register = rtFunctionRegister;
   rt_kernel_launch_ = ::rtKernelLaunch;
+  rt_get_c2c_addr_ = ::rtGetC2cCtrlAddr;
 #else
   rt_handle_ = dlopen("libruntime.so", RTLD_LAZY | RTLD_LOCAL);
   EXCEPTION_IF(rt_handle_ == nullptr, "Load libruntime.so failed");
@@ -192,6 +225,32 @@ void System::DoInit() {
     reinterpret_cast<rtError_t (*)(const void *, uint32_t, void *, uint32_t, rtSmDesc_t *, rtStream_t)>(
       dlsym(rt_handle_, "rtKernelLaunch"));
   EXCEPTION_IF(!rt_kernel_launch_, "load rt_kernel_launch symbol failed");
+  rt_get_c2c_addr_ = reinterpret_cast<rtError_t (*)(uint64_t *, uint32_t *)>(dlsym(rt_handle_, "rtGetC2cCtrlAddr"));
+  EXCEPTION_IF(!rt_get_c2c_addr_, "load rt_get_c2c_addr_ symbol failed");
+
+  auto prof_handle = dlopen("libprofapi.so", RTLD_LAZY | RTLD_LOCAL);
+  EXCEPTION_IF(prof_handle == nullptr, "Load libprofapi.so failed");
+  msprof_sys_cycle_time_ = reinterpret_cast<uint64_t (*)()>(dlsym(prof_handle, "MsprofSysCycleTime"));
+  EXCEPTION_IF(msprof_sys_cycle_time_ == nullptr, "load msprof_sys_cycle_time symbol failed");
+  msprof_get_hash_id_ =
+    reinterpret_cast<uint64_t (*)(const char *hashInfo, size_t length)>(dlsym(prof_handle, "MsprofGetHashId"));
+  EXCEPTION_IF(msprof_get_hash_id_ == nullptr, "load msprof_get_hash_id symbol failed");
+  msprof_report_api_ =
+    reinterpret_cast<int32_t (*)(uint32_t agingFlag, const MsprofApi *api)>(dlsym(prof_handle, "MsprofReportApi"));
+  EXCEPTION_IF(msprof_report_api_ == nullptr, "load msprof_report_api symbol failed");
+  msprof_report_compact_info_ = reinterpret_cast<int32_t (*)(uint32_t agingFlag, const VOID_PTR data, uint32_t length)>(
+    dlsym(prof_handle, "MsprofReportCompactInfo"));
+  EXCEPTION_IF(msprof_report_compact_info_ == nullptr, "load msprof_report_compact_info symbol failed");
+  msprof_report_additional_info_ =
+    reinterpret_cast<int32_t (*)(uint32_t agingFlag, const VOID_PTR data, uint32_t length)>(
+      dlsym(prof_handle, "MsprofReportAdditionalInfo"));
+  EXCEPTION_IF(msprof_report_additional_info_ == nullptr, "load msprof_report_additional_info symbol failed");
+  auto msprof_register_callback_ = reinterpret_cast<int32_t (*)(uint32_t moduleId, ProfCommandHandle prof_handle)>(
+    dlsym(prof_handle, "MsprofRegisterCallback"));
+  EXCEPTION_IF(msprof_register_callback_ == nullptr, "load msprof_register_callback symbol failed");
+
+  auto ret = msprof_register_callback_(0, ProfCommandHandler);
+  EXCEPTION_IF(ret != MSPROF_ERROR_NONE, "MsprofRegisterCallBack failed.");
 #endif
   rtError_t err;
   void *module = nullptr;
@@ -219,11 +278,6 @@ void System::DoInit() {
   stub_func = reinterpret_cast<uint8_t *>(this) + Code::kTargetMix;
   err = rt_function_register(module, stub_func, "dvm", "dvm", 0);
   EXCEPTION_IF(err != RT_ERROR_NONE, "reg mix function failed");
-#ifdef VK_SIM_MODEL
-  rt_get_c2c_addr_ = ::rtGetC2cCtrlAddr;
-#else
-  rt_get_c2c_addr_ = reinterpret_cast<rtError_t (*)(uint64_t *, uint32_t *)>(dlsym(rt_handle_, "rtGetC2cCtrlAddr"));
-#endif
 }
 
 System::~System() {

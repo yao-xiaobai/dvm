@@ -27,6 +27,8 @@ const int32_t RT_ERROR_NONE = 0;  // success
 typedef void *rtStream_t;
 struct tagRtSmCtrl;
 typedef struct tagRtSmCtrl rtSmDesc_t;
+struct MsprofApi;
+typedef void *VOID_PTR;
 
 namespace dvm {
 #ifdef DEBUG
@@ -95,6 +97,12 @@ enum CubeStoreType {
   kCubeStoreUBOnce,
 };
 
+enum ProfilerLevel {
+  Level0 = 0,
+  Level1,
+  Level2,
+};
+
 using LaunchFunc = std::function<rtError_t(const void *, uint32_t, void *, uint32_t, rtSmDesc_t *, rtStream_t)>;
 
 class CubeTuner;
@@ -132,7 +140,10 @@ class System {
   }
 
   // features config
+
   bool deterministic_{false};
+  bool enable_profile_{false};
+  ProfilerLevel profiler_level_{Level0};
   CubeTuner *online_tuner_{nullptr};
   CubeTuner *lazy_tuner_{nullptr};
 
@@ -149,6 +160,12 @@ class System {
   const uint64_t *g_simd_func_offset_;
   const uint64_t *g_access_func_offset_;
   const uint64_t *g_visit_func_offset_;
+
+  uint64_t (*msprof_sys_cycle_time_)();
+  uint64_t (*msprof_get_hash_id_)(const char *hashInfo, size_t length);
+  int32_t (*msprof_report_api_)(uint32_t agingFlag, const MsprofApi *api);
+  int32_t (*msprof_report_compact_info_)(uint32_t agingFlag, const VOID_PTR data, uint32_t length);
+  int32_t (*msprof_report_additional_info_)(uint32_t agingFlag, const VOID_PTR data, uint32_t length);
 
  private:
   void DoInit();
