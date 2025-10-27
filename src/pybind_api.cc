@@ -130,6 +130,8 @@ std::unordered_map<std::string, int> kernel_type_map = {{"", kStaticShape},
                                                         {"mix", kStaticMix},
                                                         {"dyn_mix", kDynMix},
                                                         {"parallel", kStaticParallel},
+                                                        {"split", kStaticSplit},
+                                                        {"dyn_split", kDynSplit},
                                                         {"eager", kEager},
                                                         {"sch", kSchedule},
                                                         {"stages", PyKernelBuilder::kExtStages},
@@ -169,7 +171,7 @@ class KernelRunner {
   virtual void AllocStore(StoreInfo &store) = 0;
   virtual void *AllocWS(uint64_t size) = 0;
   virtual void Reset() = 0;
-  virtual int Run(Kernel &kernel, void *workspace, bool sync) = 0;
+  virtual int Run(PyKernelBuilder &kernel, void *workspace, bool sync) = 0;
 };
 
 class DevRunner : public KernelRunner {
@@ -208,9 +210,9 @@ class DevRunner : public KernelRunner {
     return ws;
   }
 
-  int Run(Kernel &kernel, void *workspace, bool sync) override {
-    if (kernel.GetImpl()->KType() == kEager) {
-      kernel.EagerLaunch(nullptr);
+  int Run(PyKernelBuilder &kernel, void *workspace, bool sync) override {
+    if (kernel.IsSplit()) {
+      kernel.Launch(nullptr);
     } else {
       ERROR_CHECK(kernel.Launch(workspace, nullptr));
     }
@@ -262,16 +264,16 @@ class DryRunner : public KernelRunner {
     }
     host_mem_.clear();
   }
-  int Run(Kernel &kernel, void *workspace, bool sync) override {
+  int Run(PyKernelBuilder &kernel, void *workspace, bool sync) override {
     DryRun(kernel, workspace, core_id_, false);
     return 0;
   }
 
-  void DryRun(Kernel &kernel, void *workspace, int core_id, bool is_cube) {
+  void DryRun(PyKernelBuilder &kernel, void *workspace, int core_id, bool is_cube) {
     int target = kernel.GetImpl()->code_.target_;
     DryRunEntry(core_id, is_cube || target == Code::kTargetCube, target);
-    if (kernel.GetImpl()->KType() == kEager) {
-      kernel.EagerLaunch(nullptr);
+    if (kernel.IsSplit()) {
+      kernel.Launch(nullptr);
     } else {
       ERROR_CHECK(kernel.Launch(workspace, nullptr));
     }
@@ -311,7 +313,7 @@ class DasRunner : public KernelRunner {
     }
     host_mem_.clear();
   }
-  int Run(Kernel &kernel, void *workspace, bool sync) override {
+  int Run(PyKernelBuilder &kernel, void *workspace, bool sync) override {
     auto &code = kernel.GetImpl()->code_;
     code.RelocBinds(workspace);
     return 0;
@@ -448,10 +450,9 @@ KernelPy::KernelPy(const std::string &ker_type, const std::string &run_type, int
   auto it = kernel_type_map.find(ker_type);
   auto type = it != kernel_type_map.end() ? it->second : kStaticShape;
   runner_ = RunnerManager::Instance().Get(run_type, dev_id);
-  if (type == kEager) {
-    kernel_.EagerReset(WsAllocCallback, runner_);
-  } else {
-    kernel_.Reset(type);
+  kernel_.Reset(type);
+  if (kernel_.IsSplit()) {
+    kernel_.SetWsAlloc(WsAllocCallback, runner_);
   }
 }
 
@@ -786,12 +787,13 @@ void KernelPy::CodeGen(const py::object &pass_names) {
     {"PrintPeakLive", pass::PrintPeakLive},       {"ReorderStore", pass::ReorderStore},
     {"ReorderLoad", pass::ReorderLoad},           {"CompactPeakLiveness", pass::CompactPeakLiveness},
     {"EliminateReshape", pass::EliminateReshape}, {"InsertRemovePad", pass::InsertRemovePad}};
-  if (kernel_.GetImpl()->KType() == kEager) {
+  if (kernel_.IsSplit()) {
     std::vector<RelocEntry> relocs;
     relocs.reserve(loads_.size() + stores_.size());
     for (auto &info : loads_) {
       relocs.emplace_back(info.op, info.dev);
     }
+    kernel_.Infer();
     for (auto &info : stores_) {
       auto op = info.op;
       info.size = ITEM_SIZE[op->type_id_];
@@ -801,7 +803,7 @@ void KernelPy::CodeGen(const py::object &pass_names) {
       runner_->AllocStore(info);
       relocs.emplace_back(op, info.dev);
     }
-    kernel_.EagerCodeGen(relocs.data(), relocs.size());
+    kernel_.CodeGen(relocs.data(), relocs.size());
     return;
   }
   uint64_t workspace_size;
@@ -845,7 +847,7 @@ void KernelPy::InitComm(int rank_id, int rank_size, const std::string &comm_type
 }
 
 void KernelPy::Run() {
-  if (kernel_.GetImpl()->KType() != kEager) {
+  if (!kernel_.IsSplit()) {
     PrepareIO();
   }
   auto ret = runner_->Run(kernel_, workspace_, true);
@@ -863,7 +865,7 @@ void KernelPy::DryRun(int core_idx, bool cube_core) {
 
 py::object KernelPy::Perf() {
   // warm up
-  if (kernel_.GetImpl()->KType() != kEager) {
+  if (!kernel_.IsSplit()) {
     PrepareIO();
   }
   runner_->Run(kernel_, workspace_, true);
@@ -880,12 +882,12 @@ py::object KernelPy::Perf() {
 
 py::object KernelPy::Msprof(const std::string &path, int64_t test_num) {
   ProfileMgr mgr(path);
-  if (kernel_.GetImpl()->KType() == kEager) {
+  if (kernel_.IsSplit()) {
     runner_->Run(kernel_, workspace_, true);
     mgr.ProfStart();
     while (test_num--) {
       ResetStoreMemory(stores_);
-      kernel_.EagerLaunch(nullptr);
+      kernel_.Launch(nullptr);
     }
   } else {
     constexpr const char *kTempFusionOp = "DvmOp";
@@ -926,7 +928,7 @@ void KernelPy::Input(const py::object &load, const py::object &array) {
   auto input = py::array(array);
   py::buffer_info buf = input.request();
   runner_->AllocLoad(buf, info);
-  if (kernel_.GetImpl()->KType() == kDynShape || kernel_.GetImpl()->KType() == kDynMix) {
+  if (kernel_.IsDynShape()) {
     info.shape.resize(buf.ndim);
     for (size_t i = 0; i < static_cast<size_t>(buf.ndim); ++i) {
       info.shape[i] = buf.shape[i];

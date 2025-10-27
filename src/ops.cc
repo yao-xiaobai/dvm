@@ -2234,6 +2234,8 @@ CubeOp::CubeOp(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObjec
 
 void CubeOp::InferCubeConfig() {
   tactics_.enable_pad = false;
+  tactics_.lhs_pad_size = 0;
+  tactics_.rhs_pad_size = 0;
   tactics_.enable_splitk = false;
   tactics_.enable_bias_cast = false;
   auto GetPad = [this](int64_t pad_size, int64_t &pad) {

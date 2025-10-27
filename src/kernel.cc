@@ -1259,7 +1259,7 @@ uint64_t VKernelS::BrokerCodeGen(VKernel **hold_kernel) {
     k->objects_.push_back(op);
   }
   auto ws_size = stage->CodeGen();
-  tracker.Recover();
+  tracker.RecoverClear();
   code_ = std::move(stage->code_);
   *hold_kernel = stage;
   return ws_size;

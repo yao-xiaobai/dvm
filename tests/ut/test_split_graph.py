@@ -1,0 +1,107 @@
+# Copyright 2025 Huawei Technologies Co., Ltd
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ============================================================================
+
+import pytest
+import numpy as np
+from dvm.tester import Tester, ShapeRef
+from tests.mark_utils import arg_mark
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_split_static_vec():
+    t = Tester("split")
+    in_shape, red_dims = [10, 4096], (0,)
+    a = np.random.normal(0, 0.1, in_shape).astype(np.float16)
+    x = t.load(a)
+    x = t.binary("Add", x, 0.1)
+    t.store_expect(x, a + 0.1)
+    x = t.cast(x, "float32")
+    x0 = t.reduce("sum", x, red_dims, True)
+    x = t.cast(x0, "float16")
+    out1 = t.binary("Mul", x, 1.5)
+    b = np.random.normal(0, 0.1, in_shape).astype(np.float32)
+    out2 = t.binary("Add", x0, t.load(b))
+    res_x0 = np.sum((a + 0.1).astype(np.float32), red_dims, keepdims=True)
+    t.store_expect(out2, res_x0 + b)
+    t.store_expect(out1, res_x0.astype(np.float16) * 1.5)
+    assert(t.run_check())
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_split_static_matmul_with_bias():
+    t = Tester("split")
+    x_data = np.random.normal(0, 0.1, [1000, 3333]).astype(np.float16)
+    y_data = np.random.normal(0, 0.1, [3333, 1024]).astype(np.float16)
+    bias_data = np.random.normal(0, 0.1, [1024]).astype(np.float16)
+    x = t.load(x_data)
+    y = t.load(y_data)
+    z = t.load(bias_data)
+    x = t.binary("Mul", x, 0.5)
+    x = t.matmul(x, y, False, False, z)
+    x = t.binary("Add", x, 0.1)
+    res = np.matmul((x_data * 0.5).astype(np.float32), y_data.astype(np.float32)).astype(np.float16) + bias_data + 0.1
+    t.store_expect(x, res)
+    assert (t.run_check())
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_split_dyn_vec():
+    t = Tester("dyn_split")
+    x = t.load([-1], "float16")
+    y = t.load([-1], "float16")
+    z = t.binary("Add", x, y)
+    z = t.cast(z, "float32")
+    ref = ShapeRef()
+    z = t.reduce("sum", z, ref, True)
+    z = t.cast(z, "float16") 
+    z = t.binary("Mul", z, 1.5)
+    out = t.store(z)
+    cases = [[[10, 4096], [10, 4096], (0,)],
+             [[100, 1], [100, 4096], (1,)],
+             [[16, 4, 128], [16, 1, 128], (2,)]]
+    for shape1, shape2, dims in cases:
+        x_data = np.random.normal(0, 0.1, shape1).astype(np.float16)
+        y_data = np.random.normal(0, 0.1, shape2).astype(np.float16)
+        t.input(x, x_data) 
+        t.input(y, y_data) 
+        ref.update(dims)
+        t.run()
+        res = np.sum((x_data + y_data).astype(np.float32), dims, keepdims=True).astype(np.float16) * 1.5
+        assert(t.check(out, res))
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_split_dyn_matmul():
+    t = Tester("dyn_split")
+    x = t.load([-1, -1], "float16")
+    y = t.load([-1, -1], "float16")
+    z = t.load([-1, -1], "float16")
+    a = t.binary("Mul", x, 0.5)
+    c = t.matmul(a, y, False, False)
+    c = t.binary("Add", c, z)
+    out = t.store(c)
+    iterations = [[[256, 128], [128, 256], [256, 256]],
+                  [[444, 3333], [3333, 1111], [1, 1111]],
+                  [[256, 128], [128, 512], [256, 1]]]
+    for x_shape, y_shape, z_shape in iterations:
+        x_data = np.random.normal(0, 0.1, x_shape).astype(np.float16)
+        y_data = np.random.normal(0, 0.1, y_shape).astype(np.float16)
+        z_data = np.random.normal(0, 0.1, z_shape).astype(np.float16)
+        t.input(x, x_data)
+        t.input(y, y_data)
+        t.input(z, z_data)
+        t.run()
+        res = np.matmul((x_data * 0.5).astype(np.float32), y_data.astype(np.float32)).astype(np.float16) + z_data
+        assert (t.check(out, res, 2e-3))

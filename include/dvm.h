@@ -91,6 +91,8 @@ enum KernelType {
   kStaticParallel,
   kStaticMix,
   kDynMix,
+  kStaticSplit,
+  kDynSplit,
   kEager,
   kSchedule,
   kKernelTypelEnd,
@@ -185,6 +187,7 @@ class Kernel {
 
   void Reset(KernelType type);
   void SetOpName(const char *op_name, const char *op_fullname);
+  void SetWsAlloc(WsAllocFunc ws_alloc, void *user_data);
 
   int ParallelNext();
 
@@ -234,14 +237,11 @@ class Kernel {
   Schedule &GetSchedule();
 
   uint64_t CodeGen();
-  // only used for dynamic-shape kernel shape inference
-  void Infer();
-  int Launch(void *workspace, void *stream);
   int Launch(const RelocTable &reloc_table, void **inputs, void **outputs, void *workspace, void *stream);
 
-  void EagerReset(WsAllocFunc ws_alloc, void *user_data);
-  void EagerCodeGen(const RelocEntry *reloc_table, size_t reloc_size);
-  int EagerLaunch(void *stream);
+  void Infer();
+  void CodeGen(const RelocEntry *reloc_table, size_t reloc_size);
+  int Launch(void *stream);
   void EagerClear();
 
   ShapeRef *GetShape(NDObject *op) const;
@@ -257,6 +257,16 @@ class Kernel {
   MsprofHelper *msprof_helper_;
   const char *op_name_;
   const char *op_fullname_;
+
+  /* deprecated */
+ public:
+  int Launch(void *workspace, void *stream);
+  void EagerReset(WsAllocFunc ws_alloc, void *user_data) {
+    Reset(KernelType::kEager);
+    SetWsAlloc(ws_alloc, user_data);
+  }
+  void EagerCodeGen(const RelocEntry *reloc_table, size_t reloc_size) { CodeGen(reloc_table, reloc_size); }
+  int EagerLaunch(void *stream) { return Launch(stream); }
 };
 
 class NDDomain;
