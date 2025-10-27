@@ -489,7 +489,7 @@ void DynMixKernel::Record() {
 }
 
 void DynMixKernel::Release() {
-  tracker_.Recover();
+  tracker_.RecoverClear();
   MixKernel::Release();
 }
 
@@ -1015,7 +1015,7 @@ class EagerArea {
     return true;
   }
 
-  static EagerArea *Assign(VKernelE *k, size_t aid) {
+  static EagerArea *Assign(_SplitKernel *k, size_t aid) {
     EagerArea *area;
     auto &pool = k->areas_;
     if (aid == pool.size()) {
@@ -1040,8 +1040,7 @@ class EagerArea {
 };
 
 static int g_eager_pv_width = -1;
-VKernelE::VKernelE(WsAllocFunc func, void *user_data)
-    : VKernel(KernelType::kEager), ws_alloc_(func), user_data_(user_data) {
+_SplitKernel::_SplitKernel(KernelType type) : VKernel(type) {
   objects_.reserve(128);
   temp_ops_.reserve(64);
   areas_.reserve(16);
@@ -1056,8 +1055,7 @@ VKernelE::VKernelE(WsAllocFunc func, void *user_data)
   }
 }
 
-VKernelE::~VKernelE() {
-  Clear();
+_SplitKernel::~_SplitKernel() {
   for (auto k : kernels_) {
     delete k;
   }
@@ -1066,7 +1064,7 @@ VKernelE::~VKernelE() {
   }
 }
 
-NDObject *VKernelE::Exchange(NDObject *input, int to_aid) {
+NDObject *_SplitKernel::Exchange(NDObject *input, int to_aid) {
   ASSERT(!input->IsLoad());
   NDAccess *store = GetStore(input);
   if (store == nullptr) {
@@ -1087,7 +1085,7 @@ NDObject *VKernelE::Exchange(NDObject *input, int to_aid) {
   return load;
 }
 
-NDObject *VKernelE::SplitPush(EagerArea *area, NDObject *input) {
+NDObject *_SplitKernel::SplitPush(EagerArea *area, NDObject *input) {
   if (auto idx = GetArea(input); idx >= 0) {
     auto a = areas_[idx].second;
     if (a == area) return input;
@@ -1151,7 +1149,7 @@ NDObject *VKernelE::SplitPush(EagerArea *area, NDObject *input) {
   return input;
 }
 
-void VKernelE::Split(NDObject *root) {
+void _SplitKernel::Split(NDObject *root) {
   int kidx = area_used_++;
   EagerArea *area = EagerArea::Assign(this, kidx);
   area->Reset(root);
@@ -1170,7 +1168,7 @@ void VKernelE::Split(NDObject *root) {
   }
 }
 
-void VKernelE::Append(NDObject *obj) {
+void _SplitKernel::Append(NDObject *obj) {
   obj->flags_ |= OBJ_FLAG_EAGER;  // TODO: add eager param for Normalize
   if (obj->IsStore()) {
     obj->Normalize(objects_);
@@ -1211,7 +1209,7 @@ void VKernelE::Append(NDObject *obj) {
   objects_.push_back(obj);
 }
 
-NDObject *VKernelE::AppendCube(CubeOp *mm) {
+NDObject *_SplitKernel::AppendCube(CubeOp *mm) {
   mm->flags_ |= OBJ_FLAG_EAGER;
   mm->NormalizeCube();
   CubeOptimizer opt(mm);
@@ -1283,7 +1281,7 @@ NDObject *VKernelE::AppendCube(CubeOp *mm) {
   return ret;
 }
 
-bool VKernelE::AppendOp(EagerVector *kernel, NDObject *op) {
+bool _SplitKernel::AppendOp(EagerVector *kernel, NDObject *op) {
   constexpr int kSubmitArea = -1;
   constexpr int kPendArea = -2;
   auto pend_check = [this, kernel](NDObject *obj) -> bool {
@@ -1311,7 +1309,10 @@ bool VKernelE::AppendOp(EagerVector *kernel, NDObject *op) {
   return true;
 }
 
-uint64_t VKernelE::CodeGen() {
+void _SplitKernel::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
+  for (auto reloc = relocs; reloc < relocs + reloc_size; ++reloc) {
+    static_cast<NDAccess *>(reloc->io)->addr_.gm = reloc->addr;
+  }
   size_t obj_size = objects_.size();
   int kidx = kernel_used_;
   if (int ksize = static_cast<int>(kernels_.size()); kidx > ksize) {
@@ -1415,10 +1416,9 @@ uint64_t VKernelE::CodeGen() {
   if (extern_code_size) {
     extern_code_ = ws_alloc_(extern_code_size, user_data_);
   }
-  return 0;
 }
 
-CubeOp *VKernelE::GetCubeOp(EagerVector *kernel) { return kernel->mm_; }
+CubeOp *_SplitKernel::GetCubeOp(EagerVector *kernel) { return kernel->mm_; }
 
 class EagerDumpRef : public DumpRefHelper {
  public:
@@ -1426,7 +1426,7 @@ class EagerDumpRef : public DumpRefHelper {
   NDObject *GetInput(NDObject *input) override {
     while (input && idx_map_.count(input) == 0) {
       if (input->IsLoad()) {
-        auto acc = VKernelE::GetStore(input);
+        auto acc = _SplitKernel::GetStore(input);
         if (acc) {
           if (acc->IsLoad()) {
             return acc;
@@ -1441,7 +1441,7 @@ class EagerDumpRef : public DumpRefHelper {
   }
 };
 
-void VKernelE::Dump(std::ostringstream &oss, const std::string &indent) {
+void _SplitKernel::Dump(std::ostringstream &oss, const std::string &indent) {
   if (kernel_used_ == 0) return;
   if (kernel_begin_ < kernel_used_) {
     oss << "vgraph.eager() {" << std::endl;
@@ -1478,7 +1478,7 @@ void VKernelE::Dump(std::ostringstream &oss, const std::string &indent) {
   oss << "}";
 }
 
-std::string &VKernelE::DisAssemble() {
+std::string &_SplitKernel::DisAssemble() {
   std::ostringstream oss;
   for (int i = kernel_begin_; i < kernel_used_; ++i) {
     oss << "// eager " << i << std::endl;
@@ -1489,8 +1489,183 @@ std::string &VKernelE::DisAssemble() {
   return dump_str_;
 }
 
-void VKernelE::TunerLaunch(EagerVector *kernel, void *stream) {
+void _SplitKernel::TunerLaunch(EagerVector *kernel, void *stream) {
   auto tuner = static_cast<LazyCubeTuner *>(g_system.lazy_tuner_);
   tuner->Launch(kernel->mm_, kernel->code_, stream);
+}
+
+VKernelE::~VKernelE() { Clear(); }
+
+_SplitGraph:: ~_SplitGraph() {
+  auto &del_ops = objects_.empty() ? build_ops_ : objects_;
+  for (auto op : del_ops) {
+    delete op;
+  }
+}
+
+void _SplitGraph::Append(NDObject *obj) {
+  if (obj->IsStore() && obj->lhs_ != build_ops_.back()) {
+    build_ops_.push_back(build_ops_.back());
+    for (size_t i = build_ops_.size() - 2; i > 0; --i) {
+      if (build_ops_[i - 1] == obj->lhs_) {
+        build_ops_[i] = obj;
+        break;
+      }
+      build_ops_[i] = build_ops_[i - 1];
+    }
+  } else {
+    build_ops_.push_back(obj);
+  }
+}
+
+void _SplitGraph::Infer() {
+  for (auto op : build_ops_) {
+    if (op->obj_id_ == kCubeOp) {
+      auto mm = static_cast<CubeOp *>(op);
+      // TODO: cube support reuse
+      mm->atomic_add_ = false;
+      mm->batch_fold_ = false;
+      mm->set_real_ = false;
+      AppendCube(mm);
+    } else {
+      _SplitKernel::Append(op);
+    }
+  }
+}
+
+void _SplitGraph::Dump(std::ostringstream &oss, const std::string &indent) {
+  if (!objects_.empty()) {
+    _SplitKernel::Dump(oss, indent);
+    return;
+  }
+  DumpRefHelper helper(oss);
+  oss << indent << "rgraph.split() {" << std::endl;
+  std::string body_indent = indent + "  ";
+  for (auto op : build_ops_) {
+    oss << body_indent;
+    helper.Dump(op);
+    oss << std::endl;
+  }
+  oss << indent << "}";
+}
+
+void SplitGraphD::Append(NDObject *op) {
+  if (op->lhs_) {
+    tracker_.RecordLhs(op);
+    if (op->rhs_) {
+      tracker_.RecordRhs(op);
+      if (op->flags_ & OBJ_FLAG_XHS) {
+        tracker_.RecordXhs(op);
+      } else if (op->obj_id_ == kCubeOp) {
+        tracker_.Record(&static_cast<CubeOp *>(op)->bias_);
+      }
+    }
+  }
+  _SplitGraph::Append(op);
+}
+
+void SplitGraphD::Infer() {
+  Reset();
+  tracker_.Recover();
+  for (auto op : objects_) {
+    if (!(op->flags_ & OBJ_FLAG_EAGER)) {
+      op->~NDObject();
+      NDObject::mem_pool_.Put(op);
+    }
+  }
+  _SplitGraph::Infer();
+}
+
+SplitGraphS::~SplitGraphS() {
+  for (auto r : reloc_addrs_) {
+    delete r;
+  }
+}
+
+void SplitGraphS::Append(NDObject *op) {
+  if (!op->IsSimd()) {
+    // avoid gm == nullptr check of appendop
+    static_cast<NDAccess *>(op)->addr_.gm = op;
+  }
+  _SplitGraph::Append(op);
+}
+
+struct FakeWsManager {
+  FakeWsManager(std::vector<SplitGraphS::WsBuffer> &buffers) : ws_buffers(buffers) {}
+  std::vector<SplitGraphS::WsBuffer> &ws_buffers;
+  uint64_t num{0};
+};
+
+static void *FakeWsAlloc(uint64_t size, void *user_data) {
+  auto mng = reinterpret_cast<FakeWsManager *>(user_data);
+  auto &buf = mng->ws_buffers.emplace_back();
+  buf.size = size;
+  return reinterpret_cast<void *>(++mng->num);
+}
+
+void SplitGraphS::Infer() {
+  if (!objects_.empty()) {
+    return;
+  }
+  FakeWsManager ws_mng(ws_buffers_);
+  auto ws_alloc_bak = ws_alloc_;
+  auto user_data_bak = user_data_;
+  SetWsAlloc(FakeWsAlloc, &ws_mng);
+  _SplitGraph::Infer();
+  _SplitGraph::CodeGenR(nullptr, 0);
+  SetWsAlloc(ws_alloc_bak, user_data_bak);
+  auto add_reloc = [this, &ws_mng](uint64_t fake_gm, RelocAddr &reloc) {
+    if (uint64_t idx = fake_gm - 1; idx < ws_mng.num) {
+      auto &buf = ws_buffers_[idx];
+      if (buf.head == nullptr) {
+        buf.head = &reloc;
+      } else {
+        code_.BindOpFast(reloc, *buf.head);
+      }
+    } else {
+      auto bind_op = reinterpret_cast<NDAccess *>(fake_gm);
+      code_.BindOpFast(reloc, bind_op->addr_);
+    }
+  };
+  for (int i = kernel_begin_; i < kernel_used_; ++i) {
+    if (auto mm = kernels_[i]->mm_) {
+      auto code = reinterpret_cast<vCubeOp *>(kernels_[i]->code_.data_ + Code::HeadSize());
+      static_cast<NDAccess *>(mm->lhs_)->addr_.Update(&code->gm_a);
+      static_cast<NDAccess *>(mm->rhs_)->addr_.Update(&code->gm_b);
+      if (mm->bias_) {
+        static_cast<NDAccess *>(mm->bias_)->addr_.Update(&code->gm_bias);
+      }
+      static_cast<NDAccess *>(mm->output_)->addr_.Update(&code->gm_c);
+      if (code->flags & V_CUBE_FLAG_GROUP_SET) {
+        auto addr = new RelocAddr();
+        addr->Update(&code->gm_pos);
+        add_reloc(code->gm_pos, *addr);
+        reloc_addrs_.push_back(addr);
+      }
+    }
+  }
+  if (ws_mng.num) {
+    for (auto op : objects_) {
+      if (!(op->IsSimd() || (op->flags_ & OBJ_FLAG_EAGER))) {
+        auto acc = static_cast<NDAccess *>(op);
+        add_reloc(acc->addr_.data, acc->addr_);
+      }
+    }
+    ASSERT(std::find_if(ws_buffers_.begin(), ws_buffers_.end(), [](WsBuffer &buf) { return buf.head == nullptr; }) ==
+           ws_buffers_.end());
+  }
+}
+
+void SplitGraphS::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
+  for (size_t i = 0; i < reloc_size; ++i, ++relocs) {
+    static_cast<NDAccess *>(relocs->io)->addr_.Reloc(relocs->addr);
+  }
+  for (auto &buf : ws_buffers_) {
+    buf.head->Reloc(ws_alloc_(buf.size, user_data_));
+  }
+  code_.RelocBinds(0);
+  for (int i = kernel_begin_; i < kernel_used_; ++i) {
+    kernels_[i]->code_.RelocBinds(0);
+  }
 }
 }  // namespace dvm

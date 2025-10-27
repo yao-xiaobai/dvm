@@ -134,15 +134,16 @@ class StagesKernel : public VKernel {
 
 class EagerVector;
 class EagerArea;
-class VKernelE : public VKernel {
+class _SplitKernel : public VKernel {
  public:
-  VKernelE(WsAllocFunc func, void *user_data);
-  ~VKernelE() override;
+  _SplitKernel(KernelType type);
+  ~_SplitKernel() override;
 
   void Append(NDObject *obj) override;
-  uint64_t CodeGen() override;
   void Dump(std::ostringstream &oss, const std::string &indent) override;
   std::string &DisAssemble() override;
+  virtual void CodeGenR(const RelocEntry *relocs, size_t reloc_size);
+
   NDObject *AppendCube(CubeOp *mm);
 
   const std::vector<EagerVector *> &GetKernels(int &begin, int &end) {
@@ -166,15 +167,9 @@ class VKernelE : public VKernel {
     }
   }
 
-  void Clear() {
-    for (auto op : objects_) {
-      op->~NDObject();
-      NDObject::mem_pool_.Put(op);
-    }
-    objects_.clear();
-    area_used_ = 0;
-    kernel_used_ = 0;
-    pv_black_mask_ = 0;
+  void SetWsAlloc(WsAllocFunc ws_alloc, void *user_data) {
+    ws_alloc_ = ws_alloc;
+    user_data_ = user_data;
   }
 
   static NDAccess *GetStore(NDObject *obj) { return reinterpret_cast<NDAccess *>(obj->insn_); }
@@ -190,6 +185,13 @@ class VKernelE : public VKernel {
   static uint64_t GetStoreSize(NDObject *store) { return store->xbuf_; }
   static NDAccess *GetRecentLoad(NDAccess *store) { return reinterpret_cast<NDAccess *>(store->addr_.reloc_); }
   static void SetRecentLoad(NDAccess *store, NDAccess *load) { store->addr_.reloc_ = reinterpret_cast<uint64_t *>(load); }
+
+  void Reset() {
+    objects_.clear();
+    area_used_ = 0;
+    kernel_used_ = 0;
+    pv_black_mask_ = 0;
+  }
 
   void InitObjInfo(NDObject *obj, int area = -1) {
     SetArea(obj, area);
@@ -220,7 +222,7 @@ class VKernelE : public VKernel {
       auto store = GetStore(io);
       if (store->addr_.gm == nullptr) {
         if (auto is =
-              kernel->FindInplaceStore(io, [](NDAccess *op) -> bool { return VKernelE::GetStoreInplace(op) == 0; })) {
+              kernel->FindInplaceStore(io, [](NDAccess *op) -> bool { return _SplitKernel::GetStoreInplace(op) == 0; })) {
           store->addr_.gm = is->addr_.gm;
           SetStoreInplace(is, 1);
         } else {
@@ -260,6 +262,60 @@ class VKernelE : public VKernel {
   WsAllocFunc ws_alloc_;
   void *user_data_;
   friend EagerArea;
+};
+
+class VKernelE : public _SplitKernel {
+ public:
+  VKernelE() : _SplitKernel(KernelType::kEager) {}
+  ~VKernelE() override;
+
+  void Clear() {
+    for (auto op : objects_) {
+      op->~NDObject();
+      NDObject::mem_pool_.Put(op);
+    }
+    Reset();
+  }
+};
+
+class _SplitGraph : public _SplitKernel {
+ public:
+  _SplitGraph(KernelType type) : _SplitKernel(type) {}
+  ~_SplitGraph() override;
+  void Append(NDObject *obj) override;
+  void Dump(std::ostringstream &oss, const std::string &indent) override;
+  virtual void Infer();
+
+ protected:
+  std::vector<NDObject *> build_ops_;
+};
+
+class SplitGraphD : public _SplitGraph {
+ public:
+  SplitGraphD() : _SplitGraph(KernelType::kDynSplit) {}
+  void Append(NDObject *obj) override;
+  void Infer() override;
+
+ protected:
+  GraphTracker tracker_;
+};
+
+class SplitGraphS: public _SplitGraph {
+ public:
+  SplitGraphS() : _SplitGraph(KernelType::kStaticSplit) {}
+  ~SplitGraphS() override;
+  void Append(NDObject *obj) override;
+  void Infer() override;
+  void CodeGenR(const RelocEntry *relocs, size_t reloc_size) override;
+
+  struct WsBuffer {
+    RelocAddr *head{nullptr};
+    uint64_t size;
+  };
+
+ protected:
+  std::vector<WsBuffer> ws_buffers_;
+  std::vector<RelocAddr *> reloc_addrs_;
 };
 }  // namespace dvm
 #endif  // _DVM_X_KERNEL_H_

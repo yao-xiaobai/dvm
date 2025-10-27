@@ -470,6 +470,8 @@ void Comm::Init(void *hccl_comm) {
   comm_ = new HcclComm(hccl_comm);
 }
 
+#define ASSERT_KTYPE_SPLIT(type) ASSERT(type == KernelType::kEager || type == KernelType::kStaticSplit || type == KernelType::kDynSplit)
+
 Kernel::Kernel() : kernel_{nullptr}, msprof_helper_{nullptr}, op_name_{nullptr}, op_fullname_{nullptr} {
   g_system.Init();
 }
@@ -483,20 +485,37 @@ void Kernel::Reset(KernelType type) {
   if (kernel_) {
     delete kernel_;
   }
-  if (type == kStaticShape) {
-    kernel_ = new VKernelS();
-  } else if (type == kDynShape) {
-    kernel_ = new VKernelD();
-  } else if (type == kStaticParallel) {
-    kernel_ = new VKernelP();
-  } else if (type == kStaticMix) {
-    kernel_ = new MixKernel();
-  } else if (type == kDynMix) {
-    kernel_ = new DynMixKernel();
-  } else if (type == kSchedule) {
-    kernel_ = new SchKernel();
-  } else {
-    ASSERT(0);
+  switch (type) {
+    case kStaticShape:
+      kernel_ = new VKernelS();
+      break;
+    case kDynShape:
+      kernel_ = new VKernelD();
+      break;
+    case kStaticParallel:
+      kernel_ = new VKernelP();
+      break;
+    case kStaticMix:
+      kernel_ = new MixKernel();
+      break;
+    case kDynMix:
+      kernel_ = new DynMixKernel();
+      break;
+    case kStaticSplit:
+      kernel_ = new SplitGraphS();
+      break;
+    case kDynSplit:
+      kernel_ = new SplitGraphD();
+      break;
+    case kEager:
+      kernel_ = new VKernelE();
+      break;
+    case kSchedule:
+      kernel_ = new SchKernel();
+      break;
+    default:
+      ASSERT(0);
+      break;
   }
 }
 
@@ -782,8 +801,8 @@ NDObject *Kernel::PadStore(void *addr, NDObject *input, int64_t pad_size) {
 }
 
 void Kernel::SetStoreInplace(NDObject *store) {
-  ASSERT(kernel_->KType() == kEager);
-  VKernelE::SetStoreInplace(store, 1);
+  ASSERT_KTYPE_SPLIT(kernel_->KType());
+  _SplitKernel::SetStoreInplace(store, 1);
 }
 
 NDObject *Kernel::AllReduce(int op_type, NDObject *input, const Comm *comm) {
@@ -857,11 +876,13 @@ uint64_t Kernel::CodeGen() {
 }
 
 void Kernel::Infer() {
-  if (kernel_->KType() != KernelType::kDynShape) {
-    return;
+  auto ktype = kernel_->KType();
+  if (ktype == KernelType::kStaticSplit || ktype == KernelType::kDynSplit) {
+    static_cast<_SplitGraph *>(kernel_)->Infer();
+  } else if (ktype == KernelType::kDynShape) {
+    auto dyn_kernel = static_cast<VKernelD *>(kernel_);
+    dyn_kernel->Normalize(false, false);
   }
-  auto dyn_kernel = static_cast<VKernelD *>(kernel_);
-  dyn_kernel->Normalize(false, false);
 }
 
 int Kernel::Launch(void *workspace, void *stream) {
@@ -927,8 +948,9 @@ int Kernel::Launch(const RelocTable &reloc_table, void **inputs, void **outputs,
   }
 }
 
-int Kernel::EagerLaunch(void *stream) {
-  auto kernel = static_cast<VKernelE *>(kernel_);
+int Kernel::Launch(void *stream) {
+  ASSERT_KTYPE_SPLIT(kernel_->KType());
+  auto kernel = static_cast<_SplitKernel *>(kernel_);
   if (!g_system.enable_profile_) {
     kernel->Launch(stream);
   } else {
@@ -945,7 +967,7 @@ int Kernel::EagerLaunch(void *stream) {
       std::vector<NDObject *> inputs;
       std::vector<NDObject *> outputs;
       if (target > Code::kTargetVec) {
-        auto cube_op = VKernelE::GetCubeOp(kernels[i]);
+        auto cube_op = _SplitKernel::GetCubeOp(kernels[i]);
         if (cube_op) {
           cube_op->Dump(false, oss);
           inputs.emplace_back(cube_op->lhs_);
@@ -990,20 +1012,14 @@ int Kernel::EagerLaunch(void *stream) {
   return 0;
 }
 
-void Kernel::EagerReset(WsAllocFunc ws_alloc, void *user_data) {
-  if (kernel_) {
-    delete kernel_;
-  }
-  kernel_ = new VKernelE(ws_alloc, user_data);
+void Kernel::SetWsAlloc(WsAllocFunc ws_alloc, void *user_data) {
+  ASSERT_KTYPE_SPLIT(kernel_->KType());
+  static_cast<_SplitKernel *>(kernel_)->SetWsAlloc(ws_alloc, user_data);
 }
 
-void Kernel::EagerCodeGen(const RelocEntry *reloc_table, size_t reloc_size) {
-  ASSERT(kernel_->KType() == KernelType::kEager);
-  for (auto reloc = reloc_table; reloc < reloc_table + reloc_size; ++reloc) {
-    static_cast<NDAccess *>(reloc->io)->addr_.gm = reloc->addr;
-  }
-  auto kernel = static_cast<VKernelE *>(kernel_);
-  kernel->VKernelE::CodeGen();
+void Kernel::CodeGen(const RelocEntry *reloc_table, size_t reloc_size) {
+  ASSERT_KTYPE_SPLIT(kernel_->KType());
+  static_cast<_SplitKernel *>(kernel_)->CodeGenR(reloc_table, reloc_size);
 }
 
 void Kernel::EagerClear() {

@@ -1272,22 +1272,26 @@ class GraphTracker {
     auto flex = static_cast<FlexOp *>(op);
     records_.emplace_back(&flex->xhs_, flex->xhs_);
   }
+  void Record(NDObject **op_addr) { records_.emplace_back(op_addr, *op_addr); }
   void Recover() {
+    for (auto it = records_.rbegin(); it != records_.rend(); ++it) {
+      *(it->addr) = it->origin;
+    }
+  }
+  void RecoverClear() {
     if (!records_.empty()) {
-      for (auto it = records_.rbegin(); it != records_.rend(); ++it) {
-        *(it->addr) = it->origin;
-      }
+      Recover();
       records_.clear();
     }
   }
 
  protected:
-  struct Record {
-    Record(NDObject **a, NDObject *o) : addr(a), origin(o) {}
+  struct _Record {
+    _Record(NDObject **a, NDObject *o) : addr(a), origin(o) {}
     NDObject **addr;
     NDObject *origin;
   };
-  std::vector<Record> records_;
+  std::vector<_Record> records_;
 };
 }  // namespace dvm
 #endif  // _DVM_OPS_H_
