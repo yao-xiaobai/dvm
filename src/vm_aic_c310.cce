@@ -621,17 +621,23 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx
         set_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID5);
       }
     } else {
-      __ca__ T *__restrict__ l0a = (__ca__ T *)get_imm(0);
-      __cb__ T *__restrict__ l0b = (__cb__ T *)get_imm(0);
+      __ca__ T *__restrict__ l0a = l0a_base;
+      __cb__ T *__restrict__ l0b = l0b_base;
       if (!visit.HasLast()) {
         auto event_id = mat.flags & V_PINGPONG_FLAG_EVENT ? EVENT_ID0 : EVENT_ID1;
         wait_flag(PIPE_MTE1, PIPE_MTE2, event_id);
         create_cbuf_matrix(l1a, (L1_PINGPONG_BUFFER_LEN >> 5) << 16 | 1, T(0));
-    
-        wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
         set_flag(PIPE_MTE2, PIPE_MTE1, event_id);
+
+        wait_flag(PIPE_MTE1, PIPE_MTE2, event_id + 2);
+        create_cbuf_matrix(l1b, (L1_PINGPONG_BUFFER_LEN >> 5) << 16 | 1, T(0));
+        set_flag(PIPE_MTE2, PIPE_MTE1, event_id + 2);
+
+        wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
         mat.LoadL0A(l0a, l1a, 1, 0, BLOCK_SIZE, BLOCK_SIZE, m_actual);
         set_flag(PIPE_MTE1, PIPE_MTE2, event_id);
+        mat.LoadL0B(lba, l1b, 1, 0, BLOCK_SIZE, BLOCK_SIZE, n_actual);
+        set_flag(PIPE_MTE1, PIPE_MTE2, event_id + 2);
 
         set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
         wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
