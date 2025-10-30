@@ -697,8 +697,8 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx
       __cb__ T *__restrict__ l0b = l0b_base;
       if (!visit.HasLast()) {
         wait_flag(PIPE_M, PIPE_MTE1, EVENT_ID0);
-        create_ca_matrix(l0a, (L0_PINGPONG_BUFFER_LEN >> 9) << 16 | 1, T(0));
-        create_cb_matrix(l0b, (L0_PINGPONG_BUFFER_LEN >> 9) << 16 | 1, T(0));
+        create_ca_matrix(l0a, (L0_PINGPONG_BUFFER_SIZE >> 9) << 16 | 1, T(0));
+        create_cb_matrix(l0b, (L0_PINGPONG_BUFFER_SIZE >> 9) << 16 | 1, T(0));
         set_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
         wait_flag(PIPE_MTE1, PIPE_M, EVENT_ID0);
       }
