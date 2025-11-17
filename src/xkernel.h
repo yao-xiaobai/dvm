@@ -295,6 +295,7 @@ class SplitGraphD : public _SplitGraph {
   SplitGraphD() : _SplitGraph(KernelType::kDynSplit) {}
   void Append(NDObject *obj) override;
   void Infer() override;
+  void CodeGenR(const RelocEntry *relocs, size_t reloc_size) override;
 
  protected:
   GraphTracker tracker_;

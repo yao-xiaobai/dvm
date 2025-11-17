@@ -1576,6 +1576,14 @@ void SplitGraphD::Infer() {
   _SplitGraph::Infer();
 }
 
+void SplitGraphD::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
+  _SplitGraph::CodeGenR(relocs, reloc_size);
+  code_.RelocBinds(0);
+  for (int i = kernel_begin_; i < kernel_used_; ++i) {
+    kernels_[i]->code_.RelocBinds(0);
+  }
+}
+
 SplitGraphS::~SplitGraphS() {
   for (auto r : reloc_addrs_) {
     delete r;

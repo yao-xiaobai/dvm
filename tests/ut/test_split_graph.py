@@ -105,3 +105,16 @@ def test_split_dyn_matmul():
         t.run()
         res = np.matmul((x_data * 0.5).astype(np.float32), y_data.astype(np.float32)).astype(np.float16) + z_data
         assert (t.check(out, res, 2e-3))
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_split_dyn_atomic_reloc():
+    t = Tester("dyn_split")
+    x = t.load([-1, -1], "float32")
+    y = t.reduce("sum", x, [0], True)
+    out = t.store(y)
+    cases = [[4, 4096], [4, 512]]
+    for shape in cases:
+        x_data = np.random.normal(0, 0.1, shape).astype(np.float32)
+        t.input(x, x_data)
+        t.run()
+        assert(t.check(out, np.sum(x_data, (0,), keepdims=True)))
