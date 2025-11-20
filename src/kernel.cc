@@ -381,18 +381,39 @@ class CodeGenHelper {
 };
 
 void VectorKernel::BuildDomain() {
-  auto select_dom = [this](NDObject *cand) -> bool {
+  uint32_t one_bits = 0;
+  auto select_dom = [this, &one_bits](NDObject *cand) -> bool {
     auto &dom_nd = dom_->nd_;
     auto &cand_nd = cand->nd_;
     if (cand_nd.size() != dom_nd.size()) {
       return cand_nd.size() > dom_nd.size();
     }
-    for (size_t i = 0; i < dom_nd.size(); ++i) {
-      if (cand_nd[i] > dom_nd[i]) return true;
+    uint32_t bits = one_bits;
+    while (bits) {
+      size_t idx = 31 - __builtin_clz(bits);
+      bits &= ~(1u << idx);
+      if (cand_nd[idx] == 1) continue;
+      uint32_t unmask = 1u << idx;
+      for (size_t n_idx = 0; n_idx < idx; ++n_idx) {
+        if (cand_nd[n_idx] == 1) {
+          if ((one_bits & (1u << n_idx)) == 0) {
+            return false;
+          }
+        } else {
+          unmask |= 1u << n_idx;
+        }
+      }
+      one_bits &= ~unmask;
+      return true;
     }
     return false;
   };
   dom_ = *objects_.rbegin();
+  for (size_t i = 0; i < dom_->nd_.size(); ++i) {
+    if (dom_->nd_[i] == 1) {
+      one_bits |= 1u << i;
+    }
+  }
   for (auto it = objects_.rbegin(); it != objects_.rend(); ++it) {
     auto op = *it;
     if (op->MetaFlags() & (ObjectMeta::kLhsDom | ObjectMeta::kDom)) {

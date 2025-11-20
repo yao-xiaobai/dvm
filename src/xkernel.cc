@@ -880,6 +880,10 @@ class EagerVector : public VectorKernel {
       TryBatchFold(mm, mm->nd_.size(), objects_);
     }
     vCubeOp *cube_code = reinterpret_cast<vCubeOp *>(code_.data_ + code_.HeadSize());
+    if (unlikely(!mm->m_align_ || !mm->n_align_ || !mm->k_align_)) {
+      code_.UpdateIdle();
+      return cube_code;
+    }
     mm->CodeGen(cube_code, g_system.lazy_tuner_);
     BuildDomain();
     ShardParam shard;
@@ -917,20 +921,28 @@ class EagerVector : public VectorKernel {
     }
     PrepareTiling();
     auto GetWorkLoad = [](EagerVector *k) -> uint64_t { return k->tile_size_ * k->objects_.size(); };
-    uint64_t code_reserve = 0;
     uint64_t prim_load = GetWorkLoad(this);
     uint64_t total_load = prim_load;
     uint64_t other_loads[EagerVector::kMaxPvNum];
+    uint64_t code_reserve = ReserveCodeSize();
+    uint64_t child_num = prim_load ? 1 : 0;
     for (int i = 0; i < other_num; ++i) {
       auto k = others[i];
       k->BuildDomain();
       k->PrepareTiling();
       other_loads[i] = GetWorkLoad(k);
-      total_load += other_loads[i];
-      code_reserve += k->ReserveCodeSize();
+      if (other_loads[i]) {
+        total_load += other_loads[i];
+        code_reserve += k->ReserveCodeSize();
+        child_num++;
+      }
+    }
+    if (unlikely(child_num == 0)) {
+      code_.UpdateIdle();
+      return 0;
     }
     PCodeEncoder encoder;
-    encoder.Reset(&code_, Code::kTargetVec, other_num + 1, code_reserve);
+    encoder.Reset(&code_, Code::kTargetVec, child_num, code_reserve);
     uint64_t block_begin = 0;
     auto GenChild = [this, &encoder, &block_begin, &core_total, &total_load](uint64_t workload, EagerVector *k) {
       uint64_t core_limit = std::max((core_total - block_begin) * workload / total_load, 1ul);
@@ -943,11 +955,15 @@ class EagerVector : public VectorKernel {
       encoder.AssignAiv(block_begin, block_dim, prog);
       block_begin += block_dim;
     };
-    GenChild(prim_load, this);
+    if (prim_load) {
+      GenChild(prim_load, this);
+    }
     for (int i = 0; i < other_num; ++i) {
-      auto k = others[i];
-      GenChild(other_loads[i], k);
-      code_.Combine(k->code_, 0);
+      if (other_loads[i]) {
+        auto k = others[i];
+        GenChild(other_loads[i], k);
+        code_.Combine(k->code_, 0);
+      }
     }
     encoder.Submit(block_begin);
     return 0;
