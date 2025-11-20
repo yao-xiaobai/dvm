@@ -470,7 +470,8 @@ void Comm::Init(void *hccl_comm) {
   comm_ = new HcclComm(hccl_comm);
 }
 
-#define ASSERT_KTYPE_SPLIT(type) ASSERT(type == KernelType::kEager || type == KernelType::kStaticSplit || type == KernelType::kDynSplit)
+#define ASSERT_KTYPE_SPLIT(type) \
+  ASSERT(type == KernelType::kEager || type == KernelType::kStaticSplit || type == KernelType::kDynSplit)
 
 Kernel::Kernel() : kernel_{nullptr}, msprof_helper_{nullptr}, op_name_{nullptr}, op_fullname_{nullptr} {
   g_system.Init();
@@ -637,6 +638,9 @@ NDObject *Kernel::Binary(int op_type, NDObject *lhs, NDObject *rhs) {
 
 template <typename T>
 NDObject *Kernel::Binary(int op_type, T val, NDObject *rhs) {
+  if (rhs->type_id_ == kBool) {
+    return Cast(Binary(op_type, val, Cast(rhs, kFloat16)), kBool);
+  }
   NDObject *obj = GetBinaryS<T, false>(this, op_type, val, rhs);
   if (obj == nullptr) {
     NDObject *broadcast =
@@ -649,6 +653,9 @@ NDObject *Kernel::Binary(int op_type, T val, NDObject *rhs) {
 
 template <typename T>
 NDObject *Kernel::Binary(int op_type, NDObject *lhs, T val) {
+  if (lhs->type_id_ == kBool) {
+    return Cast(Binary(op_type, Cast(lhs, kFloat16), val), kBool);
+  }
   NDObject *obj = GetBinaryS<T, true>(this, op_type, val, lhs);
   if (obj == nullptr) {
     NDObject *broadcast =
