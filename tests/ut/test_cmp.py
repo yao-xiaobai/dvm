@@ -22,7 +22,7 @@ from tests.mark_utils import arg_mark
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("shape", [(32, 32), (1024, 32), (1024, 2000)])
-@pytest.mark.parametrize('type', [np.int32, np.float32, np.float16])
+@pytest.mark.parametrize('type', [np.int32, np.float32, np.float16, np.bool_])
 @pytest.mark.parametrize('op, func', [("Equal", np.equal), ("Less", np.less), ("Greater", np.greater),
                                       ("GreaterEqual", np.greater_equal), ("LessEqual", np.less_equal),
                                       ("NotEqual", np.not_equal)])
@@ -30,7 +30,7 @@ def test_cmp(shape, type, op, func):
     t = Tester()
     a = np.random.randint(1024, size=shape).astype(type)
     b = np.random.randint(1024, size=shape).astype(type)
-    if type != np.int32:
+    if type != np.int32 and type != np.bool_:
         a[0] = np.nan
         b[0] = np.nan
     x = t.load(a)
@@ -44,14 +44,14 @@ def test_cmp(shape, type, op, func):
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-@pytest.mark.parametrize('type', [np.int32, np.float32, np.float16])
+@pytest.mark.parametrize('type', [np.int32, np.float32, np.float16, np.bool_])
 @pytest.mark.parametrize('op, func', [("Equal", np.equal), ("Less", np.less), ("Greater", np.greater),
                                       ("GreaterEqual", np.greater_equal), ("LessEqual", np.less_equal),
                                       ("NotEqual", np.not_equal)])
 def test_cmp_s_r(type, op, func):
     t = Tester()
     a = np.random.randint(1024, size=(1024, 32)).astype(type)
-    if type != np.int32:
+    if type != np.int32 and type != np.bool_:
         a[0] = np.nan
     b = 30
     x = t.load(a)
