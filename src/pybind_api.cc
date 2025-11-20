@@ -184,12 +184,14 @@ class DevRunner : public KernelRunner {
 
   void AllocLoad(const py::buffer_info &buf, LoadInfo &load) override {
     size_t size = buf.itemsize * buf.size;
+    if (size == 0) return;
     ERROR_CHECK(aclrtMalloc(&load.dev, size, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
     ERROR_CHECK(aclrtMemcpy(load.dev, size, buf.ptr, size, ACL_MEMCPY_HOST_TO_DEVICE));
     dev_mem_.push_back(load.dev);
   }
 
   void AllocStore(StoreInfo &store) override {
+    if (store.size == 0) return;
     store.host = std::malloc(store.size);
     const uint64_t reserve_mem = 512;
     ERROR_CHECK(aclrtMalloc(&store.dev, store.size + reserve_mem, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
@@ -955,7 +957,9 @@ py::object KernelPy::Output(const py::object &store) {
     }
     strides.push_back(stride);
   }
-  ERROR_CHECK(aclrtMemcpy(info.host, size, info.dev, size, ACL_MEMCPY_DEVICE_TO_HOST));
+  if (size > 0) {
+    ERROR_CHECK(aclrtMemcpy(info.host, size, info.dev, size, ACL_MEMCPY_DEVICE_TO_HOST));
+  }
   py::buffer_info buf(info.host, itemsize, GetBufferFormat(op->type_id_), ndim, shape, strides);
   return py::array(py::dtype(buf), buf.shape, buf.strides, buf.ptr, store);
 }

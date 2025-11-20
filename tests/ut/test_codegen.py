@@ -87,3 +87,14 @@ def test_inplace_anti_dep():
     t.store(x6)
     t.codegen()
     assert (t.das().count("bar") == 3)
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_zero_shape():
+    t = Tester()
+    a = np.full([10, 0, 2], 0.1, np.float32)
+    x = t.load(a)
+    y = t.binary("Mul", x, 0.1)
+    out = t.store(y)
+    t.run()
+    assert(out.shape() == (10, 0, 2))
