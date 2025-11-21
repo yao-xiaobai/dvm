@@ -283,6 +283,52 @@ float GetRedInitScalar(int red_op) {
   }
   return 0;
 }
+
+template <int AFFINE>
+void BroadReduceFoldProp(const DimArray &dim_in, const DimArray &dim_out, PropRange &range) {
+  const DimArray &small_dim = AFFINE == PropRange::BROADCAST ? dim_in : dim_out;
+  int state = 0;  // -1 - broadcast/reduce; 1 - elemwise, 0 - undetermined
+  int new_depth = 0;
+  for (int i = range.base; i > range.base - range.depth; --i) {
+    if ((state == -1 && small_dim[i] != 1) || (state == 1 && dim_in[i] != dim_out[i])) {
+      break;
+    }
+    if (state == 0) {
+      if (small_dim[i] != 1)
+        state = 1;
+      else if (dim_in[i] != dim_out[i])
+        state = -1;
+    }
+    new_depth++;
+  }
+  if (state == -1 && range.affine < AFFINE) {
+    range.affine = AFFINE;
+  }
+  range.depth = new_depth;
+}
+
+template <int AFFINE>
+void BroadReduceAlignProp(const DimArray &dim_in, const DimArray &dim_out, PropRange &range) {
+  const DimArray &small_dim = AFFINE == PropRange::BROADCAST ? dim_in : dim_out;
+  int state = 0;  // -1 - broadcast/reduce; 1 - elemwise, 0 - undetermined
+  int new_depth = 0;
+  for (int i = 0; i < range.depth; ++i) {
+    if ((state == -1 && small_dim[i] != 1) || (state == 1 && dim_in[i] != dim_out[i])) {
+      break;
+    }
+    if (state == 0) {
+      if (small_dim[i] != 1)
+        state = 1;
+      else if (dim_in[i] != dim_out[i])
+        state = -1;
+    }
+    new_depth++;
+  }
+  if (state == -1 && range.affine < AFFINE) {
+    range.affine = AFFINE;
+  }
+  range.depth = new_depth;
+}
 }  // namespace
 
 std::ostream &operator<<(std::ostream &oss, const ShapeRef &shape) {
@@ -456,9 +502,9 @@ int64_t NDObject::Size() {
 void NDObject::Tile(const TileParam &tp) {
   if (auto ndd = Ndd(); ndd != nullptr) {
     auto &dims = ndd->dims;
-    bool pointwise = dims[tp.start] > 1;
+    bool pointwise = dims[tp.start] != 1;
     for (int i = tp.start + 1; i <= tp.end; ++i) {
-      pointwise = pointwise || dims[i] > 1;
+      pointwise = pointwise || dims[i] != 1;
       dims[i] = 1;
     }
     if (pointwise) {  // broadcast source or reduce des: all 1, donot need to tile
@@ -673,10 +719,10 @@ void NDViewLoad::Normalize(std::vector<NDObject *> &run_ops) {
 void NDViewLoad::Tile(const TileParam &tp) {
   if (tp.num > 1) {
     tile_[tp.start] = tp.num;
-    bool pointwise = ndd_.dims[tp.start] > 1;
+    bool pointwise = ndd_.dims[tp.start] != 1;
     for (int i = tp.start + 1; i < tail_dim_; ++i) {
       tile_[i] = 0;
-      pointwise = pointwise || ndd_.dims[i] > 1;
+      pointwise = pointwise || ndd_.dims[i] != 1;
     }
     if (!pointwise) {
       src_stride_[tp.start] = 0;
@@ -1508,60 +1554,13 @@ void SelectOp::Dump(bool verbose, std::ostringstream &oss) { oss << "Select"; }
 void _BroadcastOp::FoldProp(NDObject *op, PropRange &range) {
   auto &lhs_nd = op->lhs_->nd_;
   auto &ndd = static_cast<_BroadcastOp *>(op)->ndd_;
-  int state = 0;  // -1 - broadcast; 1 - elemwise, 0 - undetermined
-  int new_depth = 0;
-  int base = range.base;
-  if (int lhs_size = lhs_nd.size(); unlikely(base >= lhs_size)) {
-    int nd_size = ndd.size();
-    for (int i = base >= nd_size ? nd_size - 1 : base; i >= lhs_size; --i) {
-      if (ndd[i] > 1) {
-        state = -1;
-        break;
-      }
-    }
-    new_depth = base - lhs_size + 1;
-    if (range.depth <= new_depth) return;
-    base = lhs_size - 1;
-  }
-  for (int i = base; i > base - range.depth; --i) {
-    if ((state == -1 && lhs_nd[i] > 1) || (state == 1 && lhs_nd[i] != ndd[i])) {
-      break;
-    }
-    if (state == 0) {
-      if (lhs_nd[i] > 1)
-        state = 1;
-      else if (lhs_nd[i] != ndd[i])
-        state = -1;
-    }
-    new_depth++;
-  }
-  if (state == -1 && range.affine < PropRange::BROADCAST) {
-    range.affine = PropRange::BROADCAST;
-  }
-  range.depth = new_depth;
+  BroadReduceFoldProp<PropRange::BROADCAST>(lhs_nd.data->dims, ndd.dims, range);
 }
 
 void _BroadcastOp::AlignProp(NDObject *op, PropRange &range) {
   auto &lhs_nd = op->lhs_->nd_;
   auto &ndd = static_cast<_BroadcastOp *>(op)->ndd_;
-  int state = 0;  // -1 - broadcast; 1 - elemwise, 0 - undetermined
-  int new_depth = 0;
-  for (int i = 0; i < range.depth; ++i) {
-    if ((state == -1 && lhs_nd[i] > 1) || (state == 1 && lhs_nd[i] != ndd[i])) {
-      break;
-    }
-    if (state == 0) {
-      if (lhs_nd[i] > 1)
-        state = 1;
-      else if (lhs_nd[i] != ndd[i])
-        state = -1;
-    }
-    new_depth++;
-  }
-  if (state == -1 && range.affine < PropRange::BROADCAST) {
-    range.affine = PropRange::BROADCAST;
-  }
-  range.depth = new_depth;
+  BroadReduceAlignProp<PropRange::BROADCAST>(lhs_nd.data->dims, ndd.dims, range);
 }
 
 uint64_t _BroadcastOp::Emit(VectorKernel &k) {
@@ -1688,53 +1687,13 @@ void BroadcastScalarOp::Dump(bool verbose, std::ostringstream &oss) {
 void _ReduceOp::FoldProp(NDObject *op, PropRange &range) {
   auto &lhs_nd = op->lhs_->nd_;
   auto &ndd = static_cast<_ReduceOp *>(op)->ndd_;
-  int state = 0;  // -1 - reduce ; 1 - elemwise, 0 - undetemite
-  int new_depth = 0;
-  int base = range.base;
-  if (int nd_size = ndd.size(); unlikely(base >= nd_size)) {
-    new_depth = base - nd_size + 1;
-    if (range.depth <= new_depth) return;
-    base = nd_size - 1;
-  }
-  for (int i = base; i > base - range.depth; --i) {
-    if ((state == -1 && ndd[i] > 1) || (state == 1 && lhs_nd[i] != ndd[i])) {
-      break;
-    }
-    if (state == 0) {
-      if (ndd[i] > 1)
-        state = 1;
-      else if (lhs_nd[i] != ndd[i])
-        state = -1;
-    }
-    new_depth++;
-  }
-  if (state == -1 && range.affine < PropRange::REDUCE) {
-    range.affine = PropRange::REDUCE;
-  }
-  range.depth = new_depth;
+  BroadReduceFoldProp<PropRange::REDUCE>(lhs_nd.data->dims, ndd.dims, range);
 }
 
 void _ReduceOp::AlignProp(NDObject *op, PropRange &range) {
   auto &lhs_nd = op->lhs_->nd_;
   auto &ndd = static_cast<_ReduceOp *>(op)->ndd_;
-  int state = 0;  // -1 - reduce; 1 - elemwise, 0 - undetemite
-  int new_depth = 0;
-  for (int i = 0; i < range.depth; ++i) {
-    if ((state == -1 && ndd[i] > 1) || (state == 1 && lhs_nd[i] != ndd[i])) {
-      break;
-    }
-    if (state == 0) {
-      if (ndd[i] > 1)
-        state = 1;
-      else if (lhs_nd[i] != ndd[i])
-        state = -1;
-    }
-    new_depth++;
-  }
-  if (state == -1 && range.affine < PropRange::REDUCE) {
-    range.affine = PropRange::REDUCE;
-  }
-  range.depth = new_depth;
+  BroadReduceAlignProp<PropRange::REDUCE>(lhs_nd.data->dims, ndd.dims, range);
   range.simd_dim = 1;
 }
 
@@ -2763,24 +2722,7 @@ void ReduceScatterOp::FoldProp(NDObject *op, PropRange &range) {
   }
   auto &lhs_nd = self->lhs_->nd_;
   auto &ndd = self->ndd_;
-  int state = 0;  // -1 - reduce ; 1 - elemwise, 0 - undetemite
-  int new_depth = 0;
-  for (int i = range.base; i != range.base - range.depth; --i) {
-    if ((state == -1 && ndd[i] > 1) || (state == 1 && lhs_nd[i] != ndd[i])) {
-      break;
-    }
-    if (state == 0) {
-      if (ndd[i] > 1)
-        state = 1;
-      else if (lhs_nd[i] != ndd[i])
-        state = -1;
-    }
-    new_depth++;
-  }
-  if (state == -1 && range.affine < PropRange::REDUCE) {
-    range.affine = PropRange::REDUCE;
-  }
-  range.depth = new_depth;
+  BroadReduceFoldProp<PropRange::REDUCE>(lhs_nd.data->dims, ndd.dims, range);
 }
 
 void ReduceScatterOp::AlignProp(NDObject *op, PropRange &range) {
@@ -2790,24 +2732,7 @@ void ReduceScatterOp::AlignProp(NDObject *op, PropRange &range) {
   }
   auto &lhs_nd = self->lhs_->nd_;
   auto &ndd = self->ndd_;
-  int state = 0;  // -1 - reduce; 1 - elemwise, 0 - undetemite
-  int new_depth = 0;
-  for (int i = 0; i < range.depth; ++i) {
-    if ((state == -1 && ndd[i] > 1) || (state == 1 && lhs_nd[i] != ndd[i])) {
-      break;
-    }
-    if (state == 0) {
-      if (ndd[i] > 1)
-        state = 1;
-      else if (lhs_nd[i] != ndd[i])
-        state = -1;
-    }
-    new_depth++;
-  }
-  if (state == -1 && range.affine < PropRange::REDUCE) {
-    range.affine = PropRange::REDUCE;
-  }
-  range.depth = new_depth;
+  BroadReduceAlignProp<PropRange::REDUCE>(lhs_nd.data->dims, ndd.dims, range);
 }
 
 void ReduceScatterOp::Dump(bool verbose, std::ostringstream &oss) { oss << "ReduceScatter"; }
@@ -3632,47 +3557,13 @@ void AllGatherOp::Tile(const TileParam &tp) {
 void AllGatherOp::FoldProp(NDObject *op, PropRange &range) {
   auto &lhs_nd = op->lhs_->nd_;
   auto &ndd = static_cast<AllGatherOp *>(op)->ndd_;
-  int state = 0;  // -1 - broadcast; 1 - elemwise, 0 - undetermined
-  int new_depth = 0;
-  for (int i = range.base; i != range.base - range.depth; --i) {
-    if ((state == -1 && lhs_nd[i] > 1) || (state == 1 && lhs_nd[i] != ndd[i])) {
-      break;
-    }
-    if (state == 0) {
-      if (lhs_nd[i] > 1)
-        state = 1;
-      else if (lhs_nd[i] != ndd[i])
-        state = -1;
-    }
-    new_depth++;
-  }
-  if (state == -1 && range.affine < PropRange::BROADCAST) {
-    range.affine = PropRange::BROADCAST;
-  }
-  range.depth = new_depth;
+  BroadReduceFoldProp<PropRange::BROADCAST>(lhs_nd.data->dims, ndd.dims, range);
 }
 
 void AllGatherOp::AlignProp(NDObject *op, PropRange &range) {
   auto &lhs_nd = op->lhs_->nd_;
   auto &ndd = static_cast<AllGatherOp *>(op)->ndd_;
-  int state = 0;  // -1 - broadcast; 1 - elemwise, 0 - undetermined
-  int new_depth = 0;
-  for (int i = 0; i < range.depth; ++i) {
-    if ((state == -1 && lhs_nd[i] > 1) || (state == 1 && lhs_nd[i] != ndd[i])) {
-      break;
-    }
-    if (state == 0) {
-      if (lhs_nd[i] > 1)
-        state = 1;
-      else if (lhs_nd[i] != ndd[i])
-        state = -1;
-    }
-    new_depth++;
-  }
-  if (state == -1 && range.affine < PropRange::BROADCAST) {
-    range.affine = PropRange::BROADCAST;
-  }
-  range.depth = new_depth;
+  BroadReduceAlignProp<PropRange::BROADCAST>(lhs_nd.data->dims, ndd.dims, range);
 }
 
 uint64_t AllGatherOp::Emit(VectorKernel &k) {
