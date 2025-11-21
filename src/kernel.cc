@@ -391,9 +391,9 @@ void VectorKernel::BuildDomain() {
     uint32_t bits = one_bits;
     while (bits) {
       size_t idx = 31 - __builtin_clz(bits);
-      bits &= ~(1u << idx);
-      if (cand_nd[idx] == 1) continue;
       uint32_t unmask = 1u << idx;
+      bits &= ~unmask;
+      if (cand_nd[idx] == 1) continue;
       for (size_t n_idx = 0; n_idx < idx; ++n_idx) {
         if (cand_nd[n_idx] == 1) {
           if ((one_bits & (1u << n_idx)) == 0) {
@@ -1137,7 +1137,7 @@ class DomainUnifier {
           int update_size = static_cast<int>(update.size());
           bool strict_elemwise = false;
           for (int i = range_begin; i < dim_end; ++i) {
-            if (dims[i] > 1) {
+            if (dims[i] != 1) {
               strict_elemwise = true;
               break;
             }

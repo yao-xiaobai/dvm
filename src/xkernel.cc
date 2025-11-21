@@ -865,6 +865,10 @@ class EagerVector : public VectorKernel {
     size_t size = code_.HeadSize() + sizeof(vCubeOp);
     code_.Alloc(size);
     vCubeOp *body = reinterpret_cast<vCubeOp *>(code_.data_ + code_.HeadSize());
+    if (unlikely(!mm->m_align_ || !mm->n_align_ || !mm->k_align_)) {
+      code_.UpdateIdle();
+      return;
+    }
     mm->CodeGen(body, g_system.lazy_tuner_);
     code_.block_dim_ = mm->block_dim_;
     code_.data_size_ = size;
