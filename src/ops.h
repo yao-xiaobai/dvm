@@ -1107,6 +1107,7 @@ class CubeOp : public NDObject {
   uint32_t batch_c0_{0};
   uint32_t batch_c1_{0};
   NDSpaceData ndd_;
+  bool is_same_input_;
 
  protected:
   float CostFunc(vCubeOp *op, uint32_t m0, uint32_t n0);

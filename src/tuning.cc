@@ -57,7 +57,7 @@ void OnlineCubeTuner::GenTile(CubeOp *op, vCubeOp *code) {
     TuneData td;
     td.kernel.Reset(kStaticMix);
     auto m_input = td.kernel.Load(dev_M_, op->lhs_->shape_ref_, DType::kFloat16);
-    auto n_input = td.kernel.Load(dev_N_, op->rhs_->shape_ref_, DType::kFloat16);
+    auto n_input = td.kernel.Load(op->is_same_input_ ? dev_M_ : dev_N_, op->rhs_->shape_ref_, DType::kFloat16);
     auto matmul = new CubeOp(m_input, n_input, op->trans_a_, op->trans_b_);
     if (op->type_id_ == dvm::kFloat32) matmul->SetOutFp32(false);
     td.kernel.GetImpl()->Append(matmul);

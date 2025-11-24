@@ -63,7 +63,9 @@ void TryBatchFold(CubeOp *mm, int dim_size, const std::vector<NDObject *> &objec
 
 MixKernel::~MixKernel() {
   if (cube_op_) {
-    delete cube_op_->lhs_;
+    if (cube_op_->lhs_ != cube_op_->rhs_) {
+      delete cube_op_->lhs_;
+    }
     delete cube_op_->rhs_;
     delete cube_op_->output_;
     delete cube_op_->bias_;
@@ -162,23 +164,33 @@ uint64_t MixKernel::UnAlignCodeGen() {
   int64_t pad_size[2] = {cube_op_->tactics_.lhs_pad_size, cube_op_->tactics_.rhs_pad_size};
   NDObject *inputs[2], *pad_inputs[2];
   NDObject *src_inputs[2] = {cube_op_->lhs_, cube_op_->rhs_};
-  for (size_t i = 0; i < 2; i++) {
-    if (pad_size[i]) {
-      builder.StageSwitch(dvm::KernelType::kStaticShape);
-      pad_inputs[i] = builder.Load(nullptr, src_inputs[i]->shape_ref_, src_inputs[i]->type_id_);
-      auto load = builder.Copy(pad_inputs[i]);
-      inputs[i] = builder.StagePadStore(load, pad_size[i]);
+  if (cube_op_->is_same_input_) {
+    builder.StageSwitch(dvm::KernelType::kStaticShape);
+    pad_inputs[1] = pad_inputs[0] = builder.Load(nullptr, src_inputs[0]->shape_ref_, src_inputs[0]->type_id_);
+    auto load = builder.Copy(pad_inputs[0]);
+    inputs[0] = builder.StagePadStore(load, pad_size[0]);
+    builder.StageSwitch(ktype_);
+    inputs[1] = inputs[0] = builder.StageLoad(inputs[0]);
+  } else {
+    for (size_t i = 0; i < 2; i++) {
+      if (pad_size[i]) {
+        builder.StageSwitch(dvm::KernelType::kStaticShape);
+        pad_inputs[i] = builder.Load(nullptr, src_inputs[i]->shape_ref_, src_inputs[i]->type_id_);
+        auto load = builder.Copy(pad_inputs[i]);
+        inputs[i] = builder.StagePadStore(load, pad_size[i]);
+      }
+    }
+    builder.StageSwitch(ktype_);
+    for (size_t i = 0; i < 2; i++) {
+      if (pad_size[i]) {
+        inputs[i] = builder.StageLoad(inputs[i]);
+      } else {
+        inputs[i] = builder.Load(nullptr, src_inputs[i]->shape_ref_, src_inputs[i]->type_id_);
+        pad_inputs[i] = inputs[i];
+      }
     }
   }
-  builder.StageSwitch(ktype_);
-  for (size_t i = 0; i < 2; i++) {
-    if (pad_size[i]) {
-      inputs[i] = builder.StageLoad(inputs[i]);
-    } else {
-      inputs[i] = builder.Load(nullptr, src_inputs[i]->shape_ref_, src_inputs[i]->type_id_);
-      pad_inputs[i] = inputs[i];
-    }
-  }
+
   NDObject *matmul_op;
   if (cube_op_->GetObjectType() == kCubeOp) {
     matmul_op = builder.MatMul(inputs[0], inputs[1], cube_op_->trans_a_, cube_op_->trans_b_, cube_op_->bias_);
@@ -259,7 +271,11 @@ uint64_t MixKernel::SplitKCodeGen() {
   auto src_lhs = static_cast<NDAccess *>(cube_op_->lhs_);
   auto src_rhs = static_cast<NDAccess *>(cube_op_->rhs_);
   src_lhs->addr_.Update(split_lhs[0]->addr_);
-  src_rhs->addr_.Update(split_rhs[0]->addr_);
+  if (cube_op_->is_same_input_) {
+    code_.BindOpFast(split_rhs[0]->addr_, src_lhs->addr_);
+  } else {
+    src_rhs->addr_.Update(split_rhs[0]->addr_);
+  }
   code_.BindWorkspace(split_out[0]->addr_, stage_workspace_size);
   for (size_t i = 1; i < split_num; i++) {
     code_.BindOpFast(split_lhs[i]->addr_, src_lhs->addr_);
@@ -305,7 +321,11 @@ uint64_t MixKernel::BiasBF16CodeGen() {
   auto src_lhs = static_cast<NDAccess *>(cube_op_->lhs_);
   auto src_rhs = static_cast<NDAccess *>(cube_op_->rhs_);
   src_lhs->addr_.Update(static_cast<NDAccess *>(x)->addr_);
-  src_rhs->addr_.Update(static_cast<NDAccess *>(y)->addr_);
+  if (cube_op_->is_same_input_) {
+    code_.BindOpFast(static_cast<NDAccess *>(y)->addr_, static_cast<NDAccess *>(x)->addr_);
+  } else {
+    src_rhs->addr_.Update(static_cast<NDAccess *>(y)->addr_);
+  }
   static_cast<NDAccess *>(cube_op_->bias_)->addr_.Update(static_cast<NDAccess *>(bias_bf16)->addr_);
   if (real_out) {
     cube_op_->output_->addr_.Update(real_out->addr_);
@@ -333,7 +353,13 @@ uint64_t MixKernel::AlignCodeGen() {
   vCubeOp *cube_code = reinterpret_cast<vCubeOp *>(code_.data_ + code_.HeadSize());
   cube_op_->CodeGen(cube_code, tuner_);
   static_cast<NDAccess *>(cube_op_->lhs_)->addr_.Update(&cube_code->gm_a);
-  static_cast<NDAccess *>(cube_op_->rhs_)->addr_.Update(&cube_code->gm_b);
+  if (cube_op_->is_same_input_) {
+    cube_op_->rhs_ = new NDLoad(nullptr, cube_op_->lhs_->shape_ref_, cube_op_->rhs_->type_id_);
+    static_cast<NDAccess *>(cube_op_->rhs_)->addr_.Update(&cube_code->gm_b);
+    code_.BindOpFast(static_cast<NDAccess *>(cube_op_->rhs_)->addr_, static_cast<NDAccess *>(cube_op_->lhs_)->addr_);
+  } else {
+    static_cast<NDAccess *>(cube_op_->rhs_)->addr_.Update(&cube_code->gm_b);
+  }
   if (cube_code->flags & V_CUBE_FLAG_WITH_BIAS) {
     static_cast<NDAccess *>(cube_op_->bias_)->addr_.Update(&cube_code->gm_bias);
   }
@@ -1516,7 +1542,7 @@ void _SplitKernel::TunerLaunch(EagerVector *kernel, void *stream) {
 
 VKernelE::~VKernelE() { Clear(); }
 
-_SplitGraph:: ~_SplitGraph() {
+_SplitGraph::~_SplitGraph() {
   auto &del_ops = objects_.empty() ? build_ops_ : objects_;
   for (auto op : del_ops) {
     delete op;

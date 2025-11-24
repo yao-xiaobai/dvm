@@ -638,3 +638,38 @@ def test_matmul_post_fusion_cc_ub_sync_2(shape_a, shape_b):
     t.store_expect(e, expect, 2e-3)
     assert (t.run_check())
     assert (t.das().count("CopyCubeTile") > 0)
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.mix
+@pytest.mark.parametrize('shape', [
+    [256, 256],
+    [2000, 2000],
+    [4000, 40960],
+])
+def test_matmul_same_input(shape):
+    t = Tester("mix")
+    ax = Tester.fast_random_normal(0, 0.1, shape).astype(np.float16)
+    expect = np.matmul(ax.astype(np.float32),ax.T).astype(np.float32).astype(np.float16)
+    a = t.load(ax)
+    c = t.matmul(a, a, False, True)
+    t.store_expect(c, expect, 2e-3)
+    assert (t.run_check())
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.mix
+@pytest.mark.parametrize('shape', [
+    [256, 256],
+    [2000, 2000],
+])
+def test_matmul_bias_bf16(shape):
+    t = Tester("mix")
+    ax = Tester.fast_random_normal(0, 0.01, shape).astype(np.float32)
+    np_c = np.matmul(ax, ax.T)
+    zx = np.random.normal(0, 0.01, [np_c.shape[-1]]).astype(np.float32)
+    a = t.load(ax, "bfloat16")
+    z = t.load(zx, "bfloat16")
+    c = t.matmul(a, a, False, True, z)
+    expect = np_c + zx
+    t.store_expect(c, expect, 5e-3)
+    assert (t.run_check())
