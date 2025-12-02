@@ -94,6 +94,9 @@ enum KernelType {
   kStaticSplit,
   kDynSplit,
   kEager,
+  kStaticSplitW,
+  kDynSplitW,
+  kEagerSplitW,
   kSchedule,
   kKernelTypelEnd,
 };

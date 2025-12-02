@@ -1550,6 +1550,87 @@ void _SplitKernel::TunerLaunch(EagerVector *kernel, void *stream) {
   tuner->Launch(kernel->mm_, kernel->code_, stream);
 }
 
+void _SplitKernel::SetWsAlloc(WsAllocFunc func, void *user_data) {
+  ws_alloc_ = func;
+  user_data_ = user_data;
+}
+
+static void *SlotAllocFunc(uint64_t size, void *user_data) {
+  auto ws = reinterpret_cast<_SplitKernel::SlotWorkspace *>(user_data);
+  if (size > 0) {
+    ws->emplace_back(size, nullptr);
+  }
+  return reinterpret_cast<void *>(ws->size());
+}
+
+void _SplitKernel::SetSlotWorkspace(SlotWorkspace &ws) {
+  ws_alloc_ = SlotAllocFunc;
+  user_data_ = &ws;
+}
+
+void _SplitKernel::SlotCodeGen(SlotWorkspace &ws, const RelocEntry *relocs, size_t reloc_size) {
+  auto add_reloc = [this](uint64_t &insn, uint64_t ws_size) {
+    if (insn > ws_size) return;
+    auto op = new NDLoadDummy(kFloat32);
+    objects_.push_back(op);
+    op->addr_.data = insn;
+    op->addr_.Update(&insn);
+  };
+  _SplitKernel::CodeGenR(relocs, reloc_size);
+  uint64_t ws_size = ws.size();
+  for (int i = kernel_begin_; i < kernel_used_; ++i) {
+    if (auto mm = kernels_[i]->mm_) {
+      auto code = reinterpret_cast<vCubeOp *>(kernels_[i]->code_.data_ + Code::HeadSize());
+      if (mm->atomic_add_) {
+        add_reloc(code->gm_a, ws_size);
+        add_reloc(code->gm_b, ws_size);
+        if (mm->bias_) {
+          add_reloc(code->gm_bias, ws_size);
+        }
+        add_reloc(code->gm_c, ws_size);
+      } else {
+        static_cast<NDAccess *>(mm->lhs_)->addr_.Update(&code->gm_a);
+        static_cast<NDAccess *>(mm->rhs_)->addr_.Update(&code->gm_b);
+        if (mm->bias_) {
+          static_cast<NDAccess *>(mm->bias_)->addr_.Update(&code->gm_bias);
+        }
+        static_cast<NDAccess *>(mm->output_)->addr_.Update(&code->gm_c);
+      }
+      if (code->flags & V_CUBE_FLAG_GROUP_SET) {
+        add_reloc(code->gm_pos, ws_size);
+      }
+    }
+  }
+  if (!ws.empty()) {
+    for (auto op : objects_) {
+      if (op->IsSimd()) continue;
+      auto &addr = static_cast<NDAccess *>(op)->addr_;
+      if (addr.data > 0 && addr.data <= ws_size) {
+        auto &slot = ws[addr.data - 1];
+        if (slot.second == nullptr) {
+          slot.second = &addr;
+        } else {
+          code_.BindOpFast(addr, *slot.second);
+        }
+      }
+    }
+    ASSERT(std::find_if(ws.begin(), ws.end(), [](std::pair<size_t, RelocAddr *> &slot)
+                        { return slot.second == nullptr; }) == ws.end());
+  }
+}
+
+void _SplitKernel::RelocBinds() {
+  code_.RelocBinds(0);
+  code_.bind_ops_ = nullptr;
+  code_.bind_wss_ = nullptr;
+  for (int i = kernel_begin_; i < kernel_used_; ++i) {
+    auto &code = kernels_[i]->code_;
+    code.RelocBinds(0);
+    code.bind_ops_ = nullptr;
+    code.bind_wss_ = nullptr;
+  }
+}
+
 VKernelE::~VKernelE() { Clear(); }
 
 _SplitGraph:: ~_SplitGraph() {
@@ -1634,89 +1715,30 @@ void SplitGraphD::Infer() {
 
 void SplitGraphD::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
   _SplitGraph::CodeGenR(relocs, reloc_size);
-  code_.RelocBinds(0);
-  for (int i = kernel_begin_; i < kernel_used_; ++i) {
-    kernels_[i]->code_.RelocBinds(0);
-  }
-}
-
-SplitGraphS::~SplitGraphS() {
-  for (auto r : reloc_addrs_) {
-    delete r;
-  }
-}
-
-void SplitGraphS::Append(NDObject *op) {
-  if (!op->IsSimd()) {
-    // avoid gm == nullptr check of appendop
-    static_cast<NDAccess *>(op)->addr_.gm = op;
-  }
-  _SplitGraph::Append(op);
-}
-
-struct FakeWsManager {
-  FakeWsManager(std::vector<SplitGraphS::WsBuffer> &buffers) : ws_buffers(buffers) {}
-  std::vector<SplitGraphS::WsBuffer> &ws_buffers;
-  uint64_t num{0};
-};
-
-static void *FakeWsAlloc(uint64_t size, void *user_data) {
-  auto mng = reinterpret_cast<FakeWsManager *>(user_data);
-  auto &buf = mng->ws_buffers.emplace_back();
-  buf.size = size;
-  return reinterpret_cast<void *>(++mng->num);
+  RelocBinds();
 }
 
 void SplitGraphS::Infer() {
   if (!objects_.empty()) {
     return;
   }
-  FakeWsManager ws_mng(ws_buffers_);
-  auto ws_alloc_bak = ws_alloc_;
-  auto user_data_bak = user_data_;
-  SetWsAlloc(FakeWsAlloc, &ws_mng);
-  _SplitGraph::Infer();
-  _SplitGraph::CodeGenR(nullptr, 0);
-  SetWsAlloc(ws_alloc_bak, user_data_bak);
-  auto add_reloc = [this, &ws_mng](uint64_t fake_gm, RelocAddr &reloc) {
-    if (uint64_t idx = fake_gm - 1; idx < ws_mng.num) {
-      auto &buf = ws_buffers_[idx];
-      if (buf.head == nullptr) {
-        buf.head = &reloc;
-      } else {
-        code_.BindOpFast(reloc, *buf.head);
-      }
-    } else {
-      auto bind_op = reinterpret_cast<NDAccess *>(fake_gm);
-      code_.BindOpFast(reloc, bind_op->addr_);
-    }
-  };
-  for (int i = kernel_begin_; i < kernel_used_; ++i) {
-    if (auto mm = kernels_[i]->mm_) {
-      auto code = reinterpret_cast<vCubeOp *>(kernels_[i]->code_.data_ + Code::HeadSize());
-      static_cast<NDAccess *>(mm->lhs_)->addr_.Update(&code->gm_a);
-      static_cast<NDAccess *>(mm->rhs_)->addr_.Update(&code->gm_b);
-      if (mm->bias_) {
-        static_cast<NDAccess *>(mm->bias_)->addr_.Update(&code->gm_bias);
-      }
-      static_cast<NDAccess *>(mm->output_)->addr_.Update(&code->gm_c);
-      if (code->flags & V_CUBE_FLAG_GROUP_SET) {
-        auto addr = new RelocAddr();
-        addr->Update(&code->gm_pos);
-        add_reloc(code->gm_pos, *addr);
-        reloc_addrs_.push_back(addr);
-      }
+  std::unordered_set<void *> ios;
+  for (auto op : build_ops_) {
+    if (!op->IsSimd()) {
+      static_cast<NDAccess *>(op)->addr_.gm = op;
+      ios.insert(op);
     }
   }
-  if (ws_mng.num) {
-    for (auto op : objects_) {
-      if (!(op->IsSimd() || (op->flags_ & OBJ_FLAG_EAGER))) {
-        auto acc = static_cast<NDAccess *>(op);
-        add_reloc(acc->addr_.data, acc->addr_);
+  _SplitGraph::Infer();
+  SlotCodeGen(slot_ws_, nullptr, 0);
+  for (auto op : objects_) {
+    if (!(op->IsSimd() || (op->flags_ & OBJ_FLAG_EAGER))) {
+      auto &addr = static_cast<NDAccess *>(op)->addr_;
+      if (addr.data > slot_ws_.size() && ios.count(addr.gm)) {
+        auto bind_op = reinterpret_cast<NDAccess *>(addr.gm);
+        code_.BindOpFast(addr, bind_op->addr_);
       }
     }
-    ASSERT(std::find_if(ws_buffers_.begin(), ws_buffers_.end(), [](WsBuffer &buf) { return buf.head == nullptr; }) ==
-           ws_buffers_.end());
   }
 }
 
@@ -1724,12 +1746,58 @@ void SplitGraphS::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
   for (size_t i = 0; i < reloc_size; ++i, ++relocs) {
     static_cast<NDAccess *>(relocs->io)->addr_.Reloc(relocs->addr);
   }
-  for (auto &buf : ws_buffers_) {
-    buf.head->Reloc(ws_alloc_(buf.size, user_data_));
+  for (auto &slot : slot_ws_) {
+    slot.second->Reloc(ws_alloc_(slot.first, user_data_));
   }
-  code_.RelocBinds(0);
-  for (int i = kernel_begin_; i < kernel_used_; ++i) {
-    kernels_[i]->code_.RelocBinds(0);
+  RelocBinds();
+}
+
+void SplitGraphS::SetWsAlloc(WsAllocFunc func, void *user_data) {
+  ws_alloc_ = func;
+  user_data_ = user_data;
+}
+
+static void CombineAlloc(_SplitKernel::SlotWorkspace &ws, WsAllocFunc ws_alloc, void *user_data) {
+  uint64_t total_size = 0;
+  for (auto &slot : ws) {
+    total_size += slot.first;
   }
+  uint8_t *ws_mem = static_cast<uint8_t *>(ws_alloc(total_size, user_data));
+  for (auto &slot : ws) {
+    slot.second->Reloc(ws_mem);
+    ws_mem += slot.first;
+  }
+}
+
+void SplitEagerW::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
+  SlotCodeGen(slot_ws_, relocs, reloc_size);
+  CombineAlloc(slot_ws_, ws_alloc_, user_data_);
+  slot_ws_.clear();
+  RelocBinds();
+}
+
+void SplitEagerW::SetWsAlloc(WsAllocFunc func, void *user_data) {
+  ws_alloc_ = func;
+  user_data_ = user_data;
+}
+
+void SplitGraphDW::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
+  SlotCodeGen(slot_ws_, relocs, reloc_size);
+  CombineAlloc(slot_ws_, ws_alloc_, user_data_);
+  slot_ws_.clear();
+  RelocBinds();
+}
+
+void SplitGraphDW::SetWsAlloc(WsAllocFunc func, void *user_data) {
+  ws_alloc_ = func;
+  user_data_ = user_data;
+}
+
+void SplitGraphSW::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
+  for (size_t i = 0; i < reloc_size; ++i, ++relocs) {
+    static_cast<NDAccess *>(relocs->io)->addr_.Reloc(relocs->addr);
+  }
+  CombineAlloc(slot_ws_, ws_alloc_, user_data_);
+  RelocBinds();
 }
 }  // namespace dvm

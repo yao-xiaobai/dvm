@@ -20,9 +20,10 @@ from tests.mark_utils import arg_mark
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-def test_eager_split_end():
+@pytest.mark.parametrize('mode', ["eager", "eager_w"])
+def test_eager_split_end(mode):
     ''' reduce -> broad '''
-    t = Tester("eager")
+    t = Tester(mode)
     g0 = np.full([32, 1], 0.1, np.float32)
     g1 = np.full([32, 1024], 0.1, np.float32)
     g2 = np.full([10, 1024], 0.1, np.float32)
@@ -194,6 +195,7 @@ def test_eager_reduce_multi_user():
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
+@pytest.mark.parametrize('mode', ["eager", "eager_w"])
 @pytest.mark.parametrize('shape_a, shape_b', [
     [[128, 1024], [1024, 256]],  # no pad
     [[128, 500], [500, 256]],  # pad a
@@ -201,8 +203,8 @@ def test_eager_reduce_multi_user():
     [[4096, 34816], [34816, 2560]],  # split k
     [[1024, 1, 256], [256, 512]],  # batch fold
 ])
-def test_eager_mm(shape_a, shape_b):
-    t = Tester("eager")
+def test_eager_mm(mode, shape_a, shape_b):
+    t = Tester(mode)
     a = Tester.fast_random_normal(0, 0.01, shape_a).astype(np.float16)
     b = Tester.fast_random_normal(0, 0.01, shape_b).astype(np.float16)
     x0 = t.load(a)
@@ -545,8 +547,9 @@ def test_reduce_depend():
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-def test_skip_output():
-    t = Tester("eager")
+@pytest.mark.parametrize('mode', ["eager", "eager_w"])
+def test_skip_output(mode):
+    t = Tester(mode)
     a = np.random.normal(0, 0.1, [1, 32, 2, 4]).astype(np.float32)
     x0 = t.load(a)
     x1 = t.binary("Add", x0, 0.125)

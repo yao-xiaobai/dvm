@@ -20,8 +20,9 @@ from tests.mark_utils import arg_mark
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-def test_split_static_vec():
-    t = Tester("split")
+@pytest.mark.parametrize('mode', ["split", "split_w"])
+def test_split_static_vec(mode):
+    t = Tester(mode)
     in_shape, red_dims = [10, 4096], (0,)
     a = np.random.normal(0, 0.1, in_shape).astype(np.float16)
     x = t.load(a)
@@ -40,8 +41,9 @@ def test_split_static_vec():
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-def test_split_static_matmul_with_bias():
-    t = Tester("split")
+@pytest.mark.parametrize('mode', ["split", "split_w"])
+def test_split_static_matmul_with_bias(mode):
+    t = Tester(mode)
     x_data = np.random.normal(0, 0.1, [1000, 3333]).astype(np.float16)
     y_data = np.random.normal(0, 0.1, [3333, 1024]).astype(np.float16)
     bias_data = np.random.normal(0, 0.1, [1024]).astype(np.float16)
@@ -57,8 +59,9 @@ def test_split_static_matmul_with_bias():
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-def test_split_dyn_vec():
-    t = Tester("dyn_split")
+@pytest.mark.parametrize('mode', ["dyn_split", "dyn_split_w"])
+def test_split_dyn_vec(mode):
+    t = Tester(mode)
     x = t.load([-1], "float16")
     y = t.load([-1], "float16")
     z = t.binary("Add", x, y)
@@ -83,8 +86,9 @@ def test_split_dyn_vec():
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-def test_split_dyn_matmul():
-    t = Tester("dyn_split")
+@pytest.mark.parametrize('mode', ["dyn_split", "dyn_split_w"])
+def test_split_dyn_matmul(mode):
+    t = Tester(mode)
     x = t.load([-1, -1], "float16")
     y = t.load([-1, -1], "float16")
     z = t.load([-1, -1], "float16")
