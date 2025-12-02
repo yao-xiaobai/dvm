@@ -168,10 +168,11 @@ class _SplitKernel : public VKernel {
     }
   }
 
-  void SetWsAlloc(WsAllocFunc ws_alloc, void *user_data) {
-    ws_alloc_ = ws_alloc;
-    user_data_ = user_data;
-  }
+  virtual void SetWsAlloc(WsAllocFunc func, void *user_data);
+
+  using SlotWorkspace = std::vector<std::pair<size_t, RelocAddr *>>;
+  void SetSlotWorkspace(SlotWorkspace &ws);
+  void SlotCodeGen(SlotWorkspace &ws, const RelocEntry *relocs, size_t reloc_size);
 
   static NDAccess *GetStore(NDObject *obj) { return reinterpret_cast<NDAccess *>(obj->insn_); }
   static void SetStoreInplace(NDObject *store, int flag) { store->reuse_dep_ = flag; }
@@ -244,6 +245,7 @@ class _SplitKernel : public VKernel {
       AppendOp(kernel, *it);
     }
   }
+  void RelocBinds();
   void TunerLaunch(EagerVector *kernel, void *stream);
 
   std::vector<std::pair<EagerArea *, EagerArea *>> areas_;
@@ -302,22 +304,46 @@ class SplitGraphD : public _SplitGraph {
   GraphTracker tracker_;
 };
 
-class SplitGraphS: public _SplitGraph {
+class SplitGraphS : public _SplitGraph {
  public:
-  SplitGraphS() : _SplitGraph(KernelType::kStaticSplit) {}
-  ~SplitGraphS() override;
-  void Append(NDObject *obj) override;
+  SplitGraphS() : _SplitGraph(KernelType::kStaticSplit) { SetSlotWorkspace(slot_ws_); }
   void Infer() override;
   void CodeGenR(const RelocEntry *relocs, size_t reloc_size) override;
-
-  struct WsBuffer {
-    RelocAddr *head{nullptr};
-    uint64_t size;
-  };
+  void SetWsAlloc(WsAllocFunc func, void *user_data) override;
 
  protected:
-  std::vector<WsBuffer> ws_buffers_;
-  std::vector<RelocAddr *> reloc_addrs_;
+  SlotWorkspace slot_ws_;
+  WsAllocFunc ws_alloc_;
+  void *user_data_;
+};
+
+class SplitEagerW : public VKernelE {
+ public:
+  SplitEagerW() : VKernelE() { SetSlotWorkspace(slot_ws_); }
+  void CodeGenR(const RelocEntry *relocs, size_t reloc_size) override;
+  void SetWsAlloc(WsAllocFunc func, void *user_data) override;
+
+ protected:
+  SlotWorkspace slot_ws_;
+  WsAllocFunc ws_alloc_;
+  void *user_data_;
+};
+
+class SplitGraphDW : public SplitGraphD {
+ public:
+  SplitGraphDW() : SplitGraphD() { SetSlotWorkspace(slot_ws_); }
+  void CodeGenR(const RelocEntry *relocs, size_t reloc_size) override;
+  void SetWsAlloc(WsAllocFunc func, void *user_data) override;
+
+ protected:
+  SlotWorkspace slot_ws_;
+  WsAllocFunc ws_alloc_;
+  void *user_data_;
+};
+
+class SplitGraphSW : public SplitGraphS {
+ public:
+  void CodeGenR(const RelocEntry *relocs, size_t reloc_size) override;
 };
 }  // namespace dvm
 #endif  // _DVM_X_KERNEL_H_

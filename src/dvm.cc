@@ -511,6 +511,15 @@ void Kernel::Reset(KernelType type) {
     case kEager:
       kernel_ = new VKernelE();
       break;
+    case kStaticSplitW:
+      kernel_ = new SplitGraphSW();
+      break;
+    case kDynSplitW:
+      kernel_ = new SplitGraphDW();
+      break;
+    case kEagerSplitW:
+      kernel_ = new SplitEagerW();
+      break;
     case kSchedule:
       kernel_ = new SchKernel();
       break;

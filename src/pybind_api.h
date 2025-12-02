@@ -70,8 +70,10 @@ class PyKernelBuilder : public Kernel {
   void StageSwitch(int type);
   NDObject *StageLoad(NDObject *stage_store);
   NDObject *StageStore(NDObject *input);
-  bool IsSplit() const { return real_ktype_ == kStaticSplit || real_ktype_ == kDynSplit || real_ktype_ == kEager; }
-  bool IsDynShape() const  { return real_ktype_ == kDynShape || real_ktype_ == kDynMix || real_ktype_ == kDynSplit; }
+  bool IsSplit() const { return real_ktype_ >= kStaticSplit && real_ktype_ <= kEagerSplitW; }
+  bool IsDynShape() const {
+    return real_ktype_ == kDynShape || real_ktype_ == kDynMix || real_ktype_ == kDynSplit || real_ktype_ == kDynSplitW;
+  }
 
   int real_ktype_{0};
 };
