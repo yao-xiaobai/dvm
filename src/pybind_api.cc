@@ -517,27 +517,23 @@ py::object KernelPy::Reduce(const std::string &type, const py::object &input, co
 
 py::object KernelPy::Binary(const std::string &op_name, const py::object &lhs, const py::object &rhs) {
   int op_type = BinaryOp::QueryId(op_name);
-  if (op_type < 0) {
-    std::string err_msg = "Could not find op: " + op_name;
-    throw std::invalid_argument(err_msg);
-  }
   NDObject *op;
-  auto [lhs_is_scalar, lhs_scalar] = GetScalar<float>(lhs);
-  auto [rhs_is_scalar, rhs_scalar] = GetScalar<float>(rhs);
-  if (lhs_is_scalar) {
-    auto input2 = rhs.cast<NDOpPyPtr>()->Get();
-    if (kernel_.GetDType(input2) == dvm::kInt32) {
-      op = kernel_.Binary(op_type, GetScalar<int>(lhs).second, input2);
-    } else {
-      op = kernel_.Binary(op_type, lhs_scalar, input2);
-    }
-  } else if (rhs_is_scalar) {
-    auto input1 = lhs.cast<NDOpPyPtr>()->Get();
-    if (kernel_.GetDType(input1) == dvm::kInt32) {
-      op = kernel_.Binary(op_type, input1, GetScalar<int>(rhs).second);
-    } else {
-      op = kernel_.Binary(op_type, input1, rhs_scalar);
-    }
+  if (py::isinstance<py::int_>(lhs)) {
+    op = kernel_.Binary(op_type, lhs.cast<int>(), rhs.cast<NDOpPyPtr>()->Get());
+  } else if (py::isinstance<py::float_>(lhs)) {
+    op = kernel_.Binary(op_type, lhs.cast<float>(), rhs.cast<NDOpPyPtr>()->Get());
+  } else if (py::isinstance<py::int_>(rhs)) {
+    op = kernel_.Binary(op_type, lhs.cast<NDOpPyPtr>()->Get(), rhs.cast<int>());
+  } else if (py::isinstance<py::float_>(rhs)) {
+    op = kernel_.Binary(op_type, lhs.cast<NDOpPyPtr>()->Get(), rhs.cast<float>());
+  } else if (py::isinstance<NDSymInt>(lhs)) {
+    op = kernel_.Binary(op_type, &(lhs.cast<NDSymIntPtr>()->data_), rhs.cast<NDOpPyPtr>()->Get());
+  } else if (py::isinstance<NDSymInt>(rhs)) {
+    op = kernel_.Binary(op_type, lhs.cast<NDOpPyPtr>()->Get(), &(rhs.cast<NDSymIntPtr>()->data_));
+  } else if (py::isinstance<NDSymFloat>(lhs)) {
+    op = kernel_.Binary(op_type, &(lhs.cast<NDSymFloatPtr>()->data_), rhs.cast<NDOpPyPtr>()->Get());
+  } else if (py::isinstance<NDSymFloat>(rhs)) {
+    op = kernel_.Binary(op_type, lhs.cast<NDOpPyPtr>()->Get(), &(rhs.cast<NDSymFloatPtr>()->data_));
   } else {
     auto input1 = lhs.cast<NDOpPyPtr>()->Get();
     auto input2 = rhs.cast<NDOpPyPtr>()->Get();
@@ -762,6 +758,9 @@ py::object KernelPy::ConvertFromBF16(const py::object &input) {
   f32s_.push_back(std::move(float_data));
   return py::array(new_buf);
 }
+
+py::object KernelPy::MakeIntScalar() { return py::cast(std::make_shared<NDSymInt>(-1)); }
+py::object KernelPy::MakeFloatScalar() { return py::cast(std::make_shared<NDSymFloat>(-1.0)); }
 
 void KernelPy::ParallelNext() { kernel_.ParallelNext(); }
 
@@ -1125,9 +1124,15 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("update", &ShapeRefPy::Update, "update shape");
 
   (void)py::class_<HandlePy, std::shared_ptr<HandlePy>>(m, "NDHandle");
+  (void)py::class_<NDSymInt, std::shared_ptr<NDSymInt>>(m, "NDSymInt")
+    .def("update", [](NDSymInt &self, int64_t v) { self.data_ = v; }, py::arg("value"), "Set the  int scalar value");
+  (void)py::class_<NDSymFloat, std::shared_ptr<NDSymFloat>>(m, "NDSymFloat")
+    .def("update", [](NDSymFloat &self, float v) { self.data_ = v; }, py::arg("value"), "Set the float scalar value");
 
   (void)py::class_<KernelPy, std::shared_ptr<KernelPy>>(m, "Kernel")
     .def(py::init<const std::string &, const std::string &, int>())
+    .def("make_int", &KernelPy::MakeIntScalar, "create int scalar")
+    .def("make_float", &KernelPy::MakeFloatScalar, "create float scalar")
     .def("load", &KernelPy::Load, "load array")
     .def("view_load", &KernelPy::ViewLoad, "load array")
     .def("slice_load", &KernelPy::SliceLoad, "load array")

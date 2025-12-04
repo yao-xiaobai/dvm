@@ -40,6 +40,16 @@ class NDObjectPy {
   NDObject *obj_;
 };
 
+struct NDSymInt {
+  NDSymInt(int64_t data) : data_(data) {}
+  int64_t data_;
+};
+
+struct NDSymFloat {
+  NDSymFloat(float data) : data_(data) {}
+  float data_;
+};
+
 class ShapeRefPy {
  public:
   ShapeRefPy() { shape_ref_ = new ShapeRef(shape_); }
@@ -82,6 +92,8 @@ class KernelRunner;
 class KernelPy {
  public:
   using NDOpPyPtr = std::shared_ptr<NDObjectPy>;
+  using NDSymIntPtr = std::shared_ptr<NDSymInt>;
+  using NDSymFloatPtr = std::shared_ptr<NDSymFloat>;
   using ShapeRefPyPtr = std::shared_ptr<ShapeRefPy>;
   friend class ShapeRefPy;
 
@@ -119,6 +131,8 @@ class KernelPy {
                            int64_t group_list_type);
   py::object ConvertToBF16(const py::object &input);
   py::object ConvertFromBF16(const py::object &input);
+  py::object MakeFloatScalar();
+  py::object MakeIntScalar();
   void ParallelNext();
 
   void StageSwitch(const std::string &ker_type);
@@ -189,6 +203,7 @@ class KernelPy {
   std::vector<StoreInfo> stores_;
   std::vector<std::vector<float>> f32s_;      // store f32 converted from bf16
   std::vector<std::vector<uint16_t>> bf16s_;  // store bf16 converted from f32
+  std::vector<NDSymIntPtr> scalars_;
 
   void *workspace_{nullptr};
   KernelRunner *runner_;
@@ -199,7 +214,9 @@ class HandlePy {
   explicit HandlePy(void *p) : handle_(p) {}
   ~HandlePy() = default;
   template <typename T>
-  T *As() const { return static_cast<T *>(handle_); }
+  T *As() const {
+    return static_cast<T *>(handle_);
+  }
 
  private:
   void *handle_;
@@ -244,7 +261,9 @@ class SchedulePy {
 
   static py::object ToPy(void *p) { return py::cast(std::make_shared<HandlePy>(p)); }
   template <typename T>
-  static T *FromPy(const py::object &x) { return x.cast<std::shared_ptr<HandlePy>>()->As<T>(); }
+  static T *FromPy(const py::object &x) {
+    return x.cast<std::shared_ptr<HandlePy>>()->As<T>();
+  }
 
  private:
   Schedule &sch_;
