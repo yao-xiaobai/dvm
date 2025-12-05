@@ -1095,12 +1095,83 @@ class EagerArea {
   uint64_t depend_mask_;
 };
 
+SplitContext::SplitContext() {
+  app_.reserve(24);
+  gen_.reserve(12);
+  kill_.reserve(12);
+  build_.reserve(64);
+  mem_blocks_.push_back(new MemNode[MEM_BLOCK_SIZE]);
+}
+
+SplitContext::~SplitContext() {
+  for (auto block : mem_blocks_) {
+    delete []block;
+  }
+}
+
+SplitContext::MemNode *SplitContext::DoAlloc(size_t size) {
+  if (size <= mem_head_->size) {
+    auto node = mem_head_;
+    mem_head_ = mem_head_->next;
+    return node;
+  }
+  auto last = mem_head_;
+  for (auto node = last->next; node != nullptr; node = node->next) {
+    if (size <= node->size) {
+      last->next = node->next;
+      if (node == mem_tail_) {
+        mem_tail_ = last;
+      }
+      return node;
+    }
+    last = node;
+  }
+  ASSERT(0);
+  return nullptr;
+}
+
+void SplitContext::Free(void *addr, size_t size) {
+  MemNode *node;
+  uint64_t block_idx = mem_pos_ >> 32;
+  uint64_t node_idx = mem_pos_ & 0xfffffffful;
+  if (node_idx < MEM_BLOCK_SIZE) {
+    node = &mem_blocks_[block_idx][node_idx];
+    mem_pos_++;
+  } else {
+    block_idx++;
+    if (block_idx == mem_blocks_.size()) {
+      mem_blocks_.push_back(new MemNode[MEM_BLOCK_SIZE]);
+    }
+    node = &mem_blocks_[block_idx][0];
+    mem_pos_ = block_idx << 32 | 1ul;
+  }
+  node->size = size;
+  node->addr = addr;
+  if (mem_head_ == nullptr) {
+    mem_head_ = mem_tail_ = node;
+    node->next = nullptr;
+  } else if (size <= mem_head_->size) {
+    node->next = mem_head_;
+    mem_head_ = node;
+  } else if (size >= mem_tail_->size) {
+    mem_tail_->next = node;
+    node->next = nullptr;
+    mem_tail_ = node;
+  } else {
+    auto last = mem_head_;
+    for (auto x = last->next; x != nullptr; x = x->next) {
+      if (size <= x->size) {
+        last->next = node;
+        node->next = x;
+        break;
+      }
+      last = x;
+    }
+  }
+}
+
 static int g_eager_pv_width = -1;
 _SplitKernel::_SplitKernel(KernelType type) : VKernel(type) {
-  objects_.reserve(128);
-  temp_ops_.reserve(64);
-  areas_.reserve(16);
-  kernels_.reserve(8);
   if (g_eager_pv_width == -1) {
     if (const char *width = getenv("DVM_EAGER_PV_WIDTH"); width != nullptr) {
       g_eager_pv_width = std::stoi(width);
@@ -1125,7 +1196,7 @@ NDObject *_SplitKernel::Exchange(NDObject *input, int to_aid) {
   NDAccess *store = GetStore(input);
   if (store == nullptr) {
     store = new NDStore(nullptr, input);
-    store->Normalize(temp_ops_);
+    store->Normalize(ctx_->app_);
     InitStoreInfo(store, GetArea(input));
     SetStore(input, store);
     objects_.push_back(store);
@@ -1151,7 +1222,7 @@ NDObject *_SplitKernel::SplitPush(EagerArea *area, NDObject *input) {
           if (input == a->dom_) {
             input = Exchange(input, area->area_id_);
             SetArea(input, area->area_id_);
-            temp_ops_.push_back(input);
+            ctx_->app_.push_back(input);
           }
           area->dom_ = a->dom_;
           pv_black_mask_ |= 1ul << area->area_id_;
@@ -1201,7 +1272,7 @@ NDObject *_SplitKernel::SplitPush(EagerArea *area, NDObject *input) {
     }
   }
   SetArea(input, area->area_id_);
-  temp_ops_.push_back(input);
+  ctx_->app_.push_back(input);
   return input;
 }
 
@@ -1210,10 +1281,11 @@ void _SplitKernel::Split(NDObject *root) {
   EagerArea *area = EagerArea::Assign(this, kidx);
   area->Reset(root);
   SetArea(root, kidx);
-  temp_ops_.push_back(root);
-  while (!temp_ops_.empty()) {
-    auto op = temp_ops_.back();
-    temp_ops_.pop_back();
+  auto &stack = ctx_->app_;
+  stack.push_back(root);
+  while (!stack.empty()) {
+    auto op = stack.back();
+    stack.pop_back();
     area->objects_.push_back(op);
     if (auto lhs = op->lhs_) {
       op->lhs_ = SplitPush(area, lhs);
@@ -1269,15 +1341,16 @@ NDObject *_SplitKernel::AppendCube(CubeOp *mm) {
   mm->flags_ |= OBJ_FLAG_EAGER;
   mm->NormalizeCube();
   CubeOptimizer opt(mm);
+  auto &temp_ops = ctx_->app_;
   uint64_t dep_mask = 0;
-  auto prepare_input = [this, &dep_mask](bool is_stuff, NDObject *&input) {
+  auto prepare_input = [this, &dep_mask, &temp_ops](bool is_stuff, NDObject *&input) {
     if (is_stuff) {
-      for (auto op : temp_ops_) {
+      for (auto op : temp_ops) {
         InitObjInfo(op);
         objects_.push_back(op);
       }
-      auto store = temp_ops_[temp_ops_.size() - 2];
-      temp_ops_.clear();
+      auto store = temp_ops[temp_ops.size() - 2];
+      temp_ops.clear();
       InitStoreInfo(store);
       Split(store);
       SetStore(input, store);
@@ -1297,18 +1370,18 @@ NDObject *_SplitKernel::AppendCube(CubeOp *mm) {
     }
     SetArea(input, area_used_);
   };
-  prepare_input(opt.AlignA(temp_ops_), mm->lhs_);
-  prepare_input(opt.AlignB(temp_ops_), mm->rhs_);
+  prepare_input(opt.AlignA(temp_ops), mm->lhs_);
+  prepare_input(opt.AlignB(temp_ops), mm->rhs_);
   if (mm->bias_) {
-    prepare_input(opt.CastBias(temp_ops_), mm->bias_);
+    prepare_input(opt.CastBias(temp_ops), mm->bias_);
   }
   auto output = new NDStore(nullptr, mm);
-  output->Normalize(temp_ops_);
+  output->Normalize(temp_ops);
   objects_.push_back(output);
   mm->output_ = output;
   NDObject *ret = mm;
-  if (opt.SplitK(temp_ops_)) {
-    for (auto op : temp_ops_) {
+  if (opt.SplitK(temp_ops)) {
+    for (auto op : temp_ops) {
       if (op->IsCube()) {
         int aid = area_used_++;
         auto area = EagerArea::Assign(this, aid);
@@ -1321,9 +1394,9 @@ NDObject *_SplitKernel::AppendCube(CubeOp *mm) {
       }
       objects_.push_back(op);
     }
-    SetStore(temp_ops_[temp_ops_.size() - 2], output);
-    ret = temp_ops_.back();
-    temp_ops_.clear();
+    SetStore(temp_ops[temp_ops.size() - 2], output);
+    ret = temp_ops.back();
+    temp_ops.clear();
   }
   int aid = area_used_++;
   auto area = EagerArea::Assign(this, aid);
@@ -1337,45 +1410,95 @@ NDObject *_SplitKernel::AppendCube(CubeOp *mm) {
   return ret;
 }
 
-bool _SplitKernel::AppendOp(EagerVector *kernel, NDObject *op) {
-  constexpr int kSubmitArea = -1;
-  constexpr int kPendArea = -2;
-  auto pend_check = [this, kernel](NDObject *obj) -> bool {
-    return GetArea(obj) >= 0 || (GetArea(obj) == kPendArea && !AppendOp(kernel, obj));
-  };
-  if (op->lhs_ && (pend_check(op->lhs_) || (op->rhs_ && pend_check(op->rhs_)))) {
-    SetArea(op, kPendArea);
-    return false;
-  }
-  if (op->SharedNdd()) {
-    op->nd_.data = op->lhs_->nd_.data;
-  }
-  kernel->EagerVector::Append(op);
-  if (op->IsLoad()) {
-    if (!(op->flags_ & OBJ_FLAG_EAGER)) {
-      objects_.push_back(op);
+void _SplitKernel::BuildKernel(EagerVector *kernel, const EagerArea *area) {
+  auto push_input = [](std::vector<NDObject *> &stack, NDObject *op) {
+    bool pend = false;
+    if (auto lhs = op->lhs_) {
+      if (GetArea(lhs) >= 0) {
+        stack.push_back(lhs);
+        pend = true;
+      }
+      if (auto rhs = op->rhs_; rhs && GetArea(rhs) >= 0) {
+        stack.push_back(rhs);
+        pend = true;
+      }
     }
-  } else if (auto store = GetStore(op); store && store->addr_.gm) {
-    ASSERT(store->SharedNdd());
-    store->nd_.data = op->nd_.data;
-    kernel->EagerVector::Append(store);
-    temp_ops_.push_back(store);
+    return pend;
+  };
+  auto build_op = [this, kernel](NDObject *op) {
+    if (op->SharedNdd()) {
+      op->nd_.data = op->lhs_->nd_.data;
+    }
+    kernel->EagerVector::Append(op);
+    if (op->IsLoad()) {
+      if (!(op->flags_ & OBJ_FLAG_EAGER)) {
+        ctx_->gen_.push_back(static_cast<NDAccess *>(op));
+      }
+    } else if (auto store = GetStore(op); store && store->addr_.gm) {
+      ASSERT(store->SharedNdd());
+      store->nd_.data = op->nd_.data;
+      kernel->EagerVector::Append(store);
+      if (!GetStoreInplace(store)) {
+        ctx_->kill_.emplace_back(store, GetStoreSize(store));
+      }
+    }
+    SetArea(op, -1);
+  };
+  kernel->Reset(area->dom_);
+  size_t kill_begin = ctx_->kill_.size();
+  size_t fused_size = area->fused_.size();
+  auto &stack = ctx_->build_;
+  const EagerArea *cur = nullptr;
+  do {
+    cur = fused_size ? area->fused_[--fused_size] : area;
+    for (auto it = cur->objects_.rbegin(); it != cur->objects_.rend(); ++it) {
+      auto op = *it;
+      if (GetArea(op) < 0) continue;
+      if (push_input(stack, op)) {
+        while (!stack.empty()) {
+          auto top = stack.back();
+          if (!push_input(stack, top)) {
+            stack.pop_back();
+            build_op(top);
+          }
+        }
+      }
+      build_op(op);
+    }
+  } while (cur != area);
+  for (auto gen : ctx_->gen_) {
+    auto store = GetStore(gen);
+    if (store->addr_.gm == nullptr) {
+      bool inplaced = false;
+      auto store_size = GetStoreSize(store);
+      for (auto it = ctx_->kill_.begin() + kill_begin; it != ctx_->kill_.end(); ++it) {
+        if (it->first != nullptr && store_size == it->second && gen->nd_.dims() == it->first->nd_.dims()) {
+          store->addr_.gm = it->first->addr_.gm;
+          it->first = nullptr;
+          inplaced = true;
+          break;
+        }
+      }
+      if (!inplaced) {
+        AllocWS(store);
+      }
+    }
+    gen->addr_.gm = store->addr_.gm;
   }
-  SetArea(op, kSubmitArea);
-  return true;
+  ctx_->gen_.clear();
 }
 
 void _SplitKernel::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
   for (auto reloc = relocs; reloc < relocs + reloc_size; ++reloc) {
     static_cast<NDAccess *>(reloc->io)->addr_.gm = reloc->addr;
   }
-  size_t obj_size = objects_.size();
   int kidx = kernel_used_;
   if (int ksize = static_cast<int>(kernels_.size()); kidx > ksize) {
     for (int i = ksize; i < kidx; ++i) {
       kernels_.push_back(new EagerVector());
     }
   }
+  ctx_->MemReset();
   uint64_t extern_code_size = 0;
   int kernel_begin = 0;
   while (area_used_ > 0 && kidx > kernel_begin) {
@@ -1383,13 +1506,7 @@ void _SplitKernel::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
     if (area->state_ == EagerArea::kFree) continue;
     area->state_ = EagerArea::kFree;
     auto kernel = kernels_[--kidx];
-    kernel->Reset(area->dom_);
-    if (!area->fused_.empty()) {
-      for (auto it = area->fused_.rbegin(); it != area->fused_.rend(); ++it) {
-        AppendOps(kernel, (*it)->objects_);
-      }
-    }
-    AppendOps(kernel, area->objects_);
+    BuildKernel(kernel, area);
     if (area->dom_->IsCube()) {
       auto mm = static_cast<CubeOp *>(area->dom_);
       if (auto io = static_cast<NDAccess *>(mm->lhs_); io->addr_.gm == nullptr) {
@@ -1404,20 +1521,20 @@ void _SplitKernel::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
       if (kernel->objects_.empty()) {
         kernel->CodeGenCube(mm);
       } else {
-        AllocVectorWSS(kernel, obj_size);
         auto cube_code = kernel->CodeGenMix(mm);
         uint64_t pos_size = sizeof(vMixGroupMsg) * mm->block_dim_;
         void *pos_mem;
-        if (auto it = wss_.upper_bound(pos_size - 1); it != wss_.end()) {
-          pos_mem = it->second;
+        if (auto mem = ctx_->Alloc(pos_size)) {
+          pos_mem = mem->addr;
+          pos_size = mem->size;
         } else {
           pos_mem = ws_alloc_(pos_size, user_data_);
-          wss_.insert({pos_size, pos_mem});
         }
+        ctx_->Free(pos_mem, pos_size);
         cube_code->gm_pos = reinterpret_cast<uint64_t>(pos_mem);
       }
       if (auto output = mm->output_; !mm->atomic_add_ && !(output->flags_ & OBJ_FLAG_EAGER)) {
-        wss_.insert({GetStoreSize(output), output->addr_.gm});
+        ctx_->Free(output->addr_.gm, GetStoreSize(output));
       }
     } else {
       EagerVector **pv_kernels = nullptr;
@@ -1431,23 +1548,16 @@ void _SplitKernel::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
           auto a = areas_[area_id].second;
           a->state_ = EagerArea::kFree;
           auto k = kernels_[kernel_begin++];
-          k->Reset(a->dom_);
-          if (!a->fused_.empty()) {
-            for (auto it = a->fused_.rbegin(); it != a->fused_.rend(); ++it) {
-              AppendOps(k, (*it)->objects_);
-            }
-          }
-          AppendOps(k, a->objects_);
+          BuildKernel(k, a);
         }
       }
-      AllocVectorWSS(kernel, obj_size);
       if (uint64_t ws_size = kernel->EagerVector::CodeGenV(pv_kernels, pv_num); ws_size > 0) {
         void *ws_mem;
-        if (auto it = wss_.upper_bound(ws_size - 1); it != wss_.end()) {
-          ws_mem = it->second;
+        if (auto mem = ctx_->Alloc(ws_size)) {
+          ws_mem = mem->addr;
         } else {
           ws_mem = ws_alloc_(ws_size, user_data_);
-          wss_.insert({ws_size, ws_mem});
+          ctx_->Free(ws_mem, ws_size);
         }
         for (auto op = kernel->code_.bind_wss_; op != nullptr; op = op->bind_list_) {
           op->Reloc(static_cast<char *>(ws_mem) + op->ws);
@@ -1459,16 +1569,15 @@ void _SplitKernel::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
       extern_code_size = code_size;
     }
     if (kidx > kernel_begin + 1) {
-      for (auto op : temp_ops_) {
-        if (auto store = static_cast<NDAccess *>(op); !GetStoreInplace(store)) {
-          wss_.insert({GetStoreSize(store), store->addr_.gm});
+      for (auto &kill : ctx_->kill_) {
+        if (kill.first) {
+          ctx_->Free(kill.first->addr_.gm, kill.second);
         }
       }
     }
-    temp_ops_.clear();
+    ctx_->kill_.clear();
   }
   kernel_begin_ = kernel_begin;
-  wss_.clear();
   if (extern_code_size) {
     extern_code_ = ws_alloc_(extern_code_size, user_data_);
   }
@@ -1556,19 +1665,19 @@ void _SplitKernel::SetWsAlloc(WsAllocFunc func, void *user_data) {
 }
 
 static void *SlotAllocFunc(uint64_t size, void *user_data) {
-  auto ws = reinterpret_cast<_SplitKernel::SlotWorkspace *>(user_data);
+  auto &ws = reinterpret_cast<SplitContext *>(user_data)->slot_ws_;
   if (size > 0) {
-    ws->emplace_back(size, nullptr);
+    ws.emplace_back(size, nullptr);
   }
-  return reinterpret_cast<void *>(ws->size());
+  return reinterpret_cast<void *>(ws.size());
 }
 
-void _SplitKernel::SetSlotWorkspace(SlotWorkspace &ws) {
+void _SplitKernel::SetSlotWorkspace() {
   ws_alloc_ = SlotAllocFunc;
-  user_data_ = &ws;
+  user_data_ = ctx_;
 }
 
-void _SplitKernel::SlotCodeGen(SlotWorkspace &ws, const RelocEntry *relocs, size_t reloc_size) {
+void _SplitKernel::SlotCodeGen(const RelocEntry *relocs, size_t reloc_size) {
   auto add_reloc = [this](uint64_t &insn, uint64_t ws_size) {
     if (insn > ws_size) return;
     auto op = new NDLoadDummy(kFloat32);
@@ -1577,7 +1686,7 @@ void _SplitKernel::SlotCodeGen(SlotWorkspace &ws, const RelocEntry *relocs, size
     op->addr_.Update(&insn);
   };
   _SplitKernel::CodeGenR(relocs, reloc_size);
-  uint64_t ws_size = ws.size();
+  uint64_t ws_size = ctx_->slot_ws_.size();
   for (int i = kernel_begin_; i < kernel_used_; ++i) {
     if (auto mm = kernels_[i]->mm_) {
       auto code = reinterpret_cast<vCubeOp *>(kernels_[i]->code_.data_ + Code::HeadSize());
@@ -1601,6 +1710,7 @@ void _SplitKernel::SlotCodeGen(SlotWorkspace &ws, const RelocEntry *relocs, size
       }
     }
   }
+  auto &ws = ctx_->slot_ws_;
   if (!ws.empty()) {
     for (auto op : objects_) {
       if (op->IsSimd()) continue;
@@ -1631,7 +1741,20 @@ void _SplitKernel::RelocBinds() {
   }
 }
 
+VKernelE::VKernelE() : _SplitKernel(KernelType::kEager) {
+  static SplitContext ctx;
+  ctx_ = &ctx;
+  objects_.reserve(128);
+  areas_.reserve(16);
+  kernels_.reserve(8);
+}
+
 VKernelE::~VKernelE() { Clear(); }
+
+_SplitGraph::_SplitGraph(KernelType type) : _SplitKernel(type) {
+  static SplitContext ctx;
+  ctx_ = &ctx;
+}
 
 _SplitGraph:: ~_SplitGraph() {
   auto &del_ops = objects_.empty() ? build_ops_ : objects_;
@@ -1730,11 +1853,13 @@ void SplitGraphS::Infer() {
     }
   }
   _SplitGraph::Infer();
-  SlotCodeGen(slot_ws_, nullptr, 0);
+  SlotCodeGen(nullptr, 0);
+  slot_ws_ = std::move(ctx_->slot_ws_);
+  size_t slot_size = slot_ws_.size();
   for (auto op : objects_) {
     if (!(op->IsSimd() || (op->flags_ & OBJ_FLAG_EAGER))) {
       auto &addr = static_cast<NDAccess *>(op)->addr_;
-      if (addr.data > slot_ws_.size() && ios.count(addr.gm)) {
+      if (addr.data > slot_size && ios.count(addr.gm)) {
         auto bind_op = reinterpret_cast<NDAccess *>(addr.gm);
         code_.BindOpFast(addr, bind_op->addr_);
       }
@@ -1742,22 +1867,7 @@ void SplitGraphS::Infer() {
   }
 }
 
-void SplitGraphS::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
-  for (size_t i = 0; i < reloc_size; ++i, ++relocs) {
-    static_cast<NDAccess *>(relocs->io)->addr_.Reloc(relocs->addr);
-  }
-  for (auto &slot : slot_ws_) {
-    slot.second->Reloc(ws_alloc_(slot.first, user_data_));
-  }
-  RelocBinds();
-}
-
-void SplitGraphS::SetWsAlloc(WsAllocFunc func, void *user_data) {
-  ws_alloc_ = func;
-  user_data_ = user_data;
-}
-
-static void CombineAlloc(_SplitKernel::SlotWorkspace &ws, WsAllocFunc ws_alloc, void *user_data) {
+static void CombineAlloc(SplitContext::SlotWorkspace &ws, WsAllocFunc ws_alloc, void *user_data) {
   uint64_t total_size = 0;
   for (auto &slot : ws) {
     total_size += slot.first;
@@ -1769,10 +1879,32 @@ static void CombineAlloc(_SplitKernel::SlotWorkspace &ws, WsAllocFunc ws_alloc, 
   }
 }
 
+void SplitGraphS::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
+  for (size_t i = 0; i < reloc_size; ++i, ++relocs) {
+    static_cast<NDAccess *>(relocs->io)->addr_.Reloc(relocs->addr);
+  }
+  if (single_ws_) {
+    CombineAlloc(slot_ws_, ws_alloc_, user_data_);
+  } else {
+    for (auto &slot : slot_ws_) {
+      slot.second->Reloc(ws_alloc_(slot.first, user_data_));
+    }
+  }
+  code_.RelocBinds(0);
+  for (int i = kernel_begin_; i < kernel_used_; ++i) {
+    kernels_[i]->code_.RelocBinds(0);
+  }
+}
+
+void SplitGraphS::SetWsAlloc(WsAllocFunc func, void *user_data) {
+  ws_alloc_ = func;
+  user_data_ = user_data;
+}
+
 void SplitEagerW::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
-  SlotCodeGen(slot_ws_, relocs, reloc_size);
-  CombineAlloc(slot_ws_, ws_alloc_, user_data_);
-  slot_ws_.clear();
+  SlotCodeGen(relocs, reloc_size);
+  CombineAlloc(ctx_->slot_ws_, ws_alloc_, user_data_);
+  ctx_->slot_ws_.clear();
   RelocBinds();
 }
 
@@ -1782,22 +1914,14 @@ void SplitEagerW::SetWsAlloc(WsAllocFunc func, void *user_data) {
 }
 
 void SplitGraphDW::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
-  SlotCodeGen(slot_ws_, relocs, reloc_size);
-  CombineAlloc(slot_ws_, ws_alloc_, user_data_);
-  slot_ws_.clear();
+  SlotCodeGen(relocs, reloc_size);
+  CombineAlloc(ctx_->slot_ws_, ws_alloc_, user_data_);
+  ctx_->slot_ws_.clear();
   RelocBinds();
 }
 
 void SplitGraphDW::SetWsAlloc(WsAllocFunc func, void *user_data) {
   ws_alloc_ = func;
   user_data_ = user_data;
-}
-
-void SplitGraphSW::CodeGenR(const RelocEntry *relocs, size_t reloc_size) {
-  for (size_t i = 0; i < reloc_size; ++i, ++relocs) {
-    static_cast<NDAccess *>(relocs->io)->addr_.Reloc(relocs->addr);
-  }
-  CombineAlloc(slot_ws_, ws_alloc_, user_data_);
-  RelocBinds();
 }
 }  // namespace dvm

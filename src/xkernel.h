@@ -19,7 +19,6 @@
 
 #include <string>
 #include <vector>
-#include <map>
 #include "kernel.h"
 
 namespace dvm {
@@ -133,6 +132,41 @@ class StagesKernel : public VKernel {
   friend StageCodeWrap;
 };
 
+class SplitContext {
+ public:
+  enum { MEM_BLOCK_SIZE = 32 };
+  struct MemNode {
+    size_t size;
+    void *addr;
+    MemNode *next;
+  };
+
+  SplitContext();
+  ~SplitContext();
+
+  MemNode *Alloc(size_t size) { return mem_head_ && size <= mem_tail_->size ? DoAlloc(size) : nullptr; }
+  MemNode *DoAlloc(size_t size);
+  void Free(void *addr, size_t size);
+  void MemReset() {
+    mem_head_ = nullptr;
+    mem_pos_ = 0;
+  }
+
+  std::vector<NDObject *> app_;
+  std::vector<NDAccess *> gen_;
+  std::vector<std::pair<NDAccess *, size_t>> kill_;
+  std::vector<NDObject *> build_;
+
+  using SlotWorkspace = std::vector<std::pair<size_t, RelocAddr *>>;
+  SlotWorkspace slot_ws_;
+
+ protected:
+  std::vector<MemNode *> mem_blocks_;
+  MemNode *mem_head_;
+  MemNode *mem_tail_;
+  uint64_t mem_pos_;
+};
+
 class EagerVector;
 class EagerArea;
 class _SplitKernel : public VKernel {
@@ -170,9 +204,8 @@ class _SplitKernel : public VKernel {
 
   virtual void SetWsAlloc(WsAllocFunc func, void *user_data);
 
-  using SlotWorkspace = std::vector<std::pair<size_t, RelocAddr *>>;
-  void SetSlotWorkspace(SlotWorkspace &ws);
-  void SlotCodeGen(SlotWorkspace &ws, const RelocEntry *relocs, size_t reloc_size);
+  void SetSlotWorkspace();
+  void SlotCodeGen(const RelocEntry *relocs, size_t reloc_size);
 
   static NDAccess *GetStore(NDObject *obj) { return reinterpret_cast<NDAccess *>(obj->insn_); }
   static void SetStoreInplace(NDObject *store, int flag) { store->reuse_dep_ = flag; }
@@ -208,43 +241,19 @@ class _SplitKernel : public VKernel {
 
   void *AllocWS(NDAccess *store) {
     auto size = GetStoreSize(store);
-    if (auto it = wss_.upper_bound(size - 1); it != wss_.end()) {
-      store->addr_.gm = it->second;
-      SetStoreSize(store, it->first);
-      wss_.erase(it);
+    if (auto mem = ctx_->Alloc(size); mem != nullptr) {
+      store->addr_.gm = mem->addr;
+      SetStoreSize(store, mem->size);
     } else {
       store->addr_.gm = ws_alloc_(size, user_data_);
     }
     return store->addr_.gm;
   }
 
-  void AllocVectorWSS(VectorKernel *kernel, size_t obj_size) {
-    for (size_t i = obj_size; i < objects_.size(); ++i) {
-      NDAccess *io = static_cast<NDAccess *>(objects_[i]);
-      auto store = GetStore(io);
-      if (store->addr_.gm == nullptr) {
-        if (auto is =
-              kernel->FindInplaceStore(io, [](NDAccess *op) -> bool { return _SplitKernel::GetStoreInplace(op) == 0; })) {
-          store->addr_.gm = is->addr_.gm;
-          SetStoreInplace(is, 1);
-        } else {
-          AllocWS(store);
-        }
-      }
-      io->addr_.gm = store->addr_.gm;
-    }
-    objects_.resize(obj_size);
-  }
-
   void Split(NDObject *root);
   NDObject *SplitPush(EagerArea *area, NDObject *input);
   NDObject *Exchange(NDObject *input, int to_aid);
-  bool AppendOp(EagerVector *kernel, NDObject *op);
-  void AppendOps(EagerVector *kernel, const std::vector<NDObject *> &objects) {
-    for (auto it = objects.rbegin(); it != objects.rend(); ++it) {
-      AppendOp(kernel, *it);
-    }
-  }
+  void BuildKernel(EagerVector *kernel, const EagerArea *area);
   void RelocBinds();
   void TunerLaunch(EagerVector *kernel, void *stream);
 
@@ -260,8 +269,7 @@ class _SplitKernel : public VKernel {
     void *extern_code_;
   };
   std::vector<NDObject *> objects_;
-  std::vector<NDObject *> temp_ops_;
-  std::multimap<uint64_t, void *> wss_;
+  SplitContext *__restrict__ ctx_;
   WsAllocFunc ws_alloc_;
   void *user_data_;
   friend EagerArea;
@@ -269,7 +277,7 @@ class _SplitKernel : public VKernel {
 
 class VKernelE : public _SplitKernel {
  public:
-  VKernelE() : _SplitKernel(KernelType::kEager) {}
+  VKernelE();
   ~VKernelE() override;
 
   void Clear() {
@@ -283,7 +291,7 @@ class VKernelE : public _SplitKernel {
 
 class _SplitGraph : public _SplitKernel {
  public:
-  _SplitGraph(KernelType type) : _SplitKernel(type) {}
+  _SplitGraph(KernelType type);
   ~_SplitGraph() override;
   void Append(NDObject *obj) override;
   void Dump(std::ostringstream &oss, const std::string &indent) override;
@@ -306,44 +314,38 @@ class SplitGraphD : public _SplitGraph {
 
 class SplitGraphS : public _SplitGraph {
  public:
-  SplitGraphS() : _SplitGraph(KernelType::kStaticSplit) { SetSlotWorkspace(slot_ws_); }
+  SplitGraphS(bool single_ws) : _SplitGraph(KernelType::kStaticSplit), single_ws_(single_ws) { SetSlotWorkspace(); }
   void Infer() override;
   void CodeGenR(const RelocEntry *relocs, size_t reloc_size) override;
   void SetWsAlloc(WsAllocFunc func, void *user_data) override;
 
  protected:
-  SlotWorkspace slot_ws_;
+  SplitContext::SlotWorkspace slot_ws_;
+  bool single_ws_;
   WsAllocFunc ws_alloc_;
   void *user_data_;
 };
 
 class SplitEagerW : public VKernelE {
  public:
-  SplitEagerW() : VKernelE() { SetSlotWorkspace(slot_ws_); }
+  SplitEagerW() : VKernelE() { SetSlotWorkspace(); }
   void CodeGenR(const RelocEntry *relocs, size_t reloc_size) override;
   void SetWsAlloc(WsAllocFunc func, void *user_data) override;
 
  protected:
-  SlotWorkspace slot_ws_;
   WsAllocFunc ws_alloc_;
   void *user_data_;
 };
 
 class SplitGraphDW : public SplitGraphD {
  public:
-  SplitGraphDW() : SplitGraphD() { SetSlotWorkspace(slot_ws_); }
+  SplitGraphDW() : SplitGraphD() { SetSlotWorkspace(); }
   void CodeGenR(const RelocEntry *relocs, size_t reloc_size) override;
   void SetWsAlloc(WsAllocFunc func, void *user_data) override;
 
  protected:
-  SlotWorkspace slot_ws_;
   WsAllocFunc ws_alloc_;
   void *user_data_;
-};
-
-class SplitGraphSW : public SplitGraphS {
- public:
-  void CodeGenR(const RelocEntry *relocs, size_t reloc_size) override;
 };
 }  // namespace dvm
 #endif  // _DVM_X_KERNEL_H_
