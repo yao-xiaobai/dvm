@@ -503,7 +503,7 @@ void Kernel::Reset(KernelType type) {
       kernel_ = new DynMixKernel();
       break;
     case kStaticSplit:
-      kernel_ = new SplitGraphS();
+      kernel_ = new SplitGraphS(false);
       break;
     case kDynSplit:
       kernel_ = new SplitGraphD();
@@ -512,7 +512,7 @@ void Kernel::Reset(KernelType type) {
       kernel_ = new VKernelE();
       break;
     case kStaticSplitW:
-      kernel_ = new SplitGraphSW();
+      kernel_ = new SplitGraphS(true);
       break;
     case kDynSplitW:
       kernel_ = new SplitGraphDW();
