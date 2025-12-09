@@ -757,7 +757,7 @@ class BinaryScalarOp : public NDObject {
   uint64_t Emit(VectorKernel &k) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
- private:
+ protected:
   int op_type_;
   scode_t scalar_;
 };
@@ -775,7 +775,7 @@ class CompareScalarOp : public FlexOp {
   uint64_t Emit(VectorKernel &k) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
- private:
+ protected:
   int cmp_op_;
   scode_t scalar_;
 };
@@ -901,7 +901,7 @@ class BroadcastScalarOp : public NDObject {
   uint64_t Emit(VectorKernel &k) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
- private:
+ protected:
   scode_t scalar_;
   NDSpaceData ndd_;
 };

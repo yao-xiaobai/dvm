@@ -355,3 +355,37 @@ def test_binarys_bf16(op, func):
     z = t.binary(op, x, 1.5)
     t.store_expect(z, func(a, 1.5), 5e-3)
     assert (t.run_check())
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.parametrize('op, func', [("Add", np.add), ("Mul", np.multiply), ("Div", np.divide),
+                                      ("Maximum", np.maximum), ("Minimum", np.minimum)])
+def test_binary_scalar_ref(op, func):
+    t = Tester('dyn')
+    x = t.load([-1], "float32")
+    s = t.make_int()
+    a = t.binary(op, x, s)
+    out = t.store(a)
+    d1 =  np.random.normal(-10, 10, [1024]).astype(np.float32)
+    t.input(x, d1)
+    for i in [-1, -2, -12, 5, 6, 4]:
+        s.update(i)
+        t.run()
+        assert (t.check(out, func(d1, i)))
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.parametrize('op, func', [("Add", np.add), ("Mul", np.multiply), ("Div", np.divide),
+                                      ("Maximum", np.maximum), ("Minimum", np.minimum)])
+def test_binary_float_scalar_ref(op, func):
+    t = Tester('dyn')
+    x = t.load([-1], "float32")
+    s = t.make_float()
+    a = t.binary(op, x, s)
+    out = t.store(a)
+    d1 =  np.random.normal(-10, 10, [1024]).astype(np.float32)
+    t.input(x, d1)
+    for i in [-1.3, -2.7, -1.111, 5.55]:
+        s.update(i)
+        t.run()
+        assert (t.check(out, func(d1, i)))

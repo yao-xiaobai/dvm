@@ -271,6 +271,50 @@ inline BFloat16 operator-(const BFloat16 &a) {
 inline bool operator>(const BFloat16 &a, const BFloat16 &b) { return static_cast<float>(a) > static_cast<float>(b); }
 inline bool operator<(const BFloat16 &a, const BFloat16 &b) { return static_cast<float>(a) < static_cast<float>(b); }
 
+template <typename T>
+class BroadcastScalarRefOp : public BroadcastScalarOp {
+ public:
+  BroadcastScalarRefOp(T scalar, ShapeRef *shape_ref, DType type_id, NDObject *dummy_load)
+      : BroadcastScalarOp(0, shape_ref, type_id, dummy_load), scalar_ref_(scalar) {}
+  uint64_t Emit(VectorKernel &k) {
+    scalar_ = EncodeScalar(*scalar_ref_, type_id_);
+    return BroadcastScalarOp::Emit(k);
+  }
+
+ private:
+  T scalar_ref_;
+};
+
+template <typename T>
+class CompareScalarRefOp : public CompareScalarOp {
+ public:
+  CompareScalarRefOp(int op_type, NDObject *input, T scalar_ref)
+      : CompareScalarOp(op_type, input, 0), scalar_ref_(scalar_ref) {}
+
+  uint64_t Emit(VectorKernel &k) override {
+    scalar_ = EncodeScalar(*scalar_ref_, type_id_);
+    return CompareScalarOp::Emit(k);
+  }
+
+ private:
+  T scalar_ref_;
+};
+
+template <typename T>
+class BinaryScalarRefOp : public BinaryScalarOp {
+ public:
+  BinaryScalarRefOp(int op_type, NDObject *input, T scalar_ref)
+      : BinaryScalarOp(op_type, input, 0), scalar_ref_(scalar_ref) {}
+
+  uint64_t Emit(VectorKernel &k) override {
+    scalar_ = EncodeScalar(*scalar_ref_, type_id_);
+    return BinaryScalarOp::Emit(k);
+  }
+
+ private:
+  T scalar_ref_;
+};
+
 NDObject *PromotePrecision(Kernel *kernel, dvm::DType promote_dtype, int op_type, NDObject *lhs, NDObject *rhs) {
   auto orig_dtype = lhs->type_id_;
   lhs = kernel->Cast(lhs, promote_dtype);
@@ -294,7 +338,12 @@ NDObject *GetBinaryS(Kernel *kernel, int op_type, T val, NDObject *input) {
     case BinaryOpType::kMul:
     case BinaryOpType::kMaximum:
     case BinaryOpType::kMinimum: {
-      auto obj = new BinaryScalarOp(binary_map[op_type], input, EncodeScalar(val, input->type_id_));
+      NDObject *obj;
+      if constexpr (std::is_pointer<T>::value) {
+        obj = new BinaryScalarRefOp<T>(binary_map[op_type], input, val);
+      } else {
+        obj = new BinaryScalarOp(binary_map[op_type], input, EncodeScalar(val, input->type_id_));
+      }
       vkernel->Append(obj);
       return obj;
     }
@@ -303,8 +352,13 @@ NDObject *GetBinaryS(Kernel *kernel, int op_type, T val, NDObject *input) {
         auto result = GetBinaryS<T, rhs_val>(kernel, op_type, val, kernel->Cast(input, kFloat32));
         return kernel->Cast(result, input->type_id_);
       }
-      auto obj = new BinaryScalarOp(rhs_val ? binary_map[op_type] : lhs_val_binary_map[op_type], input,
-                                    EncodeScalar(val, input->type_id_));
+      NDObject *obj;
+      if constexpr (std::is_pointer<T>::value) {
+        obj = new BinaryScalarRefOp<T>(rhs_val ? binary_map[op_type] : lhs_val_binary_map[op_type], input, val);
+      } else {
+        obj = new BinaryScalarOp(rhs_val ? binary_map[op_type] : lhs_val_binary_map[op_type], input,
+                                 EncodeScalar(val, input->type_id_));
+      }
       vkernel->Append(obj);
       return obj;
     }
@@ -316,35 +370,48 @@ NDObject *GetBinaryS(Kernel *kernel, int op_type, T val, NDObject *input) {
     case BinaryOpType::kLess: {
       auto type_id = input->type_id_;
       if (type_id != kInt32 || g_system.Arch() == kAiCore_C310) {
-        auto obj = new CompareScalarOp(rhs_val ? binary_map[op_type] : lhs_val_binary_map[op_type], input,
-                                       EncodeScalar(val, type_id));
+        NDObject *obj;
+        if constexpr (std::is_pointer<T>::value) {
+          obj = new CompareScalarRefOp<T>(rhs_val ? binary_map[op_type] : lhs_val_binary_map[op_type], input, val);
+        } else {
+          obj = new CompareScalarOp(rhs_val ? binary_map[op_type] : lhs_val_binary_map[op_type], input,
+                                    EncodeScalar(val, type_id));
+        }
         vkernel->Append(obj);
         return obj;
       }
       return nullptr;
     }
     case BinaryOpType::kPow: {
-      if constexpr (rhs_val) {
-        if (isInteger(val)) {
-          return PowS(kernel, input, val);
+      if constexpr (std::is_pointer<T>::value) {
+        return nullptr;
+      } else {
+        if constexpr (rhs_val) {
+          if (isInteger(val)) {
+            return PowS(kernel, input, val);
+          }
+        } else if (val > T(0)) {
+          if (input->type_id_ != kFloat32) {
+            auto result = GetBinaryS<float, false>(kernel, BinaryOpType::kPow, static_cast<float>(val),
+                                                   kernel->Cast(input, kFloat32));
+            return kernel->Cast(result, input->type_id_);
+          }
+          auto tmp = GetBinaryS<float, true>(kernel, BinaryOpType::kMul, std::log(static_cast<float>(val)), input);
+          return kernel->Unary(UnaryOpType::kExp, tmp);
         }
-      } else if (val > T(0)) {
-        if (input->type_id_ != kFloat32) {
-          auto result = GetBinaryS<float, false>(kernel, BinaryOpType::kPow, static_cast<float>(val),
-                                                 kernel->Cast(input, kFloat32));
-          return kernel->Cast(result, input->type_id_);
-        }
-        auto tmp = GetBinaryS<float, true>(kernel, BinaryOpType::kMul, std::log(static_cast<float>(val)), input);
-        return kernel->Unary(UnaryOpType::kExp, tmp);
+        return nullptr;
       }
-      return nullptr;
     }
     case BinaryOpType::kSub: {
-      if constexpr (rhs_val) {
-        return GetBinaryS<T, true>(kernel, BinaryOpType::kAdd, -val, input);
+      if constexpr (std::is_pointer<T>::value) {
+        return nullptr;
       } else {
-        auto neg_input = GetBinaryS<T, true>(kernel, BinaryOpType::kMul, static_cast<T>(-1), input);
-        return GetBinaryS<T, true>(kernel, BinaryOpType::kAdd, val, neg_input);
+        if constexpr (rhs_val) {
+          return GetBinaryS<T, true>(kernel, BinaryOpType::kAdd, -val, input);
+        } else {
+          auto neg_input = GetBinaryS<T, true>(kernel, BinaryOpType::kMul, static_cast<T>(-1), input);
+          return GetBinaryS<T, true>(kernel, BinaryOpType::kAdd, val, neg_input);
+        }
       }
     }
     default:
@@ -652,10 +719,7 @@ NDObject *Kernel::Binary(int op_type, T val, NDObject *rhs) {
   }
   NDObject *obj = GetBinaryS<T, false>(this, op_type, val, rhs);
   if (obj == nullptr) {
-    NDObject *broadcast =
-      new BroadcastScalarOp(EncodeScalar(val, rhs->type_id_), rhs->shape_ref_, rhs->type_id_, nullptr);
-    kernel_->Append(broadcast);
-    return Binary(op_type, broadcast, rhs);
+    return Binary(op_type, Broadcast(val, rhs->shape_ref_, rhs->type_id_, false), rhs);
   }
   return obj;
 }
@@ -667,10 +731,7 @@ NDObject *Kernel::Binary(int op_type, NDObject *lhs, T val) {
   }
   NDObject *obj = GetBinaryS<T, true>(this, op_type, val, lhs);
   if (obj == nullptr) {
-    NDObject *broadcast =
-      new BroadcastScalarOp(EncodeScalar(val, lhs->type_id_), lhs->shape_ref_, lhs->type_id_, nullptr);
-    kernel_->Append(broadcast);
-    return Binary(op_type, lhs, broadcast);
+    return Binary(op_type, lhs, Broadcast(val, lhs->shape_ref_, lhs->type_id_, false));
   }
   return obj;
 }
@@ -683,6 +744,17 @@ template NDObject *Kernel::Binary<float>(int op_type, float val, NDObject *rhs);
 template NDObject *Kernel::Binary<int32_t>(int op_type, int32_t val, NDObject *rhs);
 template NDObject *Kernel::Binary<Float16>(int op_type, Float16 val, NDObject *rhs);
 template NDObject *Kernel::Binary<BFloat16>(int op_type, BFloat16 val, NDObject *rhs);
+
+template NDObject *Kernel::Binary<float *>(int op_type, NDObject *lhs, float *val);
+template NDObject *Kernel::Binary<int32_t *>(int op_type, NDObject *lhs, int32_t *val);
+template NDObject *Kernel::Binary<int64_t *>(int op_type, NDObject *lhs, int64_t *val);
+template NDObject *Kernel::Binary<Float16 *>(int op_type, NDObject *lhs, Float16 *val);
+template NDObject *Kernel::Binary<BFloat16 *>(int op_type, NDObject *lhs, BFloat16 *val);
+template NDObject *Kernel::Binary<float *>(int op_type, float *val, NDObject *rhs);
+template NDObject *Kernel::Binary<int32_t *>(int op_type, int32_t *val, NDObject *rhs);
+template NDObject *Kernel::Binary<int64_t *>(int op_type, int64_t *val, NDObject *rhs);
+template NDObject *Kernel::Binary<Float16 *>(int op_type, Float16 *val, NDObject *rhs);
+template NDObject *Kernel::Binary<BFloat16 *>(int op_type, BFloat16 *val, NDObject *rhs);
 
 NDObject *Kernel::Select(NDObject *cond, NDObject *lhs, NDObject *rhs) {
   if (cond->type_id_ != lhs->type_id_) {
@@ -742,7 +814,12 @@ NDObject *Kernel::Broadcast(T val, ShapeRef *shape, DType type, bool dummy_load)
     load = new NDLoadDummy(type);
     kernel_->Append(load);
   }
-  auto obj = new BroadcastScalarOp(EncodeScalar(val, type), shape, type, load);
+  NDObject *obj;
+  if constexpr (std::is_pointer<T>::value) {
+    obj = new BroadcastScalarRefOp<T>(val, shape, type, load);
+  } else {
+    obj = new BroadcastScalarOp(EncodeScalar(val, type), shape, type, load);
+  }
   kernel_->Append(obj);
   return obj;
 }
@@ -751,6 +828,11 @@ template NDObject *Kernel::Broadcast<float>(float val, ShapeRef *shape, DType ty
 template NDObject *Kernel::Broadcast<int32_t>(int32_t val, ShapeRef *shape, DType type, bool dummy_load);
 template NDObject *Kernel::Broadcast<Float16>(Float16 val, ShapeRef *shape, DType type, bool dummy_load);
 template NDObject *Kernel::Broadcast<BFloat16>(BFloat16 val, ShapeRef *shape, DType type, bool dummy_load);
+template NDObject *Kernel::Broadcast<float *>(float *val, ShapeRef *shape, DType type, bool dummy_load);
+template NDObject *Kernel::Broadcast<int32_t *>(int32_t *val, ShapeRef *shape, DType type, bool dummy_load);
+template NDObject *Kernel::Broadcast<int64_t *>(int64_t *val, ShapeRef *shape, DType type, bool dummy_load);
+template NDObject *Kernel::Broadcast<Float16 *>(Float16 *val, ShapeRef *shape, DType type, bool dummy_load);
+template NDObject *Kernel::Broadcast<BFloat16 *>(BFloat16 *val, ShapeRef *shape, DType type, bool dummy_load);
 
 NDObject *Kernel::Broadcast(NDObject *input, ShapeRef *shape) {
   if (input->type_id_ == DType::kBool) {
