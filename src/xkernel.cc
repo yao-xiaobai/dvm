@@ -960,21 +960,54 @@ class EagerVector : public VectorKernel {
       return DoCodeGen(core_total);
     }
     PrepareTiling();
-    auto GetWorkLoad = [](EagerVector *k) -> uint64_t { return k->tile_size_ * k->objects_.size(); };
-    uint64_t prim_load = GetWorkLoad(this);
-    uint64_t total_load = prim_load;
-    uint64_t other_loads[EagerVector::kMaxPvNum];
-    uint64_t code_reserve = ReserveCodeSize();
-    uint64_t child_num = prim_load ? 1 : 0;
-    for (int i = 0; i < other_num; ++i) {
-      auto k = others[i];
-      k->BuildDomain();
-      k->PrepareTiling();
-      other_loads[i] = GetWorkLoad(k);
-      if (other_loads[i]) {
-        total_load += other_loads[i];
-        code_reserve += k->ReserveCodeSize();
+    struct ChildNode {
+      EagerVector *kernel;
+      uint64_t load;
+      ChildNode *next;
+    };
+    ChildNode children[EagerVector::kMaxPvNum + 1];
+    ChildNode *head = nullptr;
+    ChildNode *tail = nullptr;
+    uint64_t total_load = 0;
+    uint64_t child_num = 0;
+    uint64_t code_reserve = 0;
+    for (int i = 0; i < other_num + 1; ++i) {
+      EagerVector *kernel;
+      if (i < other_num) {
+        kernel = others[i];
+        kernel->BuildDomain();
+        kernel->PrepareTiling();
+      } else {
+        kernel = this;
+      }
+      uint64_t load = kernel->tile_size_ * kernel->objects_.size();
+      if (load > 0) {
+        ChildNode *node = &children[child_num];
+        node->load = load;
+        node->kernel = kernel;
+        node->next = nullptr;
+        total_load += load;
         child_num++;
+        code_reserve += kernel->ReserveCodeSize();
+        if (head == nullptr) {
+          head = tail = node;
+        } else if (load <= head->load) {
+          node->next = head;
+          head = node;
+        } else if (load >= tail->load) {
+          tail->next = node;
+          tail = node;
+        } else {
+          auto last = head;
+          for (auto x = last->next; x; x = x->next) {
+            if (load <= x->load) {
+              last->next = node;
+              node->next = x;
+              break;
+            }
+            last = x;
+          }
+        }
       }
     }
     if (unlikely(child_num == 0)) {
@@ -984,7 +1017,9 @@ class EagerVector : public VectorKernel {
     PCodeEncoder encoder;
     encoder.Reset(&code_, Code::kTargetVec, child_num, code_reserve);
     uint64_t block_begin = 0;
-    auto GenChild = [this, &encoder, &block_begin, &core_total, &total_load](uint64_t workload, EagerVector *k) {
+    for (auto node = head; node; node = node->next) {
+      uint64_t workload = node->load;
+      auto k = node->kernel;
       uint64_t core_limit = std::max((core_total - block_begin) * workload / total_load, 1ul);
       auto code_begin = encoder.ProgData();
       uint64_t code_size = k->DoCodeGen(core_limit, code_begin, k->ReserveCodeSize()) - code_begin;
@@ -994,18 +1029,12 @@ class EagerVector : public VectorKernel {
       auto prog = encoder.Append(Code::GenEntryV(k->tile_num_, block_dim, code_size), code_size);
       encoder.AssignAiv(block_begin, block_dim, prog);
       block_begin += block_dim;
-    };
-    if (prim_load) {
-      GenChild(prim_load, this);
-    }
-    for (int i = 0; i < other_num; ++i) {
-      if (other_loads[i]) {
-        auto k = others[i];
-        GenChild(other_loads[i], k);
+      if (k != this) {
         code_.Combine(k->code_, 0);
       }
     }
     encoder.Submit(block_begin);
+    ASSERT(block_begin <= core_total);
     return 0;
   }
 
@@ -1176,7 +1205,7 @@ _SplitKernel::_SplitKernel(KernelType type) : VKernel(type) {
     if (const char *width = getenv("DVM_EAGER_PV_WIDTH"); width != nullptr) {
       g_eager_pv_width = std::stoi(width);
     } else {
-      g_eager_pv_width = g_system.deterministic_ ? 0 : 8;
+      g_eager_pv_width = g_system.deterministic_ ? 0 : 4;
     }
     ASSERT(g_eager_pv_width <= EagerVector::kMaxPvNum);
   }

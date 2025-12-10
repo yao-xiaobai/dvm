@@ -89,3 +89,16 @@ def test_eager_inverse_execute_sequence():
     y11 = t.store_expect(x10, y11_numpy)
     assert t.run_check()
 
+
+def test_eager_pv_blockdim_overflow():
+    t = Tester("eager")
+    x0_a = np.random.normal(0, 0.1, [4096, 40000]).astype(np.float32)
+    x0 = t.load(x0_a)
+    x1 = t.reduce("sum", x0, (0,), True)
+    t.store_expect(x1, np.sum(x0_a, (0,), keepdims=True), 1e-3)
+    for i in range(8):
+        x2_a = np.random.normal(0, 0.1, [8]).astype(np.float32)
+        x2 = t.load(x2_a)
+        x3 = t.binary("Add", x2, 0.1)
+        t.store_expect(x3, x2_a + 0.1)
+    assert t.run_check()
