@@ -960,17 +960,11 @@ class EagerVector : public VectorKernel {
       return DoCodeGen(core_total);
     }
     PrepareTiling();
-    struct ChildNode {
-      EagerVector *kernel;
-      uint64_t load;
-      ChildNode *next;
-    };
-    ChildNode children[EagerVector::kMaxPvNum + 1];
-    ChildNode *head = nullptr;
-    ChildNode *tail = nullptr;
+    std::pair<EagerVector *, uint64_t> children[EagerVector::kMaxPvNum + 1];
     uint64_t total_load = 0;
-    uint64_t child_num = 0;
     uint64_t code_reserve = 0;
+    int child_num = 0;
+    int max_idx = 0;
     for (int i = 0; i < other_num + 1; ++i) {
       EagerVector *kernel;
       if (i < other_num) {
@@ -982,44 +976,30 @@ class EagerVector : public VectorKernel {
       }
       uint64_t load = kernel->tile_size_ * kernel->objects_.size();
       if (load > 0) {
-        ChildNode *node = &children[child_num];
-        node->load = load;
-        node->kernel = kernel;
-        node->next = nullptr;
+        auto &node = children[child_num];
+        node.first = kernel;
+        node.second = load;
+        if (max_idx > 0 && load >= children[max_idx].second) {
+          max_idx = child_num;
+        }
         total_load += load;
         child_num++;
         code_reserve += kernel->ReserveCodeSize();
-        if (head == nullptr) {
-          head = tail = node;
-        } else if (load <= head->load) {
-          node->next = head;
-          head = node;
-        } else if (load >= tail->load) {
-          tail->next = node;
-          tail = node;
-        } else {
-          auto last = head;
-          for (auto x = last->next; x; x = x->next) {
-            if (load <= x->load) {
-              last->next = node;
-              node->next = x;
-              break;
-            }
-            last = x;
-          }
-        }
       }
     }
     if (unlikely(child_num == 0)) {
       code_.UpdateIdle();
       return 0;
     }
+    if (max_idx != child_num - 1) {
+      std::swap(children[max_idx], children[child_num - 1]); // avoid blockdim overflow
+    }
     PCodeEncoder encoder;
     encoder.Reset(&code_, Code::kTargetVec, child_num, code_reserve);
     uint64_t block_begin = 0;
-    for (auto node = head; node; node = node->next) {
-      uint64_t workload = node->load;
-      auto k = node->kernel;
+    for (int i = 0; i < child_num; ++i) {
+      auto k = children[i].first;
+      uint64_t workload = children[i].second;
       uint64_t core_limit = std::max((core_total - block_begin) * workload / total_load, 1ul);
       auto code_begin = encoder.ProgData();
       uint64_t code_size = k->DoCodeGen(core_limit, code_begin, k->ReserveCodeSize()) - code_begin;
@@ -1708,7 +1688,6 @@ void _SplitKernel::SetSlotWorkspace() {
 
 void _SplitKernel::SlotCodeGen(const RelocEntry *relocs, size_t reloc_size) {
   auto add_reloc = [this](uint64_t &insn, uint64_t ws_size) {
-    if (insn > ws_size) return;
     auto op = new NDLoadDummy(kFloat32);
     objects_.push_back(op);
     op->addr_.data = insn;
@@ -1726,6 +1705,9 @@ void _SplitKernel::SlotCodeGen(const RelocEntry *relocs, size_t reloc_size) {
           add_reloc(code->gm_bias, ws_size);
         }
         add_reloc(code->gm_c, ws_size);
+        if (mm->obj_id_ == ObjectType::kGmmOp) {
+          add_reloc(code->gm_group_list, ws_size);
+        }
       } else {
         static_cast<NDAccess *>(mm->lhs_)->addr_.Update(&code->gm_a);
         static_cast<NDAccess *>(mm->rhs_)->addr_.Update(&code->gm_b);
@@ -1733,6 +1715,10 @@ void _SplitKernel::SlotCodeGen(const RelocEntry *relocs, size_t reloc_size) {
           static_cast<NDAccess *>(mm->bias_)->addr_.Update(&code->gm_bias);
         }
         static_cast<NDAccess *>(mm->output_)->addr_.Update(&code->gm_c);
+        if (mm->obj_id_ == ObjectType::kGmmOp) {
+          auto gmm = static_cast<GmmOp *>(mm);
+          static_cast<NDAccess *>(gmm->group_list_)->addr_.Update(&code->gm_group_list);
+        }
       }
       if (code->flags & V_CUBE_FLAG_GROUP_SET) {
         add_reloc(code->gm_pos, ws_size);
@@ -1808,15 +1794,33 @@ void _SplitGraph::Append(NDObject *obj) {
 }
 
 void _SplitGraph::Infer() {
+  auto replace_cube = [](NDObject *op, NDObject *&input) {
+    auto mm = static_cast<CubeOp *>(input);
+    auto real_out = reinterpret_cast<NDObject *>(mm->block_dim_);
+    if (real_out != mm) {
+      input = real_out;
+    } else if (op->IsStore()) {
+      mm->output_ = static_cast<NDAccess *>(op);
+    }
+  };
   for (auto op : build_ops_) {
-    if (op->obj_id_ == kCubeOp) {
+    if (op->IsCube()) {
       auto mm = static_cast<CubeOp *>(op);
       // TODO: cube support reuse
       mm->atomic_add_ = false;
       mm->batch_fold_ = false;
       mm->set_real_ = false;
-      AppendCube(mm);
+      auto real_out = AppendCube(mm);
+      mm->block_dim_ = reinterpret_cast<uint64_t>(real_out);
     } else {
+      if (auto lhs = op->lhs_) {
+        if (lhs->IsCube()) {
+          replace_cube(op, op->lhs_);
+        }
+        if (auto rhs = op->rhs_; rhs && rhs->IsCube()) {
+          replace_cube(op, op->rhs_);
+        }
+      }
       _SplitKernel::Append(op);
     }
   }
@@ -1845,7 +1849,7 @@ void SplitGraphD::Append(NDObject *op) {
       tracker_.RecordRhs(op);
       if (op->flags_ & OBJ_FLAG_XHS) {
         tracker_.RecordXhs(op);
-      } else if (op->obj_id_ == kCubeOp) {
+      } else if (op->IsCube()) {
         tracker_.Record(&static_cast<CubeOp *>(op)->bias_);
       }
     }

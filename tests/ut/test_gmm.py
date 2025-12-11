@@ -337,3 +337,19 @@ def test_gmm_group_list_type_2(m, n, k, group_list):
     res = t.binary("Add", d_d, res)
     t.store_expect(res, expect.astype(np.float16).astype(np.float32) + d, 1e-3)
     assert t.run_check()
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.mix
+def test_gmm_split_graph():
+    x = Tester.fast_random_normal(0, 0.01, [4096, 4096]).astype(np.float16)
+    w = Tester.fast_random_normal(0, 0.01, [4, 4096, 4096]).astype(np.float16)
+    group_list = np.array([10, 256, 3000, 4096]).astype(np.int64)
+    expect = np_gmm_split_m(x, w, None, group_list)
+    t = Tester("split")
+    x_d = t.load(x)
+    w_d = t.load(w)
+    group_list_d = t.load(group_list)
+    res = t.gmm(x_d, w_d, False, False, None, group_list_d, 0)
+    t.store_expect(res, expect)
+    assert t.run_check()
