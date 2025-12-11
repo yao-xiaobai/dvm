@@ -41,6 +41,7 @@ def test_split_static_vec(mode):
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.mix
 @pytest.mark.parametrize('mode', ["split", "split_w"])
 def test_split_static_matmul_with_bias(mode):
     t = Tester(mode)
@@ -86,6 +87,7 @@ def test_split_dyn_vec(mode):
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.mix
 @pytest.mark.parametrize('mode', ["dyn_split", "dyn_split_w"])
 def test_split_dyn_matmul(mode):
     t = Tester(mode)
@@ -122,3 +124,25 @@ def test_split_dyn_atomic_reloc():
         t.input(x, x_data)
         t.run()
         assert(t.check(out, np.sum(x_data, (0,), keepdims=True)))
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.mix
+@pytest.mark.parametrize('x_shape, y_shape, mode', [
+    [[1024, 2048], [2048, 2048], "split"],
+    [[1024, 2048], [2048, 2048], "dyn_split"],
+    [[1024, 40960], [40960, 4096], "split"],
+])
+def test_split_matmul_store(x_shape, y_shape, mode):
+    t = Tester(mode)
+    x_data = t.fast_random_normal(0, 0.1, x_shape).astype(np.float16)
+    y_data = t.fast_random_normal(0, 0.1, y_shape).astype(np.float16)
+    x = t.load(x_data)
+    y = t.load(y_data)
+    x = t.binary("Mul", x, 0.5)
+    x = t.matmul(x, y, False, False)
+    res = np.matmul((x_data * 0.5).astype(np.float32), y_data.astype(np.float32)).astype(np.float16)
+    t.store_expect(x, res)
+    x = t.binary("Add", x, 0.1)
+    t.store_expect(x, res + 0.1)
+    assert (t.run_check())
