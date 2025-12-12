@@ -17,11 +17,120 @@
 #include <queue>
 #include <unordered_map>
 #include <climits>
+#include <memory>
 #include <securec.h>
 #include "kernel.h"
 #include "xkernel.h"
 
 namespace dvm {
+class IdleCleanWrap : public CodeWrap {
+ public:
+  ~IdleCleanWrap() override { Clear(); }
+
+  void CodeGen(const std::vector<NDObject *> &cleans) {
+    Clear();
+    for (auto op : cleans) {
+      auto store = static_cast<NDAccess *>(op);
+      auto k = new VKernelD();
+      KernelBuilder b(k);
+      auto broadcast = b.Broadcast(0, store->shape_ref_, store->type_id_, true);
+      auto out = static_cast<NDAccess *>(b.Store(store->addr_.gm, broadcast));
+      k->CodeGen();
+      auto &addr = store->addr_;
+      addr.Update(&addr.data);
+      k->code_.BindOpFast(out->addr_, addr);
+      kernels_.push_back(k);
+    }
+  }
+
+  void Clear() {
+    if (!kernels_.empty()) {
+      for (auto k : kernels_) {
+        delete k;
+      }
+      kernels_.clear();
+    }
+  }
+
+  int LaunchWrap(void *workspace, void *stream) override {
+    for (auto k : kernels_) {
+      k->code_.RelocBinds(nullptr);
+      k->code_.Launch(nullptr, stream);
+    }
+    return 0;
+  }
+
+  bool DasWrap(std::ostringstream &oss) override {
+    for (auto k : kernels_) {
+      k->code_.DisAssemble(oss);
+    }
+    oss << "\nvmain.idle() {}";
+    return false;
+  }
+
+ private:
+  std::vector<VKernelD *> kernels_;
+};
+
+class IdleCodeWrap : public CodeWrap {
+ public:
+  int LaunchWrap(void *workspace, void *stream) override { return 0; }
+  bool DasWrap(std::ostringstream &oss) override {
+    oss << "vmain.idle() {}";
+    return false;
+  }
+
+  IdleCleanWrap *Erase(VKernel *k) {
+    std::lock_guard<std::mutex> guard(mutex_);
+    auto it = wraps_.find(k);
+    if (it != wraps_.end()) {
+      auto wrap = it->second;
+      wraps_.erase(it);
+      return wrap;
+    }
+    return nullptr;
+  }
+
+  IdleCleanWrap *Get(VKernel *k) {
+    std::lock_guard<std::mutex> guard(mutex_);
+    auto it = wraps_.find(k);
+    if (it != wraps_.end()) {
+      return it->second;
+    } else {
+      auto wrap = new IdleCleanWrap();
+      wraps_[k] = wrap;
+      return wrap;
+    }
+  }
+
+ private:
+  std::mutex mutex_;
+  std::unordered_map<VKernel *, IdleCleanWrap *> wraps_;
+};
+
+static std::unique_ptr<IdleCodeWrap> g_idle_wrap;
+
+VKernel::~VKernel() {
+  if (g_idle_wrap) {
+    if (auto wrap = g_idle_wrap->Erase(this)) {
+      delete wrap;
+    }
+  }
+}
+
+void VKernel::UpdateIdle(const std::vector<NDObject *> &cleans) {
+  if (!g_idle_wrap) {
+    g_idle_wrap = std::make_unique<IdleCodeWrap>();
+  }
+  if (cleans.empty()) {
+    code_.InsertWrap(g_idle_wrap.get());
+  } else {
+    auto wrap = g_idle_wrap->Get(this);
+    wrap->CodeGen(cleans);
+    code_.InsertWrap(wrap);
+  }
+}
+
 class CodeGenHelper {
  public:
   struct EventManager {
@@ -1319,6 +1428,31 @@ NDAccess *VectorKernel::FindInplaceStore(NDAccess *load, const std::function<boo
     }
   }
   return nullptr;
+}
+
+void VectorKernel::CollectIdle(std::vector<NDObject *> &cleans) {
+  for (auto op : objects_) {
+    if (op->IsStore()) {
+      auto shape = op->shape_ref_->data;
+      auto size = op->shape_ref_->size;
+      bool zero = false;
+      for (size_t i = 0; i < size; ++i) {
+        if (auto dim = *shape++; dim == 0) {
+          zero = true;
+          break;
+        }
+      }
+      if (!zero) {
+        cleans.push_back(op);
+      }
+    }
+  }
+}
+
+void VectorKernel::ProcessIdle() {
+  std::vector<NDObject *> cleans;
+  CollectIdle(cleans);
+  UpdateIdle(cleans);
 }
 
 VKernelS::~VKernelS() {
