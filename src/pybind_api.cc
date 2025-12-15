@@ -873,15 +873,15 @@ py::object KernelPy::Perf() {
     PrepareIO();
   }
   runner_->Run(kernel_, workspace_, true);
-  TimeProfiler profiler;
+  RepeatProfiler profiler;
+  profiler.Reset();
   for (size_t i = 0; i < TEST_NUM; i++) {
     ResetStoreMemory(stores_);
-    profiler.RecordStart();
+    profiler.RecordStart(nullptr);
     runner_->Run(kernel_, workspace_, false);
-    profiler.RecordEnd();
+    profiler.RecordEnd(nullptr);
   }
-  auto [min_us, max_us, total_us] = profiler.GetResult();
-  return py::make_tuple(py::float_(min_us), py::float_(max_us), py::float_(total_us / float(TEST_NUM)));
+  return py::make_tuple(py::float_(profiler.min_us_), py::float_(profiler.max_us_), py::float_(profiler.total_us_ / float(TEST_NUM)));
 }
 
 py::object KernelPy::Msprof(const std::string &path, int64_t test_num) {

@@ -357,8 +357,8 @@ def test_eager_load_reuse():
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_eager_lazy_tuner():
-    Tester.set_online_tuning(True)
     t = Tester("eager")
+    Tester.set_online_tuning(True)
     shape = [4096, 4096]
     a = np.random.normal(0, 0.01, shape).astype(np.float16)
     b = np.random.normal(0, 0.01, shape).astype(np.float16)

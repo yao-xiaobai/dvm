@@ -167,7 +167,7 @@ void MsprofHelper::ReportTask() {
   }
 }
 
-TimeProfiler::TimeProfiler() : min_us_(1e6), max_us_(0.0f), total_us_(0.0f) {
+TimeProfiler::TimeProfiler() {
   ERROR_CHECK(aclrtCreateEventExWithFlag(&start_, ACL_EVENT_TIME_LINE));
   ERROR_CHECK(aclrtCreateEventExWithFlag(&end_, ACL_EVENT_TIME_LINE));
 }
@@ -176,19 +176,4 @@ TimeProfiler::~TimeProfiler() {
   ERROR_CHECK(aclrtDestroyEvent(start_));
   ERROR_CHECK(aclrtDestroyEvent(end_));
 }
-
-void TimeProfiler::RecordStart() { ERROR_CHECK(aclrtRecordEvent(start_, nullptr)); }
-
-void TimeProfiler::RecordEnd() {
-  ERROR_CHECK(aclrtRecordEvent(end_, nullptr));
-  ERROR_CHECK(aclrtSynchronizeStream(nullptr));
-  float time_us = 0.0f;
-  ERROR_CHECK(aclrtEventElapsedTime(&time_us, start_, end_));
-  time_us *= 1000.0;
-  min_us_ = std::min(min_us_, time_us);
-  max_us_ = std::max(max_us_, time_us);
-  total_us_ += time_us;
-}
-
-std::tuple<float, float, float> TimeProfiler::GetResult() { return std::make_tuple(min_us_, max_us_, total_us_); }
 }  // namespace dvm
