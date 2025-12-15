@@ -129,9 +129,9 @@ struct ShapeRef {
 
 class Float16 {
  public:
-  explicit Float16(const uint16_t &v) : value_(v) {}
-  explicit Float16(const float &v);
-  explicit Float16(const int32_t &v);
+  explicit Float16(uint16_t v) : value_(v) {}
+  explicit Float16(float v);
+  explicit Float16(int32_t v);
   explicit operator float() const;
   explicit operator int32_t() const;
   uint16_t int_value() const { return value_; }
@@ -142,9 +142,9 @@ class Float16 {
 
 class BFloat16 {
  public:
-  explicit BFloat16(const uint16_t &v) : value_(v) {}
-  explicit BFloat16(const float &v);
-  explicit BFloat16(const int32_t &v);
+  explicit BFloat16(uint16_t v) : value_(v) {}
+  explicit BFloat16(float v);
+  explicit BFloat16(int32_t v);
   explicit operator float() const;
   explicit operator int32_t() const;
   uint16_t int_value() const { return value_; }

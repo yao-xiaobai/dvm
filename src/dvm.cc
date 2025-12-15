@@ -499,13 +499,13 @@ class ReshapeRankOp : public ReshapeOp {
 };
 }  // namespace
 
-Float16::Float16(const float &v) : Float16(EncoderFP16(v)) {}
-Float16::Float16(const int32_t &v) : Float16(static_cast<float>(v)) {}
+Float16::Float16(float v) : Float16(EncoderFP16(v)) {}
+Float16::Float16(int32_t v) : Float16(static_cast<float>(v)) {}
 Float16::operator float() const { return ToFloat32(*this); }
 Float16::operator int32_t() const { return static_cast<int32_t>(ToFloat32(*this)); }
 
-BFloat16::BFloat16(const float &v) : BFloat16(EncoderBF16(v)) {}
-BFloat16::BFloat16(const int32_t &v) : BFloat16(static_cast<float>(v)) {}
+BFloat16::BFloat16(float v) : BFloat16(EncoderBF16(v)) {}
+BFloat16::BFloat16(int32_t v) : BFloat16(static_cast<float>(v)) {}
 BFloat16::operator float() const { return ToFloat32(*this); }
 BFloat16::operator int32_t() const { return static_cast<int32_t>(ToFloat32(*this)); }
 

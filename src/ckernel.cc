@@ -256,11 +256,10 @@ int HcclCommWrap::LaunchWrap(void *workspace, void *stream) {
   }
   auto comm_stream = g_system.CommStream();
   aclrtEvent event;
-  ERROR_CHECK(aclrtCreateEvent(&event));
+  ERROR_CHECK(aclrtCreateEventExWithFlag(&event, ACL_EVENT_SYNC));
   auto ret = comm_->Launch(0, count_, comm_stream);
   ERROR_CHECK(aclrtRecordEvent(event, comm_stream));
   ERROR_CHECK(aclrtStreamWaitEvent(stream, event));
-  ERROR_CHECK(aclrtResetEvent(event, stream));
   ERROR_CHECK(aclrtDestroyEvent(event));
   return ret;
 }
@@ -326,7 +325,6 @@ int PrevCommWrap::LaunchWrap(void *workspace, void *stream) {
   // TODO: donot wait if comm_stream is from user
   ERROR_CHECK(aclrtRecordEvent(event_, comm_stream));
   ERROR_CHECK(aclrtStreamWaitEvent(stream, event_));
-  ERROR_CHECK(aclrtResetEvent(event_, stream));
   return 0;
 }
 
@@ -350,7 +348,6 @@ int CommPostWrap::LaunchWrap(void *workspace, void *stream) {
   if (kernel_->tail_.code) {
     pipe_launch(kernel_->tail_);
   }
-  ERROR_CHECK(aclrtResetEvent(event_, stream));
   return 0;
 }
 

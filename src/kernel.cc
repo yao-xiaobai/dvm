@@ -1383,7 +1383,7 @@ uint64_t VKernelS::BrokerCodeGen(VKernel **hold_kernel) {
       k->objects_.push_back(load);
       k->build_ops_.push_back(load);
       stage->StageLoad(k, load, store);
-      tracker.RecordLhs(op);
+      tracker.Record(&op->lhs_);
       op->lhs_ = load;
     }
     k->objects_.push_back(op);
