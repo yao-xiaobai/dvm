@@ -1265,13 +1265,6 @@ class GraphTracker {
  public:
   GraphTracker() = default;
   ~GraphTracker() = default;
-
-  void RecordLhs(NDObject *op) { records_.emplace_back(&op->lhs_, op->lhs_); }
-  void RecordRhs(NDObject *op) { records_.emplace_back(&op->rhs_, op->rhs_); }
-  void RecordXhs(NDObject *op) {
-    auto flex = static_cast<FlexOp *>(op);
-    records_.emplace_back(&flex->xhs_, flex->xhs_);
-  }
   void Record(NDObject **op_addr) { records_.emplace_back(op_addr, *op_addr); }
   void Recover() {
     for (auto it = records_.rbegin(); it != records_.rend(); ++it) {

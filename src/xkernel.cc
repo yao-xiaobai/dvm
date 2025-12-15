@@ -512,11 +512,11 @@ void DynMixKernel::Record() {
     static_cast<VKernelD *>(post_fusion_)->Recover();
     for (auto &op : post_fusion_->build_ops_) {
       if (op->lhs_) {
-        tracker_.RecordLhs(op);
+        tracker_.Record(&op->lhs_);
         if (op->rhs_) {
-          tracker_.RecordRhs(op);
+          tracker_.Record(&op->rhs_);
           if (op->flags_ & OBJ_FLAG_XHS) {
-            tracker_.RecordXhs(op);
+            tracker_.Record(&static_cast<FlexOp *>(op)->xhs_);
           }
         }
       }
@@ -1858,11 +1858,11 @@ void _SplitGraph::Dump(std::ostringstream &oss, const std::string &indent) {
 
 void SplitGraphD::Append(NDObject *op) {
   if (op->lhs_) {
-    tracker_.RecordLhs(op);
+    tracker_.Record(&op->lhs_);
     if (op->rhs_) {
-      tracker_.RecordRhs(op);
+      tracker_.Record(&op->rhs_);
       if (op->flags_ & OBJ_FLAG_XHS) {
-        tracker_.RecordXhs(op);
+        tracker_.Record(&static_cast<FlexOp *>(op)->xhs_);
       } else if (op->IsCube()) {
         tracker_.Record(&static_cast<CubeOp *>(op)->bias_);
       }

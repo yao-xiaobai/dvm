@@ -471,7 +471,7 @@ BasicBlock::iterator BasicBlock::Move(BasicBlock::iterator iter, NDObject *obj) 
 void BasicBlock::UpdateInput(NDObject *obj, NDObject *old, NDObject *update) {
   if (obj->lhs_ == old) {
     if (tracker_) {
-      tracker_->RecordLhs(obj);
+      tracker_->Record(&obj->lhs_);
     }
     obj->lhs_ = update;
     if (obj->SharedNdd()) {
@@ -494,16 +494,17 @@ void BasicBlock::UpdateInput(NDObject *obj, NDObject *old, NDObject *update) {
     }
   } else if (obj->rhs_ == old) {
     if (tracker_) {
-      tracker_->RecordRhs(obj);
+      tracker_->Record(&obj->rhs_);
     }
     obj->rhs_ = update;
   } else {
     // Now only select have more than 2 inputs
     ASSERT(obj->flags_ & OBJ_FLAG_XHS);
+    auto flex = static_cast<FlexOp *>(obj);
     if (tracker_) {
-      tracker_->RecordXhs(obj);
+      tracker_->Record(&flex->xhs_);
     }
-    static_cast<FlexOp *>(obj)->xhs_ = update;
+    flex->xhs_ = update;
   }
 }
 
@@ -581,7 +582,7 @@ void InsertRemovePad(BasicBlock &block) {
         auto remove_pad = new RemovePadOp(iter->lhs_);
         remove_pad->nd_ = iter->lhs_->nd_;
         if (auto tracker = block.Tracker()) {
-          tracker->RecordLhs(iter.get());
+          tracker->Record(&iter->lhs_);
         }
         iter->lhs_ = remove_pad;
         block.Insert(iter, remove_pad);

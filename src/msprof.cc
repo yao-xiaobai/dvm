@@ -168,8 +168,8 @@ void MsprofHelper::ReportTask() {
 }
 
 TimeProfiler::TimeProfiler() : min_us_(1e6), max_us_(0.0f), total_us_(0.0f) {
-  ERROR_CHECK(aclrtCreateEvent(&start_));
-  ERROR_CHECK(aclrtCreateEvent(&end_));
+  ERROR_CHECK(aclrtCreateEventExWithFlag(&start_, ACL_EVENT_TIME_LINE));
+  ERROR_CHECK(aclrtCreateEventExWithFlag(&end_, ACL_EVENT_TIME_LINE));
 }
 
 TimeProfiler::~TimeProfiler() {

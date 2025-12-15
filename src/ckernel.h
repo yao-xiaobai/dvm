@@ -200,7 +200,7 @@ class HcclCommKernel : public VKernel {
 
 class PrevCommWrap : public CodeWrap {
  public:
-  PrevCommWrap(ShardKernel *prev, CommTask *comm) : kernel_(prev), comm_(comm) { aclrtCreateEvent(&event_); }
+  PrevCommWrap(ShardKernel *prev, CommTask *comm) : kernel_(prev), comm_(comm) { aclrtCreateEventExWithFlag(&event_, ACL_EVENT_SYNC); }
   ~PrevCommWrap() { aclrtDestroyEvent(event_); }
   int LaunchWrap(void *workspace, void *stream) override;
 
