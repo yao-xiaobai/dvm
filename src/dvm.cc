@@ -38,7 +38,7 @@ static const BinarySOpType lhs_val_binary_map[kBinaryOpEnd] = {
   kEquals, kNotEquals, kLesss,        kLessEquals, kGreaters, kGreaterEquals, kAdds,         kBinarySOpEnd,
   kMuls,   ksDiv,      kBinarySOpEnd, kMaximums,   kMinimums, kBinarySOpEnd,  kBinarySOpEnd,
 };
-
+static constexpr const char* kUnnamedDvmOp = "UnnamedDvmOp";
 template <typename T>
 struct TypeTrait {
   static constexpr DType ID = kTypeEnd;
@@ -540,7 +540,7 @@ void Comm::Init(void *hccl_comm) {
 #define ASSERT_KTYPE_SPLIT(type) \
   ASSERT(type == KernelType::kEager || type == KernelType::kStaticSplit || type == KernelType::kDynSplit)
 
-Kernel::Kernel() : kernel_{nullptr}, msprof_helper_{nullptr}, op_name_{nullptr}, op_fullname_{nullptr} {
+Kernel::Kernel() : kernel_{nullptr}, msprof_helper_{nullptr}, op_name_{kUnnamedDvmOp}, op_fullname_{kUnnamedDvmOp} {
   g_system.Init();
 }
 
