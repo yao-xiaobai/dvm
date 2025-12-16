@@ -153,15 +153,15 @@ void OnlineCubeTuner::Tuning(TuneData &td, const TuningInfo &parameter) {
   ManualCubeTuner tuner(parameter);
   static_cast<MixKernel *>(td.kernel.GetImpl())->SetTuner(&tuner);
   td.kernel.CodeGen();
-  TimeProfiler profiler;
+  RepeatProfiler profiler;
+  profiler.Reset();
   uint32_t test_num = 10;
   for (uint32_t i = 0; i < test_num; i++) {
-    profiler.RecordStart();
+    profiler.RecordStart(nullptr);
     ERROR_CHECK(td.kernel.Launch(nullptr, nullptr));
-    profiler.RecordEnd();
+    profiler.RecordEnd(nullptr);
   }
-  auto [min_us, max_us, total_us] = profiler.GetResult();
-  auto mean_time = (total_us - min_us - max_us) / (test_num - 2);
+  auto mean_time = (profiler.total_us_ - profiler.min_us_ - profiler.max_us_) / (test_num - 2);
   if (mean_time < td.best_time) {
     td.best_time = mean_time;
     td.best_para = parameter;
@@ -240,21 +240,12 @@ int LazyCubeTuner::Launch(CubeOp *op, Code &code, void *stream) {
   if (space_idx == (uint32_t)-1) {
     return code.Launch(nullptr, stream);
   }
-  aclrtEvent start, end;
-  auto err1 = aclrtCreateEventExWithFlag(&start, ACL_EVENT_TIME_LINE);
-  auto err2 = aclrtCreateEventExWithFlag(&end, ACL_EVENT_TIME_LINE);
-  if (err1 || err2) return -1;
-  auto err3 = aclrtRecordEvent(start, stream);
-  auto err4 = code.Launch(nullptr, stream);
-  auto err5 = aclrtRecordEvent(end, stream);
-  auto err6 = aclrtSynchronizeStream(stream);
-  if (err3 || err4 || err5 || err6) return -1;
-  float time = 0.0f;
-  auto err7 = aclrtEventElapsedTime(&time, start, end);
-  (void)aclrtDestroyEvent(start);
-  (void)aclrtDestroyEvent(end);
+  TimeProfiler profiler;
+  profiler.RecordStart(stream);
+  auto err = code.Launch(nullptr, stream);
+  float time = profiler.RecordEnd(stream);
   auto ctx = context_[GenKey(op, cube_code)];
-  if (!err7 && (ctx->best_idx < 0 || time < ctx->best_time)) {
+  if (!err && (ctx->best_idx < 0 || time < ctx->best_time)) {
     ctx->best_idx = ctx->run_cnt;
     ctx->best_time = time;
   }

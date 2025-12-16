@@ -179,15 +179,35 @@ class TimeProfiler {
  public:
   TimeProfiler();
   ~TimeProfiler();
-  void RecordStart();
-  void RecordEnd();
-  std::tuple<float, float, float> GetResult();
+  void RecordStart(void *stream) { ERROR_CHECK(aclrtRecordEvent(start_, stream)); }
+  float RecordEnd(void *stream) {
+    ERROR_CHECK(aclrtRecordEvent(end_, stream));
+    ERROR_CHECK(aclrtSynchronizeStream(stream));
+    float time_us = 0.0f;
+    ERROR_CHECK(aclrtEventElapsedTime(&time_us, start_, end_));
+    return time_us;
+  }
+ protected:
+  aclrtEvent start_, end_;
+};
 
- private:
+class RepeatProfiler : public TimeProfiler {
+ public:
+  void Reset() {
+    min_us_ = 1e6;
+    max_us_ = 0.0f;
+    total_us_ = 0.0f;
+  }
+  void RecordEnd(void *stream) {
+    float time_us = TimeProfiler::RecordEnd(stream);
+    time_us *= 1000.0;
+    min_us_ = std::min(min_us_, time_us);
+    max_us_ = std::max(max_us_, time_us);
+    total_us_ += time_us;
+  }
   float min_us_;
   float max_us_;
   float total_us_;
-  aclrtEvent start_, end_;
 };
 }  // namespace dvm
 #endif  // _DVM_MSPROF_H_
