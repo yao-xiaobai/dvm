@@ -624,3 +624,20 @@ def test_zero_shape_mm():
     out = t.store(x3)
     t.run()
     assert(out.shape() == (0, 1024))
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_eager_kernel_build():
+    t = Tester("eager")
+    a = np.random.normal(0, 0.1, [10, 1024]).astype(np.float32)
+    x0 = t.load(a)
+    x1 = t.binary("Add", x0, 0.01)
+    x2 = t.binary("Mul", x1, x1)
+    x3 = t.binary("Add", x2, x2)
+    x4 = t.binary("Add", x3, x1)
+    x1_e = a + 0.01
+    x2_e = x1_e * x1_e
+    x3_e = x2_e + x2_e
+    x4_e = x3_e + x1_e
+    t.store_expect(x4, x4_e)
+    assert(t.run_check())

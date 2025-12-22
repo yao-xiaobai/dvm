@@ -1482,7 +1482,9 @@ void _SplitKernel::BuildKernel(EagerVector *kernel, const EagerArea *area) {
           auto top = stack.back();
           if (!push_input(stack, top)) {
             stack.pop_back();
-            build_op(top);
+            if (GetArea(top) >= 0) {
+              build_op(top);
+            }
           }
         }
       }
