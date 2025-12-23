@@ -1921,6 +1921,7 @@ void SplitGraphS::Infer() {
 static void CombineAlloc(SplitContext::SlotWorkspace &ws, WsAllocFunc ws_alloc, void *user_data) {
   uint64_t total_size = 0;
   for (auto &slot : ws) {
+    slot.first = RoundUp(slot.first, 512ul);
     total_size += slot.first;
   }
   uint8_t *ws_mem = static_cast<uint8_t *>(ws_alloc(total_size, user_data));

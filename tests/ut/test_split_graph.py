@@ -146,3 +146,22 @@ def test_split_matmul_store(x_shape, y_shape, mode):
     x = t.binary("Add", x, 0.1)
     t.store_expect(x, res + 0.1)
     assert (t.run_check())
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@pytest.mark.mix
+@pytest.mark.parametrize('mode', ["split_w", "dyn_split_w"])
+def test_split_ws_align(mode):
+    t = Tester(mode)
+    b_data = np.random.normal(0, 0.1, [1979]).astype(np.float32)
+    b = t.load(b_data)
+    b = t.cast(b, "float16")
+    x_data = t.fast_random_normal(0, 0.1, [4, 512]).astype(np.float16)
+    y_data = t.fast_random_normal(0, 0.1, [512, 1979]).astype(np.float16)
+    x = t.load(x_data)
+    y = t.load(y_data)
+    z = t.matmul(x, y, False, False, b)
+    z = t.binary("Add", z, 0.1)
+    res = np.matmul(x_data.astype(np.float32), y_data.astype(np.float32)).astype(np.float16) + b_data + 0.1
+    t.store_expect(z, res)
+    assert (t.run_check())
