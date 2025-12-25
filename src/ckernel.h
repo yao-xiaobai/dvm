@@ -176,7 +176,7 @@ class HcclCommWrap : public CodeWrap {
  public:
   HcclCommWrap(CommTask *comm) : comm_(comm) {}
   int LaunchWrap(void *workspace, void *stream) override;
-  bool DasWrap(std::ostringstream &oss) override;
+  void DasWrap(std::ostringstream &oss) override;
 
  private:
   CommTask *comm_;

@@ -60,12 +60,11 @@ class IdleCleanWrap : public CodeWrap {
     return 0;
   }
 
-  bool DasWrap(std::ostringstream &oss) override {
+  void DasWrap(std::ostringstream &oss) override {
     for (auto k : kernels_) {
       k->code_.DisAssemble(oss);
     }
     oss << "\nvmain.idle() {}";
-    return false;
   }
 
  private:
@@ -75,9 +74,8 @@ class IdleCleanWrap : public CodeWrap {
 class IdleCodeWrap : public CodeWrap {
  public:
   int LaunchWrap(void *workspace, void *stream) override { return 0; }
-  bool DasWrap(std::ostringstream &oss) override {
+  void DasWrap(std::ostringstream &oss) override {
     oss << "vmain.idle() {}";
-    return false;
   }
 
   IdleCleanWrap *Erase(VKernel *k) {
@@ -1110,20 +1108,6 @@ void VKernelS::BrokerInit() {
   if (broker_num_ == 0) {
     return;
   }
-  auto link_input = [](NDObject *head, NDObject *op, NDObject *input) {
-    auto input_head = GetPdHead(input);
-    if (input_head == nullptr) {
-      SetPdHead(input, head);
-    } else {
-      auto root = GetPdHead(head);
-      auto input_root = GetPdHead(input_head);
-      if (root->index_ > input_root->index_) {
-        SetPdHead(input_root, root);
-      } else {
-        SetPdHead(root, input_root);
-      }
-    }
-  };
   last_broker_ = 0;
   int idx = build_ops_.size() - 1;
   for (auto it = build_ops_.rbegin(); it != build_ops_.rend(); ++it) {
@@ -1139,14 +1123,21 @@ void VKernelS::BrokerInit() {
         SetPdHead(op->lhs_, op->lhs_);
       }
       if (!last_broker_) last_broker_ = op->index_;
-    } else if (op->lhs_) {
-      link_input(head, op, op->lhs_);
-      if (op->rhs_) {
-        link_input(head, op, op->rhs_);
-        if (op->flags_ & OBJ_FLAG_XHS) {
-          link_input(head, op, static_cast<FlexOp *>(op)->xhs_);
+    } else {
+      op->ForInput([head, op](NDObject *input) {
+        auto input_head = GetPdHead(input);
+        if (input_head == nullptr) {
+          SetPdHead(input, head);
+        } else {
+          auto root = GetPdHead(head);
+          auto input_root = GetPdHead(input_head);
+          if (root->index_ > input_root->index_) {
+            SetPdHead(input_root, root);
+          } else {
+            SetPdHead(root, input_root);
+          }
         }
-      }
+      });
     }
   }
   int prop_id = 0;
@@ -1521,12 +1512,14 @@ class IsolateWrapVP : public CodeWrap {
     }
     return term_ ? 0 : next_->LaunchWrap(workspace, stream);
   }
-  bool DasWrap(std::ostringstream &oss) override {
+  void DasWrap(std::ostringstream &oss) override {
     for (auto &code : codes_) {
       code->DisAssemble(oss);
       oss << std::endl;
     }
-    return term_ ? true : next_->DasWrap(oss);
+    if (!term_) {
+      next_->DasWrap(oss);
+    }
   }
   std::vector<Code *> codes_;
   bool term_{false};

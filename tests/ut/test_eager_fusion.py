@@ -601,6 +601,23 @@ def test_store_inplace():
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+def test_select():
+    t = Tester("eager")
+    a = np.random.normal(0, 0.1, [64, 128]).astype(np.float32)
+    b = np.random.normal(0, 0.1, [64, 128]).astype(np.float32)
+    x0 = t.load(a)
+    x1 = t.load(b)
+    x2 = t.binary("Greater", x0, x1)
+    x3 = t.binary("Add", x0, 0.3)
+    x4 = t.binary("Mul", x1, 0.8)
+    x5 = t.select(x2, x3, x4)
+    x6 = t.binary("Add", x5, x0)
+    x2_e = np.greater(a, b)
+    t.store_expect(x6, np.select([x2_e, ~x2_e], [a + 0.3, b * 0.8]) + a)
+    assert(t.run_check())
+
+
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_zero_shape_pv():
     t = Tester("eager")
     a = np.full([10, 0, 2], 0.1, np.float32)

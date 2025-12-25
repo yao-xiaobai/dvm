@@ -22,17 +22,12 @@
 
 namespace dvm {
 namespace {
-void ReplaceOperands(NDObject *replaced, NDObject *replacing, NDObject *op) {
-  auto InplaceOp = [replaced, replacing](NDObject *&op) {
+void ReplaceOperands(NDObject *replaced, NDObject *replacing, NDObject *obj) {
+  obj->ForInput([replaced, replacing](NDObject *&op) {
     if (op && op == replaced) {
       op = replacing;
     }
-  };
-  InplaceOp(op->lhs_);
-  InplaceOp(op->rhs_);
-  if (op->flags_ & OBJ_FLAG_XHS) {
-    InplaceOp(static_cast<FlexOp *>(op)->xhs_);
-  }
+  });
 }
 
 void TryBatchFold(CubeOp *mm, int dim_size, const std::vector<NDObject *> &objects) {
@@ -110,7 +105,7 @@ void MixKernel::Append(NDObject *obj) {
         post_fusion_ = new VKernelS();
       }
     }
-    auto WorkLoad = [this](NDObject *&op) {
+    obj->ForInput([this](NDObject *&op) {
       if (op == cube_op_) {
         if (sload_ == nullptr) {
           sload_ = new NDLoad(nullptr, cube_op_->shape_ref_, cube_op_->type_id_);
@@ -128,16 +123,7 @@ void MixKernel::Append(NDObject *obj) {
         }
         post_fusion_->Append(op);
       }
-    };
-    if (obj->lhs_) {
-      WorkLoad(obj->lhs_);
-      if (obj->rhs_) {
-        WorkLoad(obj->rhs_);
-        if (obj->flags_ & OBJ_FLAG_XHS) {
-          WorkLoad(static_cast<FlexOp *>(obj)->xhs_);
-        }
-      }
-    }
+    });
     post_fusion_->Append(obj);
   }
 }
@@ -510,16 +496,8 @@ DynMixKernel::DynMixKernel() : MixKernel() {
 void DynMixKernel::Record() {
   if (post_fusion_) {
     static_cast<VKernelD *>(post_fusion_)->Recover();
-    for (auto &op : post_fusion_->build_ops_) {
-      if (op->lhs_) {
-        tracker_.Record(&op->lhs_);
-        if (op->rhs_) {
-          tracker_.Record(&op->rhs_);
-          if (op->flags_ & OBJ_FLAG_XHS) {
-            tracker_.Record(&static_cast<FlexOp *>(op)->xhs_);
-          }
-        }
-      }
+    for (auto op : post_fusion_->build_ops_) {
+      op->ForInput([this](NDObject *&in) { tracker_.Record(&in); });
     }
   }
 }
@@ -548,12 +526,11 @@ int StageCodeWrap::LaunchWrap(void *workspace, void *stream) {
   return 0;
 }
 
-bool StageCodeWrap::DasWrap(std::ostringstream &oss) {
+void StageCodeWrap::DasWrap(std::ostringstream &oss) {
   for (auto s : kernel_->stages_) {
     s->kernel->code_.DisAssemble(oss);
     oss << std::endl;
   }
-  return false;
 }
 
 StagesKernel::~StagesKernel() {
@@ -1310,12 +1287,7 @@ void _SplitKernel::Split(NDObject *root) {
     auto op = stack.back();
     stack.pop_back();
     area->objects_.push_back(op);
-    if (auto lhs = op->lhs_) {
-      op->lhs_ = SplitPush(area, lhs);
-      if (auto rhs = op->rhs_) {
-        op->rhs_ = SplitPush(area, rhs);
-      }
-    }
+    op->ForInput([this, area](NDObject *&in) { in = SplitPush(area, in); });
   }
 }
 
@@ -1332,22 +1304,15 @@ void _SplitKernel::Append(NDObject *obj) {
     SetStore(src, obj);
     InitStoreInfo(obj, area_id);
   } else {
-    auto exchange_input = [this](NDObject *input) -> NDObject * {
-      if (GetArea(input) == -1) {
-        Split(input);
+    obj->ForInput([this](NDObject *&op) {
+      if (op->obj_id_ == ObjectType::kReduce) {
+        if (GetArea(op) == -1) {
+          Split(op);
+        }
+        op = Exchange(op, -1);
+        SetArea(op, -1);
       }
-      auto load = Exchange(input, -1);
-      SetArea(load, -1);
-      return load;
-    };
-    if (auto lhs = obj->lhs_) {
-      if (lhs->obj_id_ == ObjectType::kReduce) {
-        obj->lhs_ = exchange_input(lhs);
-      }
-      if (auto rhs = obj->rhs_; rhs != nullptr && rhs->obj_id_ == ObjectType::kReduce) {
-        obj->rhs_ = exchange_input(rhs);
-      }
-    }
+    });
     InitObjInfo(obj);
     auto add_idx = objects_.size();
     obj->Normalize(objects_);
@@ -1436,16 +1401,12 @@ NDObject *_SplitKernel::AppendCube(CubeOp *mm) {
 void _SplitKernel::BuildKernel(EagerVector *kernel, const EagerArea *area) {
   auto push_input = [](std::vector<NDObject *> &stack, NDObject *op) {
     bool pend = false;
-    if (auto lhs = op->lhs_) {
-      if (GetArea(lhs) >= 0) {
-        stack.push_back(lhs);
+    op->ForInput([&pend, &stack](NDObject *in) {
+      if (GetArea(in) >= 0) {
+        stack.push_back(in);
         pend = true;
       }
-      if (auto rhs = op->rhs_; rhs && GetArea(rhs) >= 0) {
-        stack.push_back(rhs);
-        pend = true;
-      }
-    }
+    });
     return pend;
   };
   auto build_op = [this, kernel](NDObject *op) {
@@ -1812,15 +1773,6 @@ void _SplitGraph::Append(NDObject *obj) {
 }
 
 void _SplitGraph::Infer() {
-  auto replace_cube = [](NDObject *op, NDObject *&input) {
-    auto mm = static_cast<CubeOp *>(input);
-    auto real_out = reinterpret_cast<NDObject *>(mm->block_dim_);
-    if (real_out != mm) {
-      input = real_out;
-    } else if (op->IsStore()) {
-      mm->output_ = static_cast<NDAccess *>(op);
-    }
-  };
   for (auto op : build_ops_) {
     if (op->IsCube()) {
       auto mm = static_cast<CubeOp *>(op);
@@ -1831,14 +1783,17 @@ void _SplitGraph::Infer() {
       auto real_out = AppendCube(mm);
       mm->block_dim_ = reinterpret_cast<uint64_t>(real_out);
     } else {
-      if (auto lhs = op->lhs_) {
-        if (lhs->IsCube()) {
-          replace_cube(op, op->lhs_);
+      op->ForInput([op](NDObject *&input) {
+        if (input->IsCube()) {
+          auto mm = static_cast<CubeOp *>(input);
+          auto real_out = reinterpret_cast<NDObject *>(mm->block_dim_);
+          if (real_out != mm) {
+            input = real_out;
+          } else if (op->IsStore()) {
+            mm->output_ = static_cast<NDAccess *>(op);
+          }
         }
-        if (auto rhs = op->rhs_; rhs && rhs->IsCube()) {
-          replace_cube(op, op->rhs_);
-        }
-      }
+      });
       _SplitKernel::Append(op);
     }
   }
