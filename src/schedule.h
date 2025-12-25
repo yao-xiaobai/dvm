@@ -297,7 +297,7 @@ class SchKernel : public VKernel {
    public:
     explicit _CodeWrap(SchKernel *k) : kernel_(k) {}
     int LaunchWrap(void *workspace, void *stream) override;
-    bool DasWrap(std::ostringstream &oss) override;
+    void DasWrap(std::ostringstream &oss) override;
    private:
     SchKernel *kernel_;
   };

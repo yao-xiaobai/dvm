@@ -455,6 +455,9 @@ class NDObject {
     flags_ &= 0xffff0000u;
   }
 
+  template <typename T>
+  void ForInput(const T &func);
+
   NDSpace nd_;
   NDObject *lhs_;
   NDObject *rhs_;
@@ -632,6 +635,19 @@ class FlexOp : public NDObject {
   int ws_num_{0};
   uint64_t wss_[kWsMax];
 };
+
+template <typename T>
+void NDObject::ForInput(const T &func) {
+  if (lhs_) {
+    func(lhs_);
+    if (rhs_) {
+      func(rhs_);
+      if (flags_ & OBJ_FLAG_XHS) {
+        func(static_cast<FlexOp *>(this)->xhs_);
+      }
+    }
+  }
+}
 
 class CopyOp : public NDObject {
  public:

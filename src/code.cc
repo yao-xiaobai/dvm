@@ -857,9 +857,6 @@ class DisAssembler {
   explicit DisAssembler(std::ostringstream &oss_) : oss(oss_) {}
 
   void Run(Code *code, const char *prefix) {
-    if (code->wrap_ && !code->wrap_->DasWrap(oss)) {
-      return;
-    }
     void *ffts = *reinterpret_cast<void **>(code->data_);
     uint64_t entry = *reinterpret_cast<uint64_t *>(code->data_ + sizeof(uint64_t));
     uint8_t *bcode = code->data_ + code->HeadSize();
@@ -1172,7 +1169,7 @@ void CodeWrap::CombineWrap(Code *to, uint64_t ws_base) {
   next->CombineWrap(to, ws_base);
 }
 
-bool CodeWrap::DasWrap(std::ostringstream &oss) { return next_->DasWrap(oss); }
+void CodeWrap::DasWrap(std::ostringstream &oss) { next_->DasWrap(oss); }
 
 Code::~Code() {
   if (data_) {
@@ -1236,7 +1233,13 @@ void Code::Alloc(size_t size) {
   mem_size_ = size;
 }
 
-void Code::DisAssemble(std::ostringstream &oss) { DisAssembler(oss).Run(this, "vmain"); }
+void Code::DisAssemble(std::ostringstream &oss) {
+  if (wrap_) {
+    wrap_->DasWrap(oss);
+  } else {
+    Code::DasWrap(oss);
+  }
+}
 
 void Code::CombineBind(const Code &code, uint64_t ws_base) {
   if (auto op = code.bind_wss_) {
@@ -1295,7 +1298,7 @@ uint64_t Code::ReserveCodeSpace(uint64_t workspace_size) {
 int Code::LaunchWrap(void *workspace, void *stream) { return DoLaunch(workspace, stream); }
 
 void Code::CombineWrap(Code *code, uint64_t ws_base) {}
-bool Code::DasWrap(std::ostringstream &oss) { return true; }
+void Code::DasWrap(std::ostringstream &oss) { DisAssembler(oss).Run(this, "vmain"); }
 
 void PCodeEncoder::Reset(Code *code, int target, int max_prog_num, uint64_t code_reserve) {
   uint64_t reserve_size = Code::HeadSize() + g_system.CoreNum(kCube) * 3 +

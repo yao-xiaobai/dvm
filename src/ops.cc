@@ -480,11 +480,10 @@ class AtomicCleanWrap : public CodeWrap {
     return next_->LaunchWrap(workspace, stream);
   }
 
-  bool DasWrap(std::ostringstream &oss) override {
+  void DasWrap(std::ostringstream &oss) override {
     kernel_.code_.DisAssemble(oss);
-    auto ret = next_->DasWrap(oss);
     oss << std::endl;
-    return ret;
+    next_->DasWrap(oss);
   }
 
  private:

@@ -34,33 +34,11 @@ constexpr int kNumUsers2 = 2;
 
 inline std::vector<NDObject *> GetPreds(NDObject *obj) {
   std::vector<NDObject *> res;
-  if (obj->lhs_ == nullptr) {
-    return res;
-  }
-  res.emplace_back(obj->lhs_);
-  if (obj->rhs_ == nullptr) {
-    return res;
-  }
-  res.emplace_back(obj->rhs_);
-  if (obj->flags_ & OBJ_FLAG_XHS) {
-    res.emplace_back(static_cast<FlexOp *>(obj)->xhs_);
-  }
+  obj->ForInput([&res](NDObject *op) { res.push_back(op); });
   return res;
 }
 
-inline void ItePreds(NDObject *obj, std::function<void(NDObject *)> fun) {
-  if (obj->lhs_ == nullptr) {
-    return;
-  }
-  fun(obj->lhs_);
-  if (obj->rhs_ == nullptr) {
-    return;
-  }
-  fun(obj->rhs_);
-  if (obj->flags_ & OBJ_FLAG_XHS) {
-    fun(static_cast<FlexOp *>(obj)->xhs_);
-  }
-}
+inline void ItePreds(NDObject *obj, std::function<void(NDObject *)> fun) { obj->ForInput(fun); }
 
 size_t GetInputsNum(NDObject *obj) {
   if (obj->lhs_ == nullptr) {
@@ -127,18 +105,7 @@ size_t MaxLive(BasicBlock &bb) {
     }
 
     // deallocate variable
-    if (obj.lhs_ == nullptr) {
-      continue;
-    }
-    try_deallcate(obj.lhs_);
-    if (obj.rhs_ == nullptr) {
-      continue;
-    }
-    try_deallcate(obj.rhs_);
-    // SelectOp has three inpus
-    if (obj.flags_ & OBJ_FLAG_XHS) {
-      try_deallcate(static_cast<FlexOp *>(&obj)->xhs_);
-    }
+    obj.ForInput(try_deallcate);
   }
   return peak;
 }

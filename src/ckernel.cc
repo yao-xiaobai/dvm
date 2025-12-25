@@ -264,10 +264,7 @@ int HcclCommWrap::LaunchWrap(void *workspace, void *stream) {
   return ret;
 }
 
-bool HcclCommWrap::DasWrap(std::ostringstream &oss) {
-  comm_->Dump(oss, "");
-  return false;
-}
+void HcclCommWrap::DasWrap(std::ostringstream &oss) { comm_->Dump(oss, ""); }
 
 HcclCommKernel::~HcclCommKernel() {
   if (wrap_) {

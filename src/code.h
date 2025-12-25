@@ -79,7 +79,7 @@ class CodeWrap {
   virtual ~CodeWrap() {}
   virtual int LaunchWrap(void *workspace, void *stream);
   virtual void CombineWrap(Code *to, uint64_t ws_base);
-  virtual bool DasWrap(std::ostringstream &oss);
+  virtual void DasWrap(std::ostringstream &oss);
   CodeWrap *next_{nullptr};
 };
 
@@ -176,7 +176,7 @@ class Code : public CodeWrap {
   void CombineBind(const Code &code, uint64_t ws_base);
   void Combine(const Code &code, uint64_t ws_base);
   void DisAssemble(std::ostringstream &oss);
-  bool DasWrap(std::ostringstream &oss) override;
+  void DasWrap(std::ostringstream &oss) override;
   int LaunchWrap(void *workspace, void *stream) override;
   void CombineWrap(Code *to, uint64_t ws_base) override;
 

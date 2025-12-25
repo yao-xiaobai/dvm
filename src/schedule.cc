@@ -416,12 +416,11 @@ int SchKernel::_CodeWrap::LaunchWrap(void *workspace, void *stream) {
   return 0;
 }
 
-bool SchKernel::_CodeWrap::DasWrap(std::ostringstream &oss) {
+void SchKernel::_CodeWrap::DasWrap(std::ostringstream &oss) {
   for (auto code : kernel_->codes_) {
     code->DisAssemble(oss);
     oss << std::endl;
   }
-  return false;
 }
 
 void SchKernel::Append(NDObject *obj) {
