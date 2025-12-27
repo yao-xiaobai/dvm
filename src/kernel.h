@@ -66,14 +66,9 @@ class VectorKernel : public VKernel {
   void PrepareTiling();
 
   uint8_t *DoCodeGen(uint64_t core_limit, uint8_t *code_ptr, uint64_t code_reserve);
-  uint64_t DoCodeGen(uint64_t core_limit) {
+  uint64_t DoCodeGenInner(uint64_t core_limit) {
     auto code_reserve = ReserveCodeSize();
     code_.Alloc(code_reserve + code_.HeadSize());
-    PrepareTiling();
-    if (unlikely(!tile_size_)) {
-      ProcessIdle();
-      return 0;
-    }
     auto code_end = DoCodeGen(core_limit, code_.data_ + code_.HeadSize(), code_reserve);
     code_.data_size_ = code_end - code_.data_;
     if (auto visit = GetVisitor<RedVisitCoder>(); visit != nullptr) {
@@ -84,6 +79,14 @@ class VectorKernel : public VKernel {
     code_.block_dim_ = CompactBlockDim(core_limit);
     code_.UpdateV(tile_num_);
     return 0;
+  }
+  uint64_t DoCodeGen(uint64_t core_limit) {
+    PrepareTiling();
+    if (unlikely(!tile_size_)) {
+      ProcessIdle();
+      return 0;
+    }
+    return DoCodeGenInner(core_limit);
   }
 
   void Shard(const ShardParam &sp) {
@@ -151,11 +154,12 @@ class VectorKernel : public VKernel {
   int backward_event_num_;
 
  protected:
-  int Analyze();
+  int64_t Analyze();
   void ShapeTiling(int64_t size_limit, int64_t core_limit);
   int64_t BodyTiling(int64_t tile_size, int64_t size_limit, int64_t core_limit, const PropRange &range, TileParam &tp);
   void LeadTiling(int64_t tile_size, int64_t size_limit, int64_t core_limit, TileParam &tp);
   void ManualTiling();
+  void Optimize(std::vector<NDObject *> &build_ops, GraphTracker *tracker);
 
   void TileProp(const TileParam tp) {
     for (auto op : objects_) {
@@ -202,10 +206,7 @@ class VKernelS : public VectorKernel {
 
   virtual bool NormBuild();
 
-  bool Normalize(bool static_init, bool broker_norm) {
-    if (static_init && static_ops_.empty()) {
-      StaticInit(build_ops_);
-    }
+  bool Normalize(bool broker_norm) {
     if (broker_norm && broker_num_ == -1) {
       BrokerInit();
     }
@@ -238,6 +239,29 @@ class VKernelD : public VKernelS {
     code_.Clear();
     objects_.clear();
   }
+};
+
+class _SpecVector : public VKernelD {
+ public:
+  ~_SpecVector() override;
+  void Append(NDObject *obj) override;
+  void Dump(std::ostringstream &oss, const std::string &indent) override;
+  void Next() { last_stage_++; }
+
+ protected:
+  bool use_fall_{false};
+  int last_stage_{0};
+  std::vector<int> stage_ids_;
+  std::vector<NDObject *> post_reduces_;
+  VKernel *fall_kernel_{nullptr};
+};
+
+template <bool dyn_shape>
+class SpecVector : public _SpecVector {
+ public:
+  SpecVector(KernelType ktype) : _SpecVector() { ktype_ = ktype; }
+  uint64_t CodeGen() override;
+  uint64_t FallCodeGen();
 };
 
 class IsolateWrapVP;

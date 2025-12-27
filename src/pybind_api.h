@@ -82,7 +82,8 @@ class PyKernelBuilder : public Kernel {
   NDObject *StageStore(NDObject *input);
   bool IsSplit() const { return real_ktype_ >= kStaticSplit && real_ktype_ <= kEagerSplitW; }
   bool IsDynShape() const {
-    return real_ktype_ == kDynShape || real_ktype_ == kDynMix || real_ktype_ == kDynSplit || real_ktype_ == kDynSplitW;
+    return real_ktype_ == kDynShape || real_ktype_ == kDynMix || real_ktype_ == kDynSpec || real_ktype_ == kDynSplit ||
+           real_ktype_ == kDynSplitW;
   }
 
   int real_ktype_{0};
@@ -134,6 +135,7 @@ class KernelPy {
   py::object MakeFloatScalar();
   py::object MakeIntScalar();
   void ParallelNext();
+  void SpecNext() { kernel_.SpecNext(); }
 
   void StageSwitch(const std::string &ker_type);
   py::object StageLoad(const py::object &store);

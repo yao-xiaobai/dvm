@@ -130,6 +130,8 @@ std::unordered_map<std::string, int> kernel_type_map = {{"", kStaticShape},
                                                         {"mix", kStaticMix},
                                                         {"dyn_mix", kDynMix},
                                                         {"parallel", kStaticParallel},
+                                                        {"spec", kStaticSpec},
+                                                        {"dyn_spec", kDynSpec},
                                                         {"split", kStaticSplit},
                                                         {"dyn_split", kDynSplit},
                                                         {"eager", kEager},
@@ -1164,6 +1166,7 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("convert_to_bf16", &KernelPy::ConvertToBF16, "convert f32 array to bf16 array")
     .def("convert_from_bf16", &KernelPy::ConvertFromBF16, "convert bf16 array to f32 array")
     .def("p_next", &KernelPy::ParallelNext, "parallel next")
+    .def("spec_next", &KernelPy::SpecNext, "spec next")
     .def("stage_switch", &KernelPy::StageSwitch, "stage switch")
     .def("stage_load", &KernelPy::StageLoad, "stage load")
     .def("stage_store", &KernelPy::StageStore, "stage store")

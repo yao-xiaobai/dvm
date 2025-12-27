@@ -91,6 +91,8 @@ enum KernelType {
   kStaticParallel,
   kStaticMix,
   kDynMix,
+  kStaticSpec,
+  kDynSpec,
   kStaticSplit,
   kDynSplit,
   kEager,
@@ -193,6 +195,7 @@ class Kernel {
   void SetWsAlloc(WsAllocFunc ws_alloc, void *user_data);
 
   int ParallelNext();
+  void SpecNext();
 
   NDObject *Load(void *addr, ShapeRef *shape, DType type);
   NDObject *Load(void *addr, ShapeRef *shape, ShapeRef *stride, const int64_t *offset, DType type);
