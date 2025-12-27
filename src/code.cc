@@ -1171,16 +1171,7 @@ void CodeWrap::CombineWrap(Code *to, uint64_t ws_base) {
 
 void CodeWrap::DasWrap(std::ostringstream &oss) { next_->DasWrap(oss); }
 
-Code::~Code() {
-  if (data_) {
-    if (mem_size_ <= PARAM_TABLE_LIMIT) {
-      std::free(data_);
-    } else {
-      auto ret = aclrtFreeHost(data_);
-      EXCEPTION_IF(ret != 0, "aclrtFreeHost error");
-    }
-  }
-}
+Code::~Code() { CheckFree(); }
 
 Code &Code::operator=(Code &&other) {
   if (this != &other) {
@@ -1193,7 +1184,7 @@ Code &Code::operator=(Code &&other) {
 }
 
 void Code::MoveCode(Code &other) {
-  ASSERT(data_ == nullptr);
+  CheckFree();
   data_ = other.data_;
   data_size_ = other.data_size_;
   block_dim_ = other.block_dim_;
@@ -1209,28 +1200,27 @@ void Code::Alloc(size_t size) {
   if (size <= mem_size_) {
     return;
   }
+  CheckFree();
   if (size <= PARAM_TABLE_LIMIT) {
-    if (data_) {
-      std::free(data_);
-    }
     constexpr size_t MEM_ALGIN = 1024ul;
     size = RoundUp(size, MEM_ALGIN);
     data_ = static_cast<unsigned char *>(std::malloc(size));
   } else {
-    if (data_) {
-      if (mem_size_ <= PARAM_TABLE_LIMIT) {
-        std::free(data_);
-      } else {
-        auto ret = aclrtFreeHost(data_);
-        EXCEPTION_IF(ret != 0, "Alloc aclrtFreeHost error");
-      }
-    }
     constexpr uint32_t RT_MEM_ALIGN = 1024 * 1024;
     size = (size + RT_MEM_ALIGN - 1) / RT_MEM_ALIGN * RT_MEM_ALIGN;
     auto ret = aclrtMallocHost(reinterpret_cast<void **>(&data_), size);
     EXCEPTION_IF(ret != 0, "Alloc aclrtMallocHost error");
   }
   mem_size_ = size;
+}
+
+void Code::Free() {
+  if (mem_size_ <= PARAM_TABLE_LIMIT) {
+    std::free(data_);
+  } else {
+    auto ret = aclrtFreeHost(data_);
+    EXCEPTION_IF(ret != 0, "aclrtFreeHost error");
+  }
 }
 
 void Code::DisAssemble(std::ostringstream &oss) {

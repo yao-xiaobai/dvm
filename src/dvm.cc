@@ -280,6 +280,7 @@ class BroadcastScalarRefOp : public BroadcastScalarOp {
     scalar_ = EncodeScalar(*scalar_ref_, type_id_);
     return BroadcastScalarOp::Emit(k);
   }
+  NDObject *Clone() override { return new BroadcastScalarRefOp<T>(scalar_ref_, shape_ref_, type_id_, lhs_); }
 
  private:
   T scalar_ref_;
@@ -295,6 +296,7 @@ class CompareScalarRefOp : public CompareScalarOp {
     scalar_ = EncodeScalar(*scalar_ref_, type_id_);
     return CompareScalarOp::Emit(k);
   }
+  NDObject *Clone() override { return new CompareScalarRefOp<T>(cmp_op_, lhs_, scalar_ref_); }
 
  private:
   T scalar_ref_;
@@ -310,6 +312,7 @@ class BinaryScalarRefOp : public BinaryScalarOp {
     scalar_ = EncodeScalar(*scalar_ref_, type_id_);
     return BinaryScalarOp::Emit(k);
   }
+  NDObject *Clone() override { return new BinaryScalarRefOp<T>(op_type_, lhs_, scalar_ref_); }
 
  private:
   T scalar_ref_;
@@ -444,6 +447,7 @@ class NDSliceLoad : public NDViewLoad {
     }
     NDViewLoad::Normalize(run_ops);
   }
+  NDObject *Clone() override { return new NDSliceLoad(addr_.gm, src_ref_, start_ref_, shape_ref_, type_id_); }
 
  protected:
   ShapeRef *start_ref_;
@@ -469,6 +473,7 @@ class NDStridedSliceLoad : public NDSliceLoad {
     }
     NDSliceLoad::Normalize(run_ops);
   }
+  NDObject *Clone() override { return new NDStridedSliceLoad(addr_.gm, shape_ref_, src_stride_ref_, end_ref_, step_ref_, type_id_); }
 
  private:
   ShapeWithRef shape_;
@@ -495,6 +500,7 @@ class ReshapeRankOp : public ReshapeOp {
     ndd_.dims[last_idx] = rank_size;
     ndd_.dims.resize(last_idx + 1);
   }
+  NDObject *Clone() override { return new ReshapeRankOp(lhs_, comm_); }
   const Communicator *comm_;
 };
 }  // namespace
@@ -568,6 +574,12 @@ void Kernel::Reset(KernelType type) {
       break;
     case kDynMix:
       kernel_ = new DynMixKernel();
+      break;
+    case kStaticSpec:
+      kernel_ = new SpecVector<false>(kStaticSpec);
+      break;
+    case kDynSpec:
+      kernel_ = new SpecVector<true>(kDynSpec);
       break;
     case kStaticSplit:
       kernel_ = new SplitGraphS(false);
@@ -964,6 +976,8 @@ int Kernel::ParallelNext() {
   return 0;
 }
 
+void Kernel::SpecNext() { static_cast<_SpecVector *>(kernel_)->Next(); }
+
 ShapeRef *Kernel::GetShape(NDObject *op) const { return op->shape_ref_; }
 
 DType Kernel::GetDType(NDObject *op) const { return op->type_id_; }
@@ -979,7 +993,7 @@ void Kernel::Infer() {
     static_cast<_SplitGraph *>(kernel_)->Infer();
   } else if (ktype == KernelType::kDynShape) {
     auto dyn_kernel = static_cast<VKernelD *>(kernel_);
-    dyn_kernel->Normalize(false, false);
+    dyn_kernel->Normalize(false);
   }
 }
 

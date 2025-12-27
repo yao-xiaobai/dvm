@@ -406,6 +406,7 @@ class NDObject {
   // tile nd range
   virtual void Tile(const TileParam &tp);
   virtual uint64_t Emit(VectorKernel &k) = 0;
+  virtual NDObject *Clone();
   virtual void Dump(bool verbose, std::ostringstream &oss);
 
   void *operator new(size_t size) { return mem_pool_.Get(size); }
@@ -494,6 +495,7 @@ class NDLoadDummy : public NDAccess {
   }
   void Tile(const TileParam &tp) override {}
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
  private:
@@ -514,6 +516,7 @@ class NDLoad : public NDAccess {
   void Shard(const ShardParam &sp) override;
   void Tile(const TileParam &tp) override;
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
   int tail_dim_;
@@ -532,6 +535,7 @@ class NDViewLoad : public NDAccess {
   void Normalize(std::vector<NDObject *> &run_ops) override;
   void Tile(const TileParam &tp) override;
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
   static void AlignProp(NDObject *op, PropRange &range);
@@ -558,6 +562,7 @@ class NDMultiLoad : public NDLoad {
   void Normalize(std::vector<NDObject *> &run_ops) override;
   // void Tile(const TileParam &tp) override;
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
   // uint32_t multi_size_{1}; // only support up to 1023(2^10)
@@ -579,6 +584,7 @@ class NDStore : public NDAccess {
   void Shard(const ShardParam &sp) override;
   void Tile(const TileParam &tp) override;
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
   void UpdateDimMask() {
@@ -609,6 +615,7 @@ class NDPadStore : public NDAccess {
 
   void Normalize(std::vector<NDObject *> &run_ops) override;
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
   static void AlignProp(NDObject *op, PropRange &range);
@@ -656,6 +663,7 @@ class CopyOp : public NDObject {
   }
   void Normalize(std::vector<NDObject *> &run_ops) override { nd_ = lhs_->nd_; }
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 };
 
@@ -676,6 +684,7 @@ class ReshapeOp : public CopyOp {
   }
   void Normalize(std::vector<NDObject *> &run_ops) override;
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
   bool VisitChangeRange(ChangeRange &range);
@@ -694,6 +703,7 @@ class UnaryOp : public NDObject {
   }
   void Normalize(std::vector<NDObject *> &run_ops) override { nd_ = lhs_->nd_; }
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
   static int QueryId(const std::string &op_name);
@@ -709,6 +719,7 @@ class RemovePadOp : public CopyOp {
     obj_id_ = ObjectType::kRemovePad;
   }
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 };
 
@@ -726,6 +737,7 @@ class ElementAnyOp : public NDObject {
   uint64_t Emit(VectorKernel &k) override;
   void Tile(const TileParam &tp) override;
   void Normalize(std::vector<NDObject *> &run_ops) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
  private:
@@ -744,6 +756,7 @@ class CastOp : public NDObject {
   }
   void Normalize(std::vector<NDObject *> &run_ops) override { nd_ = lhs_->nd_; }
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 };
 
@@ -771,6 +784,7 @@ class BinaryScalarOp : public NDObject {
   }
   void Normalize(std::vector<NDObject *> &run_ops) override { nd_ = lhs_->nd_; }
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
  protected:
@@ -789,6 +803,7 @@ class CompareScalarOp : public FlexOp {
   }
   void Normalize(std::vector<NDObject *> &run_ops) override { nd_ = lhs_->nd_; }
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
  protected:
@@ -814,6 +829,7 @@ class BinaryOp : public NDObject {
   }
   void Normalize(std::vector<NDObject *> &run_ops) override { norm_.Normalize(this, run_ops); }
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
   static int QueryId(const std::string &op_name);
@@ -831,6 +847,7 @@ class PowerOp : public FlexOp {
   }
   void Normalize(std::vector<NDObject *> &run_ops) override { norm_.Normalize(this, run_ops); }
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
  protected:
@@ -847,6 +864,7 @@ class CompareOp : public FlexOp {
   }
   void Normalize(std::vector<NDObject *> &run_ops) override { norm_.Normalize(this, run_ops); }
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
  protected:
@@ -864,6 +882,7 @@ class SelectOp : public FlexOp {
   ~SelectOp() override;
   void Normalize(std::vector<NDObject *> &run_ops) override;
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
  private:
@@ -899,6 +918,7 @@ class BroadcastOp : public _BroadcastOp {
   }
   ~BroadcastOp() override;
   void Normalize(std::vector<NDObject *> &run_ops) override;
+  NDObject *Clone() override;
 
  private:
   std::vector<NDObject *> stuff_ops_;
@@ -915,6 +935,7 @@ class BroadcastScalarOp : public NDObject {
   }
   void Normalize(std::vector<NDObject *> &run_ops) override;
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
  protected:
@@ -945,6 +966,7 @@ class _ReduceOp : public FlexOp {
     tail_dim_ = -1;
   }
   bool InRange(int dim) const { return dim >= start_dim_ && dim <= end_dim_; }
+  int EndDim() const { return end_dim_; }
 
   static void DimChanged(NDObject *op);
 
@@ -978,7 +1000,7 @@ class ReduceOp : public _ReduceOp {
   void Normalize(std::vector<NDObject *> &run_ops) override;
   void Tile(const TileParam &tp) override;
   uint64_t Emit(VectorKernel &k) override;
-
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
   RedVisitCoder *visit_;
@@ -1013,6 +1035,7 @@ class OneHotOp : public NDObject {
   void Normalize(std::vector<NDObject *> &run_ops) override;
   void Tile(const TileParam &tp) override;
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
   int DepthDim() const { return depth_dim_; }
@@ -1062,6 +1085,7 @@ class CubeOp : public NDObject {
   CubeOp(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias);
 
   uint64_t Emit(VectorKernel &k) override { return 0; }
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
   void NormalizeCube();
   virtual void InferCubeConfig();
@@ -1140,6 +1164,7 @@ class GmmOp : public CubeOp {
   GmmOp(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias, NDObject *group_list,
         GroupType group_type, GroupListType group_list_type);
 
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
   void InferCubeConfig();
   void NormalizeOutput() override;
@@ -1201,6 +1226,7 @@ class ReduceScatterOp : public CommOp {
   void Dump(bool verbose, std::ostringstream &oss) override;
   void Tile(const TileParam &tp) override;
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   uint64_t MultiLoadEmit(VectorKernel &k);
 
   static void AlignProp(NDObject *op, PropRange &range);
@@ -1236,6 +1262,7 @@ class AllReduceOp : public AllReduceOpBase {
   AllReduceOp(int op_type, NDObject *input, const Communicator *comm) : AllReduceOpBase(op_type, input, comm){};
   void Normalize(std::vector<NDObject *> &run_ops) override;
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   uint64_t MatmulEmit(VectorKernel &k);  // used when lhs_ is Matmul
 };
 
@@ -1246,6 +1273,7 @@ class AllGatherOp : public CommOp {
   void Normalize(std::vector<NDObject *> &run_ops) override;
   void Tile(const TileParam &tp) override;
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
   static void AlignProp(NDObject *op, PropRange &range);
@@ -1267,6 +1295,7 @@ class AllGatherV2Op : public CommOp {
   ~AllGatherV2Op() override = default;
   void Normalize(std::vector<NDObject *> &run_ops) override;
   uint64_t Emit(VectorKernel &k) override;
+  NDObject *Clone() override;
   void Dump(bool verbose, std::ostringstream &oss) override;
 
  protected:

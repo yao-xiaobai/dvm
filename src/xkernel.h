@@ -78,6 +78,7 @@ class StagesKernel : public VKernel {
   ~StagesKernel() override;
 
   VKernel *Current() const { return stages_.back()->kernel; }
+  VKernel *KernelAt(size_t idx) const { return stages_[idx]->kernel; }
 
   void AddStage(VKernel *k) {
     SetStageIndex(k, stages_.size());
@@ -130,6 +131,14 @@ class StagesKernel : public VKernel {
   std::vector<Stage *> stages_;
   StageCodeWrap code_wrap_;
   friend StageCodeWrap;
+};
+
+class DynStagesKernel : public StagesKernel {
+ public:
+  void Record();
+  void Reset();
+ protected:
+  std::vector<std::pair<NDAccess *, NDAccess *>> sloads_;
 };
 
 class SplitContext {

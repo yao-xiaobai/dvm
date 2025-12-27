@@ -228,6 +228,11 @@ class Code : public CodeWrap {
   int LaunchEx(void *workspace, void *stream);
   uint64_t ReserveCodeSpace(uint64_t workspace_size);
 
+  void Free();
+  void CheckFree() {
+    if (data_) Free();
+  }
+
   void InsertBind(RelocAddr *&pos, RelocAddr &op) {
 #ifdef DEBUG
     for (auto x = pos; x != nullptr; x = x->bind_list_) {

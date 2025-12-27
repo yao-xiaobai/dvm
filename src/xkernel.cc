@@ -739,6 +739,23 @@ NDObject *StagesKernel::_Builder::StagePadStore(NDObject *input, int64_t pad_siz
   return op;
 }
 
+void DynStagesKernel::Record() {
+  for (auto s : stages_) {
+    for (auto io : s->ios) {
+      if (io->CheckFlag(OBJ_FLAG_STAGE_IO) && io->IsLoad()) {
+        sloads_.emplace_back(io, GetStageStore(io));
+      }
+    }
+  }
+}
+
+void DynStagesKernel::Reset() {
+  for (auto &s : sloads_) {
+    SetStageStore(s.first, s.second);
+  }
+  code_.Clear();
+}
+
 class CubeOptimizer {
  public:
   explicit CubeOptimizer(CubeOp *dom) : dom_(dom) { dom_->InferCubeConfig(); }

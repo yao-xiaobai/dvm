@@ -839,15 +839,7 @@ std::string &VKernel::DisAssemble() {
 }
 
 uint8_t *VectorKernel::DoCodeGen(uint64_t core_limit, uint8_t *code_ptr, uint64_t code_reserve) {
-  int peak_live = Analyze();
-  int64_t free_mem = g_system.LocalMemSize() - ReserveCodeSize();
-  int64_t peak_size = ITEM_SIZE[max_type_] * peak_live;
-  if (max_type_ != min_type_ && !comm_op_) {
-    for (auto &op : static_ops_) {
-      peak_size -= ITEM_SIZE[max_type_] - ITEM_SIZE[op->type_id_];
-    }
-  }
-  int64_t tile_size_limit = free_mem / peak_size;  // max tile_size for each op
+  int64_t tile_size_limit = Analyze();
   // tiling
   if (likely(tiles_.empty())) {
     ShapeTiling(tile_size_limit, core_limit);
@@ -939,7 +931,7 @@ static inline bool LhsInplaceCheck(NDObject *obj) {
   return obj->MetaFlags() & ObjectMeta::kLhsReuse;
 }
 
-int VectorKernel::Analyze() {
+int64_t VectorKernel::Analyze() {
   constexpr int REUSE_REJECT = -1;
   constexpr int REUSE_READY = 0;
   constexpr int REUSE_SUCC = 1;
@@ -1066,7 +1058,14 @@ int VectorKernel::Analyze() {
       }
     }
   }
-  return live_peak;
+  int64_t free_mem = g_system.LocalMemSize() - ReserveCodeSize();
+  int64_t peak_size = ITEM_SIZE[max_type_] * live_peak;
+  if (max_type_ != min_type_ && !comm_op_) {
+    for (auto &op : static_ops_) {
+      peak_size -= ITEM_SIZE[max_type_] - ITEM_SIZE[op->type_id_];
+    }
+  }
+  return free_mem / peak_size;  // max tile_size for each op
 }
 
 void VKernelS::StaticInit(const std::vector<NDObject *> &objects) {
@@ -1446,6 +1445,14 @@ void VectorKernel::ProcessIdle() {
   UpdateIdle(cleans);
 }
 
+void VectorKernel::Optimize(std::vector<NDObject *> &build_ops, GraphTracker *tracker) {
+  auto bb = pass::BasicBlock(objects_, build_ops, tracker);
+  for (auto pass : pass::passes) {
+    pass(bb);
+  }
+  bb.Export(objects_);
+}
+
 VKernelS::~VKernelS() {
   delete stage_kernel_;
   for (auto &op : build_ops_) {
@@ -1465,15 +1472,10 @@ uint64_t VKernelS::CodeGen() {
 void VKernelS::Append(NDObject *obj) { build_ops_.push_back(obj); }
 
 bool VKernelS::NormBuild() {
-  if (!Normalize(false, true)) {
+  if (!Normalize(true)) {
     return false;
   }
-  auto bb = pass::BasicBlock(objects_, build_ops_);
-  for (auto pass : pass::passes) {
-    pass(bb);
-  }
-  bb.Export(objects_);
-  static_ops_.clear();
+  Optimize(build_ops_, nullptr);
   StaticInit(objects_);
   BuildDomain();
   return true;
@@ -1496,12 +1498,177 @@ void VKernelS::Dump(std::ostringstream &oss, const std::string &indent) {
 
 bool VKernelD::NormBuild() {
   Recover();
-  if (!Normalize(true, true)) {
+  if (static_ops_.empty()) {
+    StaticInit(build_ops_);
+  }
+  if (!Normalize(true)) {
     return false;
   }
   BuildDomain();
   return true;
 }
+
+_SpecVector::~_SpecVector() {
+  if (fall_kernel_) {
+    delete fall_kernel_;
+  }
+}
+
+void _SpecVector::Append(NDObject *obj) {
+  VKernelS::Append(obj);
+  stage_ids_.push_back(last_stage_);
+  obj->ForInput([this](NDObject *in) {
+    if (in->obj_id_ == ObjectType::kReduce) {
+      post_reduces_.push_back(in);
+    }
+  });
+}
+
+void _SpecVector::Dump(std::ostringstream &oss, const std::string &indent) {
+  if (use_fall_) {
+    fall_kernel_->Dump(oss, indent);
+  } else {
+    VKernelS::Dump(oss, indent);
+  }
+}
+
+template <bool dyn_shape>
+uint64_t SpecVector<dyn_shape>::CodeGen() {
+  auto reduce_fall_check = [this]() ->  bool {
+    if (!post_reduces_.empty()) {
+      int tile_size_limit = Analyze();
+      auto ndd = dom_->nd_.data;
+      const_cast<NDSpaceData *>(ndd)->UpdateStride(lead_align_);
+      for (auto op : post_reduces_) {
+        auto end_dim = static_cast<ReduceOp *>(op)->EndDim();
+        auto size = ndd->stride(end_dim);
+        if (size > tile_size_limit || size == ndd->stride_back()) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  if constexpr (dyn_shape) {
+    Recover();
+    if (static_ops_.empty()) {
+      StaticInit(build_ops_);
+    }
+    if (!Normalize(true)) {
+      return FallCodeGen();
+    }
+    BuildDomain();
+    PrepareTiling();
+    if (reduce_fall_check()) {
+      return FallCodeGen();
+    }
+  } else {
+    if (!Normalize(true)) {
+      return FallCodeGen();
+    }
+    GraphTracker tracker;
+    Optimize(build_ops_, &tracker);
+    StaticInit(objects_);
+    BuildDomain();
+    PrepareTiling();
+    if (reduce_fall_check()) {
+      tracker.Recover();
+      return FallCodeGen();
+    }
+  }
+  use_fall_ = false;
+  if (unlikely(!tile_size_)) {
+    ProcessIdle();
+    return 0;
+  }
+  return DoCodeGenInner(g_system.CoreNum());
+}
+
+template <typename T>
+class RemapKernel : public T {
+ public:
+  void Remap(NDAccess *op, NDAccess *orig) {
+    remap_.emplace_back(op, orig);
+    orig->addr_.Update(&orig->addr_.data);
+  }
+  uint64_t CodeGen() override {
+    auto ws_size = T::CodeGen();
+    for (auto &r : remap_) {
+      this->code_.BindOpFast(r.first->addr_, r.second->addr_);
+    }
+    return ws_size;
+  }
+ protected:
+  std::vector<std::pair<NDAccess *, NDAccess *>> remap_;
+};
+
+#define INIT_SSTORE(op) do { (op)->insn_ = nullptr; } while (0)
+#define SET_SSTORE(op, st) do { (op)->insn_ = reinterpret_cast<uint64_t *>(st); } while (0)
+#define GET_SSTORE(op) reinterpret_cast<NDStore *>((op)->insn_)
+
+template <bool dyn_shape>
+uint64_t SpecVector<dyn_shape>::FallCodeGen() {
+  if (fall_kernel_ == nullptr) {
+    auto stage_kernel = new RemapKernel<std::conditional_t<dyn_shape, DynStagesKernel, StagesKernel>>();
+    for (int i = 0; i <= last_stage_; ++i) {
+      stage_kernel->AddStage(new std::conditional_t<dyn_shape, VKernelD, VKernelS>());
+    }
+    std::vector<NDObject *> clones;
+    clones.reserve(stage_ids_.size());
+    for (size_t i = 0; i < stage_ids_.size(); ++i) {
+      auto src_op = build_ops_[i];
+      src_op->index_ = i;
+      auto clone_op = src_op->Clone();
+      INIT_SSTORE(clone_op);
+      clones.push_back(clone_op);
+      if (!clone_op->IsSimd()) {
+        stage_kernel->Remap(static_cast<NDAccess *>(clone_op), static_cast<NDAccess *>(src_op));
+      }
+      auto out_sid = stage_ids_[i];
+      clone_op->ForInput([this, out_sid, stage_kernel, &clones](NDObject *&in) {
+        auto in_sid = stage_ids_[in->index_];
+        auto in_op = clones[in->index_];
+        if (in_sid == out_sid) {
+          in = in_op;
+          return;
+        }
+        auto out_stage = stage_kernel->KernelAt(out_sid);
+        NDAccess *load;
+        if (in_op->IsLoad()) {
+          load = static_cast<NDAccess *>(in->Clone());
+          stage_kernel->Remap(load, static_cast<NDAccess *>(in));
+        } else {
+          auto store = GET_SSTORE(in_op);
+          if (store == nullptr) {
+            store = new NDStore(in_op);
+            SET_SSTORE(in_op, store);
+            auto in_stage = stage_kernel->KernelAt(in_sid);
+            in_stage->Append(store);
+            stage_kernel->StageStore(in_stage, store);
+          }
+          load = new NDLoad(nullptr, in_op->shape_ref_, in_op->type_id_);
+          stage_kernel->StageLoad(out_stage, load, store);
+        }
+        out_stage->Append(load);
+        in = load;
+      });
+      stage_kernel->KernelAt(out_sid)->Append(clone_op);
+    }
+    if constexpr (dyn_shape) {
+      stage_kernel->Record();
+    }
+    fall_kernel_ = stage_kernel;
+  } else if constexpr (dyn_shape) {
+    static_cast<DynStagesKernel *>(fall_kernel_)->Reset();
+  }
+  use_fall_ = true;
+  auto ws_size = fall_kernel_->CodeGen();
+  code_ = std::move(fall_kernel_->code_);
+  return ws_size;
+}
+
+template class SpecVector<false>;
+template class SpecVector<true>;
 
 class IsolateWrapVP : public CodeWrap {
  public:
