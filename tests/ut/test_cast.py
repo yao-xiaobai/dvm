@@ -56,7 +56,7 @@ def test_cast_binary(type1, type2, eps):
     x = t.load(a)
     y = t.load(b)
     z = t.cast(x, type2.__name__)
-    o = t.binary("Add", z, y)
+    o = t.add(z, y)
     t.store_expect(o, 2.0, eps)
     assert (t.run_check())
 
@@ -68,7 +68,7 @@ def test_cast_unary(type1, type2, eps):
     a = np.full([32, 32], 1.44, type1)
     x = t.load(a)
     z = t.cast(x, type2.__name__)
-    o = t.unary("Sqrt", z)
+    o = t.sqrt(z)
     t.store_expect(o, 1.2, eps)
     assert (t.run_check())
 
@@ -113,7 +113,7 @@ def test_cast_multi():
     a = np.random.rand(32, 32).astype(np.float16)
     x = t.load(a)
     y = t.cast(x, "float32")
-    z = t.unary("Sqrt", y)
+    z = t.sqrt(y)
     o = t.cast(z, "float16")
     t.store_expect(o, np.sqrt(a.astype(np.float32)).astype(np.float16), 1e-3)
     assert (t.run_check())

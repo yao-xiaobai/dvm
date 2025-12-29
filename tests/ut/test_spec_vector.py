@@ -24,8 +24,8 @@ def test_spec_base():
     t = Tester("spec")
     a0 = np.random.normal(0, 1, [1024, 500]).astype(np.float32)
     x0 = t.load(a0)
-    x0 = t.binary("Mul", x0, 0.1)
-    x0 = t.binary("Add", x0, 0.2)
+    x0 = t.mul(x0, 0.1)
+    x0 = t.add(x0, 0.2)
     t.store_expect(x0, a0 * 0.1 + 0.2)
     assert (t.run_check())
 
@@ -38,10 +38,10 @@ def test_spec_fall_reshape():
     b = np.random.normal(0.0, 0.3, shape_b).astype(np.float32)
     x1 = t.load(a)
     x2 = t.load(b)
-    x3 = t.binary("Add", x1, x2)
+    x3 = t.add(x1, x2)
     x4 = t.reshape(x3, shape_c)
     t.spec_next()
-    x5 = t.reduce("sum", x4, red_dims, True)
+    x5 = t.sum(x4, red_dims, True)
     t.store_expect(x5, np.sum((a + b).reshape(shape_c), axis=red_dims, keepdims=True), 1e-4)
     assert (t.run_check())
 
@@ -52,10 +52,10 @@ def test_spec_fall_reduce(shape_a, dims):
     t = Tester("spec")
     a = np.random.normal(0.0, 0.3, shape_a).astype(np.float32)
     x1 = t.load(a)
-    x2 = t.binary("Add", x1, 0.02)
-    x3 = t.reduce("sum", x2, dims, False)
+    x2 = t.add(x1, 0.02)
+    x3 = t.sum(x2, dims, False)
     t.spec_next()
-    x4 = t.binary("Mul", x3, 0.5)
+    x4 = t.mul(x3, 0.5)
     t.store_expect(x4, np.sum(a + 0.02, axis=dims, keepdims=False) * 0.5)
     assert (t.run_check())
 
@@ -64,11 +64,11 @@ def test_spec_fall_reduce(shape_a, dims):
 def test_dyn_spec_fall_reduce():
     t = Tester("dyn_spec")
     x1 = t.load([-1], "float32")
-    x2 = t.binary("Add", x1, 0.02)
+    x2 = t.add(x1, 0.02)
     dims = ShapeRef()
-    x3 = t.reduce("sum", x2, dims, True)
+    x3 = t.sum(x2, dims, True)
     t.spec_next()
-    x4 = t.binary("Mul", x3, x2)
+    x4 = t.mul(x3, x2)
     x5 = t.store(x4)
     iterations = [[[3, 10, 8000], (1,)],
                   [[100, 500], (1,)],

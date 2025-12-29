@@ -26,7 +26,7 @@ def test_reshape():
     y = t.load([-1], "float32")
     ref = ShapeRef()
     a = t.reshape(x, ref)
-    z = t.binary("Add", a, y)
+    z = t.add(a, y)
     out = t.store(z)
     iterations = [[[10], [2, 5], [2, 5]],
                   [[20, 40], [800, 1], [800, 16]],
@@ -46,8 +46,8 @@ def test_implicit_broadcast():
     t = Tester('dyn')
     x = t.load([-1], "float32")
     y = t.load([-1], "float32")
-    a = t.binary("Add", x, 0.15)
-    b = t.binary("Mul", a, y)
+    a = t.add(x, 0.15)
+    b = t.mul(a, y)
     out = t.store(b)
     iterations = [
         [[1000], [1000]],
@@ -68,7 +68,7 @@ def test_reduce():
     t = Tester('dyn')
     x = t.load([-1], "float32")
     dims = ShapeRef()
-    a = t.reduce("sum", x, dims, True)
+    a = t.sum(x, dims, True)
     out = t.store(a)
     iterations = [[[10, 64], [1]], [[12, 128], [0, 1]], [[3, 12, 20, 100], [1, 3]]]
     for x_shape, dims_shape in iterations:
@@ -83,7 +83,7 @@ def test_reduce():
 def test_reduce_round_tile():
     t = Tester('dyn')
     x = t.load([-1, 2, 4, 3000], "float32")
-    a = t.reduce("sum", x, [0, 2], True)
+    a = t.sum(x, [0, 2], True)
     out = t.store(a)
     din = np.random.normal(0, 1, [2, 2, 4, 3000]).astype(np.float32)
     expect = np.sum(din, (0, 2), keepdims=True)
@@ -98,9 +98,9 @@ def test_reduce_stuff():
     t = Tester("dyn")
     a = t.load([3, 1280, -1, -1], "float32")
     x1 = t.cast(a, "float16")
-    x2 = t.binary("Add", x1, 0.1)
+    x2 = t.add(x1, 0.1)
     x3 = t.cast(x2, "float32")
-    x4 = t.reduce("sum", x3, [0, 2, 3], True)
+    x4 = t.sum(x3, [0, 2, 3], True)
     out = t.store(x4)
     iters = [[3, 1280, 38, 36], [3, 1280, 44, 22]]
     for shape in iters:
@@ -117,7 +117,7 @@ def test_broadcast():
     shape = ShapeRef()
     a = t.broadcast(x, shape)
     b = t.broadcast(0.2, shape)
-    c = t.binary("Mul", a, b)
+    c = t.mul(a, b)
     out = t.store(c)
     iterations = [[[1], [10, 100]], [[1, 4, 1], [8, 4, 40]]]
     for x_shape, broad_shape in iterations:
@@ -134,12 +134,12 @@ def test_atomic_reduce():
     t = Tester('dyn')
     para0 = t.load([-1], "float16")
     para1 = t.load([-1], "float16")
-    y0 = t.binary("Add", para0, para1)
+    y0 = t.add(para0, para1)
     out0 = t.store(y0)
     y1 = t.cast(y0, "float32")
     out1 = t.store(y1)
-    y2 = t.binary("Mul", y1, y1)
-    y3 = t.reduce("sum", y2, [2], True)
+    y2 = t.mul(y1, y1)
+    y3 = t.sum(y2, [2], True)
     out2 = t.store(y3)
     iterations = [[[1, 2685, 4096], [1, 2685, 4096]],
                   [[1, 2686, 4096], [1, 2686, 4096]],

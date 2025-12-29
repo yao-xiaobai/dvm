@@ -118,12 +118,6 @@ inline void ResetStoreMemory(const std::vector<KernelPy::StoreInfo> &stores) {
   }
 }
 
-static std::unordered_map<std::string, ReduceOpType> reduce_map = {
-  {"sum", ReduceOpType::kSum},
-  {"max", ReduceOpType::kMax},
-  {"min", ReduceOpType::kMin},
-};
-
 std::unordered_map<std::string, int> kernel_type_map = {{"", kStaticShape},
                                                         {"static", kStaticShape},
                                                         {"dyn", kDynShape},
@@ -482,14 +476,10 @@ ShapeRef *KernelPy::GetShapeRef(const py::object &shape) {
   return shape_.emplace_back(new ShapeRef(shape_vec));
 }
 
-py::object KernelPy::Unary(const std::string &op_name, const py::object &input) {
-  int op_type = UnaryOp::QueryId(op_name);
-  if (op_type < 0) {
-    std::string err_msg = "Could not find op: " + op_name;
-    throw std::invalid_argument(err_msg);
-  }
+template <UnaryOpType op_type>
+py::object KernelPy::Unary(const py::object &input) {
   auto in_obj = input.cast<NDOpPyPtr>()->Get();
-  auto op = kernel_.Unary(op_type, in_obj);
+  auto op = kernel_.Unary<op_type>(in_obj);
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
@@ -507,39 +497,37 @@ py::object KernelPy::Select(const py::object &cond, const py::object &lhs, const
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
-py::object KernelPy::Reduce(const std::string &type, const py::object &input, const py::object &dims, bool keepdims) {
-  if (reduce_map.count(type) == 0) {
-    throw py::value_error("Unsupported Reduce type: " + type);
-  }
+template <ReduceOpType op_type>
+py::object KernelPy::Reduce(const py::object &input, const py::object &dims, bool keepdims) {
   auto in_obj = input.cast<NDOpPyPtr>()->Get();
   auto dims_ref = GetShapeRef(dims);
-  auto op = kernel_.Reduce(reduce_map[type], in_obj, dims_ref, keepdims);
+  auto op = kernel_.Reduce<op_type>(in_obj, dims_ref, keepdims);
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
-py::object KernelPy::Binary(const std::string &op_name, const py::object &lhs, const py::object &rhs) {
-  int op_type = BinaryOp::QueryId(op_name);
+template <BinaryOpType op_type>
+py::object KernelPy::Binary(const py::object &lhs, const py::object &rhs) {
   NDObject *op;
   if (py::isinstance<py::int_>(lhs)) {
-    op = kernel_.Binary(op_type, lhs.cast<int>(), rhs.cast<NDOpPyPtr>()->Get());
+    op = kernel_.Binary<op_type>(lhs.cast<int>(), rhs.cast<NDOpPyPtr>()->Get());
   } else if (py::isinstance<py::float_>(lhs)) {
-    op = kernel_.Binary(op_type, lhs.cast<float>(), rhs.cast<NDOpPyPtr>()->Get());
+    op = kernel_.Binary<op_type>(lhs.cast<float>(), rhs.cast<NDOpPyPtr>()->Get());
   } else if (py::isinstance<py::int_>(rhs)) {
-    op = kernel_.Binary(op_type, lhs.cast<NDOpPyPtr>()->Get(), rhs.cast<int>());
+    op = kernel_.Binary<op_type>(lhs.cast<NDOpPyPtr>()->Get(), rhs.cast<int>());
   } else if (py::isinstance<py::float_>(rhs)) {
-    op = kernel_.Binary(op_type, lhs.cast<NDOpPyPtr>()->Get(), rhs.cast<float>());
+    op = kernel_.Binary<op_type>(lhs.cast<NDOpPyPtr>()->Get(), rhs.cast<float>());
   } else if (py::isinstance<NDSymInt>(lhs)) {
-    op = kernel_.Binary(op_type, &(lhs.cast<NDSymIntPtr>()->data_), rhs.cast<NDOpPyPtr>()->Get());
+    op = kernel_.Binary<op_type>(&(lhs.cast<NDSymIntPtr>()->data_), rhs.cast<NDOpPyPtr>()->Get());
   } else if (py::isinstance<NDSymInt>(rhs)) {
-    op = kernel_.Binary(op_type, lhs.cast<NDOpPyPtr>()->Get(), &(rhs.cast<NDSymIntPtr>()->data_));
+    op = kernel_.Binary<op_type>(lhs.cast<NDOpPyPtr>()->Get(), &(rhs.cast<NDSymIntPtr>()->data_));
   } else if (py::isinstance<NDSymFloat>(lhs)) {
-    op = kernel_.Binary(op_type, &(lhs.cast<NDSymFloatPtr>()->data_), rhs.cast<NDOpPyPtr>()->Get());
+    op = kernel_.Binary<op_type>(&(lhs.cast<NDSymFloatPtr>()->data_), rhs.cast<NDOpPyPtr>()->Get());
   } else if (py::isinstance<NDSymFloat>(rhs)) {
-    op = kernel_.Binary(op_type, lhs.cast<NDOpPyPtr>()->Get(), &(rhs.cast<NDSymFloatPtr>()->data_));
+    op = kernel_.Binary<op_type>(lhs.cast<NDOpPyPtr>()->Get(), &(rhs.cast<NDSymFloatPtr>()->data_));
   } else {
     auto input1 = lhs.cast<NDOpPyPtr>()->Get();
     auto input2 = rhs.cast<NDOpPyPtr>()->Get();
-    op = kernel_.Binary(op_type, input1, input2);
+    op = kernel_.Binary<op_type>(input1, input2);
   }
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
@@ -1143,15 +1131,41 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("store", &KernelPy::Store, "store array")
     .def("pad_store", &KernelPy::PadStore, "pad store array")
     .def("set_store_inplace", &KernelPy::SetStoreInplace, "store inplace")
-    .def("unary", &KernelPy::Unary, "emit unary op")
+    .def("sqrt", &KernelPy::Unary<UnaryOpType::kSqrt>, "emit sqrt")
+    .def("abs", &KernelPy::Unary<UnaryOpType::kAbs>, "emit abs")
+    .def("log", &KernelPy::Unary<UnaryOpType::kLog>, "emit log")
+    .def("exp", &KernelPy::Unary<UnaryOpType::kExp>, "emit exp")
+    .def("reciprocal", &KernelPy::Unary<UnaryOpType::kReciprocal>, "emit reciprocal")
+    .def("isfinite", &KernelPy::Unary<UnaryOpType::kIsFinite>, "emit isfinite")
+    .def("logical_not", &KernelPy::Unary<UnaryOpType::kLogicalNot>, "emit logical_not")
+    .def("round", &KernelPy::Unary<UnaryOpType::kRound>, "emit round")
+    .def("floor", &KernelPy::Unary<UnaryOpType::kFloor>, "emit floor")
+    .def("ceil", &KernelPy::Unary<UnaryOpType::kCeil>, "emit ceil")
+    .def("trunc", &KernelPy::Unary<UnaryOpType::kTrunc>, "emit trunc")
     .def("cast", &KernelPy::Cast, "emit cast op")
     .def("element_any", &KernelPy::ElementAny, "emit element_any op")
-    .def("binary", &KernelPy::Binary, "emit binary op")
+    .def("equal", &KernelPy::Binary<BinaryOpType::kEqual>, "emit equal")
+    .def("not_equal", &KernelPy::Binary<BinaryOpType::kNotEqual>, "emit equal")
+    .def("greater", &KernelPy::Binary<BinaryOpType::kGreater>, "emit greater")
+    .def("greater_equal", &KernelPy::Binary<BinaryOpType::kGreaterEqual>, "emit greater_equal")
+    .def("less", &KernelPy::Binary<BinaryOpType::kLess>, "emit less")
+    .def("less_equal", &KernelPy::Binary<BinaryOpType::kLessEqual>, "emit less_equal")
+    .def("add", &KernelPy::Binary<BinaryOpType::kAdd>, "emit add")
+    .def("sub", &KernelPy::Binary<BinaryOpType::kSub>, "emit sub")
+    .def("mul", &KernelPy::Binary<BinaryOpType::kMul>, "emit mul")
+    .def("div", &KernelPy::Binary<BinaryOpType::kDiv>, "emit div")
+    .def("pow", &KernelPy::Binary<BinaryOpType::kPow>, "emit pow")
+    .def("maximum", &KernelPy::Binary<BinaryOpType::kMaximum>, "emit maximum")
+    .def("minimum", &KernelPy::Binary<BinaryOpType::kMinimum>, "emit minimum")
+    .def("logical_and", &KernelPy::Binary<BinaryOpType::kLogicalAnd>, "emit logical_add")
+    .def("logical_or", &KernelPy::Binary<BinaryOpType::kLogicalOr>, "emit logical_or")
     .def("select", &KernelPy::Select, "emit select op")
     .def("broadcast", &KernelPy::Broadcast, "emit broadcast op", py::arg("input"), py::arg("shape"),
          py::arg("dtype") = "float32", py::arg("dummy_load") = true)
     .def("reshape", &KernelPy::Reshape, "emit reshape op")
-    .def("reduce", &KernelPy::Reduce, "emit reduce op")
+    .def("sum", &KernelPy::Reduce<ReduceOpType::kSum>, py::arg("input"), py::arg("dims"), py::arg("keepdims") = false, "emit sum")
+    .def("max", &KernelPy::Reduce<ReduceOpType::kMax>, py::arg("input"), py::arg("dims"), py::arg("keepdims") = false, "emit max")
+    .def("min", &KernelPy::Reduce<ReduceOpType::kMin>, py::arg("input"), py::arg("dims"), py::arg("keepdims") = false, "emit min")
     .def("copy", &KernelPy::Copy, "emit copy op")
     .def("one_hot", &KernelPy::OneHot, "emit onehot op")
     .def("allreduce", &KernelPy::AllReduce, "emit allreduce op")

@@ -15,7 +15,7 @@ def test_slice_load_2d(type, shape, start, size):
     t = Tester()
     a = np.random.normal(0, 1, shape).astype(type)
     x = t.slice_load(a, start, size)
-    z = t.unary("Exp", x)
+    z = t.exp(x)
     t.store_expect(
         z, np.exp(a[start[0]:start[0] + size[0], start[1]:start[1] + size[1]]))
     assert (t.run_check())
@@ -32,7 +32,7 @@ def test_slice_load_1d(type, shape, start, size):
     t = Tester()
     a = np.random.normal(0, 1, shape).astype(type)
     x = t.slice_load(a, start, size)
-    z = t.unary("Exp", x)
+    z = t.exp(x)
     t.store_expect(
         z, np.exp(a[start[0]:start[0] + size[0]]))
     assert (t.run_check())
@@ -49,7 +49,7 @@ def test_stridedslice_load_1d(type, shape, start, end):
     t = Tester()
     a = np.random.normal(0, 1, shape).astype(type)
     x = t.stridedslice_load(a, start, end, (1,))
-    z = t.unary("Exp", x)
+    z = t.exp(x)
     t.store_expect(z, np.exp(a[start[0]:end[0]]))
     assert (t.run_check())
 
@@ -67,7 +67,7 @@ def test_slice_load_3d(type, shape, start, size):
     t = Tester()
     a = np.random.normal(0, 1, shape).astype(type)
     x = t.slice_load(a, start, size)
-    z = t.binary("Mul", x, 2)
+    z = t.mul(x, 2)
     t.store_expect(
         z, 2 * (a[start[0]:start[0] + size[0], start[1]:start[1] + size[1], start[2]:start[2] + size[2]]))
     assert (t.run_check())
@@ -84,7 +84,7 @@ def test_slice_start_end(type, shape, start, end):
     a = np.random.normal(0, 1, shape).astype(type)
     x = t.stridedslice_load(
         a, (start, 0, 0), (end, shape[1], shape[2]), (1, 1, 1))
-    z = t.binary("Mul", x, 2)
+    z = t.mul(x, 2)
     t.store_expect(
         z, 2 * (a[start:end]))
     assert (t.run_check())
@@ -98,7 +98,7 @@ def test_slice_broadcast():
     x = t.slice_load(
         a, (0, 0, 0, 0), (1, 10, 20, 15))
     y = t.load(b)
-    z = t.binary("Mul", x, y)
+    z = t.mul(x, y)
     t.store_expect(z, a[:, :, :, 0:15] * b)
     assert (t.run_check())
 
@@ -113,10 +113,10 @@ def test_slice_dit_00():
     x = t.cast(x, "float32")
     y = t.slice_load(b, (0, 0, 0, 0), (2, 1, 41850, 40))
     y = t.cast(y, "float32")
-    z = t.binary("Mul", x, y)
+    z = t.mul(x, y)
     zz = t.load(c)
     zz = t.cast(zz, "float32")
-    z = t.binary("Add", zz, z)
+    z = t.add(zz, z)
     z = t.cast(z, "float16")
     t.store_expect(
         z, (a.astype(np.float32) * (b[:, :, :, 0:40].astype(np.float32)) + c.astype(np.float32)).astype(np.float16))

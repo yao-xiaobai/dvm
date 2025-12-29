@@ -30,7 +30,7 @@ def test_slice_2d(in_shape, slice_shape, tile_depth, tile_tail):
     t = Tester()
     a = np.random.normal(0, 1, in_shape).astype(np.float32)
     x = t.view_load(slice_shape, [in_shape[1], 1], a)
-    y = t.binary("Add", x, 0.1)
+    y = t.add(x, 0.1)
     t.store_expect(y, a[0:slice_shape[0], 0:slice_shape[1]] + 0.1)
     if tile_depth == 1:
         t.tile(1, 1, tile_tail)
@@ -55,7 +55,7 @@ def test_slice_3d(in_shape, slice_shape, tile_depth, tile_tail):
     t = Tester()
     a = np.random.normal(0, 1, in_shape).astype(np.float32)
     x = t.view_load(slice_shape, [in_shape[1] * in_shape[2], in_shape[2], 1], a)
-    y = t.binary("Add", x, 0.1)
+    y = t.add(x, 0.1)
     t.store_expect(y, a[0:slice_shape[0], 0:slice_shape[1], 0:slice_shape[2]] + 0.1)
     if tile_depth == 1:
         t.tile(2, 2, tile_tail)
@@ -78,7 +78,7 @@ def test_slice_loop_2d():
     slice_shape = [3, 2, 3, 2, 12]
     a = np.random.normal(0, 1, in_shape).astype(np.float32)
     x = t.view_load(slice_shape, [16 * 3 * 5 * 4, 16 * 3 * 5, 16 * 3, 16, 1], a)
-    y = t.binary("Add", x, 0.1)
+    y = t.add(x, 0.1)
     t.store_expect(y, a[0:slice_shape[0], 0:slice_shape[1], 0:slice_shape[2], 0:slice_shape[3], 0:slice_shape[4]] + 0.1)
     t.tile(4, 4, 3)
     assert (t.run_check())
@@ -91,7 +91,7 @@ def test_slice_loop_3d():
     s_shape = [3, 2, 3, 4, 5, 12]
     a = np.random.normal(0, 1, in_shape).astype(np.float32)
     x = t.view_load(s_shape, [16 * 6 * 5 * 4 * 4, 16 * 6 * 5 * 4, 16 * 6 * 5, 16 * 6, 16, 1], a)
-    y = t.binary("Add", x, 0.1)
+    y = t.add(x, 0.1)
     t.store_expect(y, a[0:s_shape[0], 0:s_shape[1], 0:s_shape[2], 0:s_shape[3], 0:s_shape[4], 0:s_shape[5]] + 0.1)
     t.tile(5, 5, 3)
     assert (t.run_check())
@@ -103,7 +103,7 @@ def test_slice_dim_fold():
     s_shape = [4, 2, 64, 64]
     a = np.random.normal(0, 1, in_shape).astype(np.float32)
     x = t.view_load(s_shape, [12288, 6144, 96, 1], a)
-    y = t.binary("Add", x, 0.1)
+    y = t.add(x, 0.1)
     t.store_expect(y, a[:, :, :, 0:64] + 0.1)
     t.tile(3, 3, 4)
     assert (t.run_check())
@@ -123,7 +123,7 @@ def test_transpose(shape, dim0, dim1):
     shape[dim0], shape[dim1] = shape[dim1], shape[dim0]
     stride[dim0], stride[dim1] = stride[dim1], stride[dim0]
     x = t.view_load(shape, stride, a)
-    y = t.binary("Add", x, 0.1)
+    y = t.add(x, 0.1)
     t.store_expect(y, np.swapaxes(a, dim0, dim1) + 0.1)
     assert (t.run_check())
 
@@ -143,7 +143,7 @@ def test_broadcast(shape, new_shape):
         stride[i] = 0 if shape[i] != new_shape[i] else cur_stride
         cur_stride *= shape[i]
     x = t.view_load(new_shape, stride, a)
-    y = t.binary("Add", x, 0.1)
+    y = t.add(x, 0.1)
     t.store_expect(y, np.broadcast_to(a, new_shape) + 0.1)
     assert (t.run_check())
 
@@ -166,7 +166,7 @@ def test_split(shape, split_dim, split_num, split_idx):
     offset = split_idx * split_size * stride[split_dim]
     print(new_shape, stride, offset)
     x = t.view_load(new_shape, stride, a, offset)
-    y = t.binary("Add", x, 0.1)
+    y = t.add(x, 0.1)
     t.store_expect(y, np.split(a, split_num, split_dim)[split_idx] + 0.1)
     assert (t.run_check())
 
@@ -182,7 +182,7 @@ def test_broadcast_tiling():
         stride[i - 1] = stride[i] * shape[i]
     x = t.view_load(sshape, stride, a)
     y = t.load(b)
-    z = t.binary("Add", x, y)
+    z = t.add(x, y)
     t.store_expect(z, a[:, :6, :, :18, :7, :] + b)
     t.tile(5, 5, 4)
     t.tile(4, 4, 6)

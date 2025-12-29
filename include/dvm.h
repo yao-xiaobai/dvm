@@ -46,19 +46,6 @@ enum UnaryOpType {
   kUnaryOpEnd,
 };
 
-enum GroupType {
-  kSplit_M = 0,
-  kSplit_N,
-  kSplit_K,
-  kGroupTypeEnd,
-};
-
-enum class GroupListType {
-  kBound = 0,
-  kSize,
-  kEnd,
-};
-
 enum BinaryOpType {
   kEqual = 0,
   kNotEqual,
@@ -83,6 +70,19 @@ enum ReduceOpType {
   kMax,
   kMin,
   kReduceOpEnd,
+};
+
+enum GroupType {
+  kSplit_M = 0,
+  kSplit_N,
+  kSplit_K,
+  kGroupTypeEnd,
+};
+
+enum class GroupListType {
+  kBound = 0,
+  kSize,
+  kEnd,
 };
 
 enum KernelType {
@@ -206,27 +206,21 @@ class Kernel {
   NDObject *PadStore(void *addr, NDObject *input, int64_t pad_size);
   void SetStoreInplace(NDObject *store);
 
-  NDObject *Unary(int op_type, NDObject *input);
-  NDObject *Binary(int op_type, NDObject *lhs, NDObject *rhs);
-  template <typename T>
-  NDObject *Binary(int op_type, T val, NDObject *rhs);
-  template <typename T>
-  NDObject *Binary(int op_type, NDObject *lhs, T val);
-
-  NDObject *Reduce(int op_type, NDObject *input, ShapeRef *dims, bool keepdims);
+  template <UnaryOpType op_type>
+  NDObject *Unary(NDObject *input);
+  template <BinaryOpType op_type, typename L, typename R>
+  NDObject *Binary(L lhs, R rhs);
+  template <ReduceOpType op_type>
+  NDObject *Reduce(NDObject *input, ShapeRef *dims, bool keepdims) { return _Reduce(op_type, input, dims, keepdims); }
   NDObject *Select(NDObject *cond, NDObject *lhs, NDObject *rhs);
-
   NDObject *Cast(NDObject *input, DType type);
   NDObject *Broadcast(NDObject *input, ShapeRef *shape);
-
   template <typename T>
   NDObject *Broadcast(T val, ShapeRef *shape, DType type, bool dummy_load);
   NDObject *Reshape(NDObject *input, ShapeRef *shape);
   NDObject *Copy(NDObject *input);
-
   template <typename T>
   NDObject *OneHot(NDObject *indices, ShapeRef *depth, int axis, T on_value, T off_value);
-
   NDObject *ElemAny(NDObject *input);
 
   NDObject *MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias);
@@ -234,7 +228,8 @@ class Kernel {
                           NDObject *group_list, GroupType group_type, GroupListType group_list_type);
 
   // collective communication
-  NDObject *AllReduce(int op_type, NDObject *input, const Comm *comm);
+  template <ReduceOpType op_type>
+  NDObject *AllReduce(NDObject *input, const Comm *comm) { return _AllReduce(op_type, input, comm); }
   NDObject *AllGather(NDObject *input, const Comm *comm);
   NDObject *AllGatherV2(NDObject *input, const Comm *comm);
   NDObject *ReduceScatter(NDObject *input, const Comm *comm);
@@ -259,6 +254,9 @@ class Kernel {
   VKernel *GetImpl() const { return kernel_; }
 
  protected:
+  NDObject *_Reduce(int op_type, NDObject *input, ShapeRef *dims, bool keepdims);
+  NDObject *_AllReduce(int op_type, NDObject *input, const Comm *comm);
+
   VKernel *kernel_;
   MsprofHelper *msprof_helper_;
   const char *op_name_;
@@ -266,6 +264,74 @@ class Kernel {
 
   /* deprecated */
  public:
+  NDObject *Unary(int op_type, NDObject *input) {
+    switch (op_type) {
+      case UnaryOpType::kSqrt:
+        return Unary<UnaryOpType::kSqrt>(input);
+      case UnaryOpType::kAbs:
+        return Unary<UnaryOpType::kAbs>(input);
+      case UnaryOpType::kLog:
+        return Unary<UnaryOpType::kLog>(input);
+      case UnaryOpType::kExp:
+        return Unary<UnaryOpType::kExp>(input);
+      case UnaryOpType::kReciprocal:
+        return Unary<UnaryOpType::kReciprocal>(input);
+      case UnaryOpType::kIsFinite:
+        return Unary<UnaryOpType::kIsFinite>(input);
+      case UnaryOpType::kLogicalNot:
+        return Unary<UnaryOpType::kLogicalNot>(input);
+      case UnaryOpType::kRound:
+        return Unary<UnaryOpType::kRound>(input);
+      case UnaryOpType::kFloor:
+        return Unary<UnaryOpType::kFloor>(input);
+      case UnaryOpType::kCeil:
+        return Unary<UnaryOpType::kCeil>(input);
+      case UnaryOpType::kTrunc:
+        return Unary<UnaryOpType::kTrunc>(input);
+      default:
+        return nullptr;
+    }
+  }
+  template <typename L, typename R>
+  NDObject *Binary(int op_type, L lhs, R rhs) {
+    switch (op_type) {
+      case BinaryOpType::kEqual:
+        return Binary<BinaryOpType::kEqual>(lhs, rhs);
+      case BinaryOpType::kNotEqual:
+        return Binary<BinaryOpType::kNotEqual>(lhs, rhs);
+      case BinaryOpType::kGreater:
+        return Binary<BinaryOpType::kGreater>(lhs, rhs);
+      case BinaryOpType::kGreaterEqual:
+        return Binary<BinaryOpType::kGreaterEqual>(lhs, rhs);
+      case BinaryOpType::kLess:
+        return Binary<BinaryOpType::kLess>(lhs, rhs);
+      case BinaryOpType::kLessEqual:
+        return Binary<BinaryOpType::kLessEqual>(lhs, rhs);
+      case BinaryOpType::kAdd:
+        return Binary<BinaryOpType::kAdd>(lhs, rhs);
+      case BinaryOpType::kSub:
+        return Binary<BinaryOpType::kSub>(lhs, rhs);
+      case BinaryOpType::kMul:
+        return Binary<BinaryOpType::kMul>(lhs, rhs);
+      case BinaryOpType::kDiv:
+        return Binary<BinaryOpType::kDiv>(lhs, rhs);
+      case BinaryOpType::kPow:
+        return Binary<BinaryOpType::kPow>(lhs, rhs);
+      case BinaryOpType::kMaximum:
+        return Binary<BinaryOpType::kMaximum>(lhs, rhs);
+      case BinaryOpType::kMinimum:
+        return Binary<BinaryOpType::kMinimum>(lhs, rhs);
+      case BinaryOpType::kLogicalAnd:
+        return Binary<BinaryOpType::kLogicalAnd>(lhs, rhs);
+      case BinaryOpType::kLogicalOr:
+        return Binary<BinaryOpType::kLogicalOr>(lhs, rhs);
+      default:
+        return nullptr;
+    }
+  }
+  NDObject *Reduce(int op_type, NDObject *input, ShapeRef *dims, bool keepdims) { return _Reduce(op_type, input, dims, keepdims); }
+  NDObject *AllReduce(int op_type, NDObject *input, const Comm *comm) { return _AllReduce(op_type, input, comm); }
+
   int Launch(void *workspace, void *stream);
   void EagerReset(WsAllocFunc ws_alloc, void *user_data) {
     Reset(KernelType::kEager);

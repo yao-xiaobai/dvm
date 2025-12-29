@@ -54,8 +54,8 @@ class BroadcastSuite(Suite):
     def construct(self, t):
         self.input_x = t.load([-1], "float32")
         self.input_y = t.load([-1], "float32")
-        x1 = t.binary("Add", self.input_x, 0.12)
-        x2 = t.binary("Mul", x1, self.input_y)
+        x1 = t.add(self.input_x, 0.12)
+        x2 = t.mul(x1, self.input_y)
         t.store(x2)
 
     def update(self, t, cs):
@@ -98,8 +98,8 @@ class ReduceSuite(Suite):
 
     def construct(self, t):
         self.input_x = t.load([-1], "float32")
-        x1 = t.binary("Add", self.input_x, 0.12)
-        x2 = t.reduce("sum", x1, self.red_dims, True)
+        x1 = t.add(self.input_x, 0.12)
+        x2 = t.sum(x1, self.red_dims, True)
         t.store(x2)
 
     def update(self, t, cs):
