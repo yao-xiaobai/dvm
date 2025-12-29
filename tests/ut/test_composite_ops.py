@@ -24,12 +24,12 @@ def gelu(x):
 
 
 def Tanh(t, x):  # tanh(x) = (e^x - e^{-x})/(e^x + e^{-x})
-    fx = t.binary("Mul", x, -1.0)
-    e = t.unary("Exp", x)
-    fe = t.unary("Exp", fx)
-    add = t.binary("Add", e, fe)
-    sub = t.binary("Sub", e, fe)
-    div = t.binary("Div", sub, add)
+    fx = t.mul(x, -1.0)
+    e = t.exp(x)
+    fe = t.exp(fx)
+    add = t.add(e, fe)
+    sub = t.sub(e, fe)
+    div = t.div(sub, add)
     return div
 
 
@@ -51,16 +51,16 @@ def test_gelu_expander_8_op(type):
     t = Tester()
     a = np.random.normal(0, 1, [32, 1024]).astype(type)
     x = t.load(a)
-    tmp = t.binary("Mul", x, x)
-    tmp = t.binary("Mul", tmp, x)
-    tmp = t.binary("Mul", tmp, 0.044715)
-    tmp = t.binary("Add", x, tmp)
+    tmp = t.mul(x, x)
+    tmp = t.mul(tmp, x)
+    tmp = t.mul(tmp, 0.044715)
+    tmp = t.add(x, tmp)
 
-    tmp = t.binary("Mul", tmp, -1.5957691)
-    tmp = t.unary("Exp", tmp)
-    tmp = t.binary("Add", tmp, 1.0)
+    tmp = t.mul(tmp, -1.5957691)
+    tmp = t.exp(tmp)
+    tmp = t.add(tmp, 1.0)
 
-    tmp = t.binary("Div", x, tmp)
+    tmp = t.div(x, tmp)
     # ms_gelu = ops.GeLU()(Tensor(a)), consistent with Mindpore verification
     t.store_expect(tmp, gelu(a))
 

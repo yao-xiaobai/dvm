@@ -111,12 +111,15 @@ class KernelPy {
   py::object Store(const py::object &obj);
   py::object PadStore(const py::object &obj, int64_t pad_shape);
   void SetStoreInplace(const py::object &store);
-  py::object Unary(const std::string &op_name, const py::object &input);
-  py::object Binary(const std::string &op_name, const py::object &lhs, const py::object &rhs);
+  template <UnaryOpType op_type>
+  py::object Unary(const py::object &input);
+  template <BinaryOpType op_type>
+  py::object Binary(const py::object &lhs, const py::object &rhs);
   py::object Broadcast(const py::object &input, const py::object &shape, const std::string &dtype, bool dummy_load);
   py::object Reshape(const py::object &input, const py::object &shape);
   py::object Cast(const py::object &input, const std::string &type);
-  py::object Reduce(const std::string &type, const py::object &input, const py::object &dims, bool keepdims);
+  template <ReduceOpType op_type>
+  py::object Reduce(const py::object &input, const py::object &dims, bool keepdims);
   py::object Select(const py::object &cond, const py::object &lhs, const py::object &rhs);
   py::object ElementAny(const py::object &input);
   py::object Copy(const py::object &input);

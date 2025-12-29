@@ -272,7 +272,7 @@ def test_gmm_type2_postfusion(mode, m, n, k, group_list):
     group_list_d = t.load(group_list)
     res = t.gmm(x_d, w_d, False, False, None, group_list_d, 2)
     res = t.cast(res, "float32")
-    res = t.binary("Add", d_d, res)
+    res = t.add(d_d, res)
     t.store_expect(res, expect.astype(np.float16).astype(np.float32) + d, 1e-3)
     assert t.run_check()
 
@@ -287,7 +287,7 @@ def test_dyn_gmm_type2():
     group_list = t.load([-1], "int64")
     c = t.gmm(x, w, False, False, None, group_list, 2)
     c = t.cast(c, "float32")
-    c = t.binary("Add", c, z)
+    c = t.add(c, z)
     out = t.store(c)
     iterations = [
         [[4096, 256], [256, 2048], [10, 100, 200, 256], [4, 1, 2048]],
@@ -334,7 +334,7 @@ def test_gmm_group_list_type_2(m, n, k, group_list):
     group_list_d = t.load(group_list)
     res = t.gmm(x_d, w_d, False, False, None, group_list_d, 2,  1)
     res = t.cast(res, "float32")
-    res = t.binary("Add", d_d, res)
+    res = t.add(d_d, res)
     t.store_expect(res, expect.astype(np.float16).astype(np.float32) + d, 1e-3)
     assert t.run_check()
 

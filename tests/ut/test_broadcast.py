@@ -39,7 +39,7 @@ def test_broadcast_x_2(type):
     x = t.load(a)
     y = t.load(b)
     z = t.broadcast(x, [16, 64])
-    r = t.binary("Add", z, y)
+    r = t.add(z, y)
     t.store_expect(r, a + b)
     assert (t.run_check())
 
@@ -63,10 +63,10 @@ def test_broadcast_multi(type):
     b = np.random.normal(0, 1, [10, 1, 1]).astype(type)
     y = t.load(b)
     z = t.broadcast(y, [10, 33, 1])
-    z = t.binary("Add", z, 0.1)
+    z = t.add(z, 0.1)
     z = t.broadcast(z, [10, 33, 64])
     x = t.load(a)
-    s = t.binary("Add", x, z)
+    s = t.add(x, z)
     t.store_expect(s, a + b + 0.1)
     assert (t.run_check())
 
@@ -134,7 +134,7 @@ def test_broadcast_store_rank_1(lead_dim):
     t = Tester()
     a0 = np.random.normal(0, 1, [2, 1, lead_dim]).astype(np.float32)
     la0 = t.load(a0)
-    la0 = t.binary("Add", la0, 0.5)
+    la0 = t.add(la0, 0.5)
     e1 = a0 + 0.5
     t.store_expect(la0, e1)
     z0 = t.broadcast(la0, [2, 96, lead_dim])
@@ -151,7 +151,7 @@ def test_broadcast_store_rank_2(lead_dim):
     t = Tester()
     a0 = np.random.normal(0, 1, [2, 1, 4 * lead_dim]).astype(np.float32)
     la0 = t.load(a0)
-    la0 = t.binary("Add", la0, 0.5)
+    la0 = t.add(la0, 0.5)
     e1 = a0 + 0.5
     t.store_expect(la0, e1)
     z0 = t.broadcast(la0, [2, 3, 4 * lead_dim])
@@ -169,7 +169,7 @@ def test_broadcast_store_rank_3(lead_dim):
     t = Tester()
     a0 = np.random.normal(0, 1, [2, 1, 4, 1, lead_dim]).astype(np.float32)
     la0 = t.load(a0)
-    la0 = t.binary("Add", la0, 0.5)
+    la0 = t.add(la0, 0.5)
     e1 = a0 + 0.5
     t.store_expect(la0, e1)
     z0 = t.broadcast(la0, [2, 3, 4, 6, lead_dim])
@@ -188,7 +188,7 @@ def test_broadcast_store_rank_4(lead_dim):
     t = Tester()
     a0 = np.random.normal(0, 1, [2, 1, 4, 1, 2 * lead_dim]).astype(np.float32)
     la0 = t.load(a0)
-    la0 = t.binary("Add", la0, 0.5)
+    la0 = t.add(la0, 0.5)
     e1 = a0 + 0.5
     t.store_expect(la0, e1)
     z0 = t.broadcast(la0, [2, 3, 4, 5, 2 * lead_dim])

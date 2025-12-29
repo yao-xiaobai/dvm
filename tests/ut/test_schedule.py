@@ -25,16 +25,16 @@ def test_vector_parallel():
     n1 = t.new_stage("aiv")
     a = np.random.normal(0, 0.1, [4, 32]).astype(np.float32)
     x0 = t.load(a)
-    x1 = t.binary("Add", x0, 0.1)
+    x1 = t.add(x0, 0.1)
     x2 = t.store_expect(x1, a + 0.1)
 
     n2 = t.new_stage("aiv")
     b = np.random.normal(0.5, 0.1, [3, 4, 32]).astype(np.float32)
     y0 = t.load(b)
-    y1 = t.unary("Sqrt", y0)
+    y1 = t.sqrt(y0)
 
     n3 = t.new_stage("aiv")
-    z1 = t.binary("Mul", x1, y1)
+    z1 = t.mul(x1, y1)
     z2 = t.store_expect(z1, (a + 0.1) * np.sqrt(b))
 
     sch = t.schedule()
@@ -104,7 +104,7 @@ def test_cube_vector_parallel():
     n2 = t.new_stage("aiv")
     c = np.random.normal(0, 0.1, [1024, 2048]).astype(np.float32)
     y0 = t.load(c)
-    y1 = t.binary("Mul", y0, 0.5)
+    y1 = t.mul(y0, 0.5)
     t.store_expect(y1, c * 0.5)
 
     sch = t.schedule()
@@ -127,10 +127,10 @@ def test_vector_pipeline():
     n1 = t.new_stage("aiv")
     a = np.random.normal(0, 0.1, [8192]).astype(np.float32)
     x0 = t.load(a)
-    x1 = t.binary("Add", x0, 0.1)
+    x1 = t.add(x0, 0.1)
 
     n2 = t.new_stage("aiv")
-    y1 = t.binary("Mul", x1, 0.5)
+    y1 = t.mul(x1, 0.5)
     t.store_expect(y1, (a + 0.1) * 0.5)
 
     sch = t.schedule()
@@ -159,7 +159,7 @@ def test_cv_pipeline():
     x0 = t.matmul(t.load(a), t.load(b), False, False)
 
     n2 = t.new_stage("aiv")
-    y1 = t.binary("Mul", x0, 0.5)
+    y1 = t.mul(x0, 0.5)
     t.store_expect(y1, _matmul_expect(a, b) * 0.5)
 
     sch = t.schedule()
@@ -183,7 +183,7 @@ def test_vc_pipeline():
     t = Tester("sch")
     n1 = t.new_stage("aiv")
     a = np.random.normal(0, 0.1, [2048, 512]).astype(np.float16)
-    x0 = t.binary("Mul", t.load(a), 0.5)
+    x0 = t.mul(t.load(a), 0.5)
 
     n2 = t.new_stage("aic")
     b = np.random.normal(0, 0.1, [512, 2048]).astype(np.float16)

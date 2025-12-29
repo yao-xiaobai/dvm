@@ -38,7 +38,7 @@ def test_allreduce_basic(comm, rank, size, op_type):
 
     x1 = t.load(inputs[rank])
     x2 = t.allreduce(op_type, x1)
-    x3 = t.unary("Abs", x2)
+    x3 = t.abs(x2)
     t.store_expect(x3, np.abs(expect), 0.005)
     res = t.run_check(True)
     assert res
@@ -67,7 +67,7 @@ def test_allreduce_general(comm, rank, size, op_type, shape_size):
 
     x1 = t.load(inputs[rank])
     x2 = t.allreduce(op_type, x1)
-    x3 = t.unary("Abs", x2)
+    x3 = t.abs(x2)
 
     t.store_expect(x3, np.abs(expect), 0.01)
     res = t.run_check()
@@ -99,7 +99,7 @@ def test_allreduce_bf16(comm, rank, size, shape_size, op_type):
     x1 = t.load(inputs[rank], "bfloat16")
     x2 = t.allreduce(op_type, x1)
     x2 = t.cast(x2, "float32")
-    x3 = t.unary("Abs", x2)
+    x3 = t.abs(x2)
 
     t.store_expect(x3, np.abs(expect), 0.05)
     res = t.run_check()
@@ -219,9 +219,9 @@ def test_matmul_allreduce_indirect(comm, rank, size, m, k, n):
     x1 = t.load(inputs_a[rank])
     x2 = t.load(inputs_b[rank])
     c = t.matmul(x1, x2, False, False)
-    c = t.unary("Abs", c)
+    c = t.abs(c)
     x2 = t.allreduce("sum", c)
-    x3 = t.unary("Reciprocal", x2)
+    x3 = t.reciprocal(x2)
     t.store_expect(x3, expect, 0.01)
     res = t.run_check()
     assert res
@@ -255,7 +255,7 @@ def test_matmul_allreduce_post(comm, rank, size, m, k, n):
     x2 = t.load(inputs_b[rank])
     c = t.matmul(x1, x2, False, False)
     x3 = t.allreduce("sum", c)
-    x4 = t.unary("Reciprocal", x3)
+    x4 = t.reciprocal(x3)
     t.store_expect(x4, expect, 1e-2)
     res = t.run_check()
     assert res
@@ -280,7 +280,7 @@ def test_allreduce_post(comm, rank, size, shape_size):
     x2 = t.allreduce("sum", x1)
     x3 = t.cast(x2, "float16")
     x4 = t.load(mul_rhs)
-    x5 = t.binary("Mul", x3, x4)
+    x5 = t.mul(x3, x4)
     t.store_expect(x5, expect, 0.01)
     res = t.run_check()
     assert res
