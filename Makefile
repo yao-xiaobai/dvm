@@ -1,5 +1,5 @@
 VPATH = ./src:./include
-OBJ = ops.o kernel.o xkernel.o ckernel.o code.o dvm.o pass.o msprof.o system.o tuning.o comm.o schedule.o
+OBJ = ops.o kernel.o xkernel.o code.o dvm.o pass.o msprof.o system.o tuning.o comm.o schedule.o
 
 CFLGAS = --std=c++17 -Werror -Wall -I./include $(PYBIND11_INCLUDES) -I${ASCEND_PATH}/include -fPIC -fvisibility=hidden
 CFLGAS += -Wl,-z,relro,-z,now,-z,noexecstack -fstack-protector-all
@@ -14,7 +14,6 @@ CCE_FLGAS_C220 = --std=c++17 -Wno-int-to-pointer-cast\
                  -mllvm -cce-aicore-mask-opt=false
 
 CCE_FLGAS_C310 = --std=c++17 -Wno-int-to-pointer-cast\
-				 --cce-aicore-arch=dav-c310 \
                  --cce-aicore-only \
                  -mllvm -cce-aicore-stack-size=0x8000 \
                  -mllvm -cce-aicore-function-stack-size=0x8000 \
@@ -42,7 +41,16 @@ ifneq ($(DVM_SOC_NAME),)
 LD_FLAGS = -L${ASCEND_PATH}/toolkit/tools/simulator/${DVM_SOC_NAME}/lib -lruntime_camodel -L${ASCEND_PATH}/lib64 -lascendcl
 CFLGAS += -DVK_SIM_MODEL
 else
-LD_FLAGS = -L${ASCEND_PATH}/lib64 -lascendcl -lhccl
+LD_FLAGS = -L${ASCEND_PATH}/lib64 -lascendcl
+endif
+
+ifneq ($(CANN_VER_85),)  # TODO: remove me..
+CFLGAS += -D__CANN_85__ -I${ASCEND_PATH}/pkg_inc
+C310_ARCH_CUBE=dav-c310-cube
+C310_ARCH_VEC=dav-c310-vec
+else
+C310_ARCH_CUBE=dav-c310
+C310_ARCH_VEC=dav-c310
 endif
 
 ifneq ($(asan),)
@@ -93,10 +101,10 @@ g_vkernel_c310_bin: vm_aiv_c310.o vm_aic_c310.o
 	ld.lld -Ttext=0 vm_aic_c310.o vm_aiv_c310.o -static -o g_vkernel_c310_bin
 
 vm_aiv_c310.o: vm_aiv_c310.cce isa.h vm_aic_c310.o
-	ccec -c -O2 $(CCE_FLGAS_C310) -D VMAIN_OFFSET=$(VMAIN_C310_OFFSET)  src/vm_aiv_c310.cce -o vm_aiv_c310.o
+	ccec -c -O2 $(CCE_FLGAS_C310) -D VMAIN_OFFSET=$(VMAIN_C310_OFFSET) --cce-aicore-arch=$(C310_ARCH_VEC) src/vm_aiv_c310.cce -o vm_aiv_c310.o
 
 vm_aic_c310.o: vm_aic_c310.cce isa.h
-	ccec -c -O2 $(CCE_FLGAS_C310)  src/vm_aic_c310.cce -o vm_aic_c310.o
+	ccec -c -O2 $(CCE_FLGAS_C310) --cce-aicore-arch=$(C310_ARCH_CUBE) src/vm_aic_c310.cce -o vm_aic_c310.o
 
 clean:
 	rm -f *.o *.so *.a *bin vm.cc

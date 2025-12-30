@@ -21,9 +21,13 @@
 #include "system.h"
 #include "code.h"
 #include "tuning.h"
+#ifdef __CANN_85__
+#include "profiling/prof_api.h"
+#else
 #include "experiment/msprof/toolchain/prof_api.h"
 #include "experiment/msprof/toolchain/prof_common.h"
 #include "experiment/msprof/toolchain/prof_data_config.h"
+#endif
 
 // rts_runtime
 #if defined(__cplusplus)
@@ -134,9 +138,11 @@ int32_t ProfCommandHandler(uint32_t type, VOID_PTR data, uint32_t len) {
   if ((profSwitch & MSPROF_TASK_TIME_L0) != 0) {
     g_system.profiler_level_ = Level0;
   }
+#ifndef __CANN_85__
   if ((profSwitch & PROF_TASK_TIME_L1) != 0) {
     g_system.profiler_level_ = Level1;
   }
+#endif
   return 0;
 }
 
