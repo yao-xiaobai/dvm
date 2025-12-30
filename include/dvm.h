@@ -216,7 +216,7 @@ class Kernel {
   NDObject *Cast(NDObject *input, DType type);
   NDObject *Broadcast(NDObject *input, ShapeRef *shape);
   template <typename T>
-  NDObject *Broadcast(T val, ShapeRef *shape, DType type, bool dummy_load);
+  NDObject *Broadcast(T val, ShapeRef *shape, DType type);
   NDObject *Reshape(NDObject *input, ShapeRef *shape);
   NDObject *Copy(NDObject *input);
   template <typename T>

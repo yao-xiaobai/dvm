@@ -928,11 +928,12 @@ class BroadcastOp : public _BroadcastOp {
 
 class BroadcastScalarOp : public NDObject {
  public:
-  BroadcastScalarOp(scode_t scalar, ShapeRef *shape_ref, DType type_id, NDObject *dummy_load)
-      : NDObject(dummy_load, nullptr, type_id, ObjectType::kBroadcastS), scalar_(scalar) {
+  BroadcastScalarOp(scode_t scalar, ShapeRef *shape_ref, DType type_id)
+      : NDObject(nullptr, nullptr, type_id, ObjectType::kBroadcastS), scalar_(scalar) {
     shape_ref_ = shape_ref;
     nd_.data = &ndd_;
   }
+  ~BroadcastScalarOp() override;
   void Normalize(std::vector<NDObject *> &run_ops) override;
   uint64_t Emit(VectorKernel &k) override;
   NDObject *Clone() override;
@@ -941,6 +942,7 @@ class BroadcastScalarOp : public NDObject {
  protected:
   scode_t scalar_;
   NDSpaceData ndd_;
+  NDLoadDummy *dummy_load_{nullptr};
 };
 
 class _ReduceOp : public FlexOp {

@@ -228,7 +228,7 @@ template <typename T>
 NDObject *PowS(Kernel *kernel, NDObject *obj, const T &value) {
   int32_t iter_num = std::abs(static_cast<int32_t>(value));
   if (iter_num == 0) {
-    return kernel->Broadcast(static_cast<T>(1), obj->shape_ref_, obj->type_id_, false);
+    return kernel->Broadcast(static_cast<T>(1), obj->shape_ref_, obj->type_id_);
   }
   NDObject *res = nullptr;
   if (iter_num == 1) {
@@ -273,13 +273,13 @@ inline bool operator<(const BFloat16 &a, const BFloat16 &b) { return static_cast
 template <typename T>
 class BroadcastScalarRefOp : public BroadcastScalarOp {
  public:
-  BroadcastScalarRefOp(T scalar, ShapeRef *shape_ref, DType type_id, NDObject *dummy_load)
-      : BroadcastScalarOp(0, shape_ref, type_id, dummy_load), scalar_ref_(scalar) {}
+  BroadcastScalarRefOp(T scalar, ShapeRef *shape_ref, DType type_id)
+      : BroadcastScalarOp(0, shape_ref, type_id), scalar_ref_(scalar) {}
   uint64_t Emit(VectorKernel &k) {
     scalar_ = EncodeScalar(*scalar_ref_, type_id_);
     return BroadcastScalarOp::Emit(k);
   }
-  NDObject *Clone() override { return new BroadcastScalarRefOp<T>(scalar_ref_, shape_ref_, type_id_, lhs_); }
+  NDObject *Clone() override { return new BroadcastScalarRefOp<T>(scalar_ref_, shape_ref_, type_id_); }
 
  private:
   T scalar_ref_;
@@ -689,7 +689,7 @@ NDObject *Kernel::Binary(L lhs, R rhs) {
     }
     NDObject *obj = GetBinaryS<op_type, L, false>(this, lhs, rhs);
     if (obj == nullptr) {
-      return Binary<op_type>(Broadcast(lhs, rhs->shape_ref_, rhs->type_id_, false), rhs);
+      return Binary<op_type>(Broadcast(lhs, rhs->shape_ref_, rhs->type_id_), rhs);
     }
     return obj;
   } else if constexpr (!std::is_same<R, NDObject *>::value) {
@@ -698,7 +698,7 @@ NDObject *Kernel::Binary(L lhs, R rhs) {
     }
     NDObject *obj = GetBinaryS<op_type, R, true>(this, rhs, lhs);
     if (obj == nullptr) {
-      return Binary<op_type>(lhs, Broadcast(rhs, lhs->shape_ref_, lhs->type_id_, false));
+      return Binary<op_type>(lhs, Broadcast(rhs, lhs->shape_ref_, lhs->type_id_));
     }
     return obj;
   } else {
@@ -836,31 +836,26 @@ NDObject *Kernel::ElemAny(NDObject *input) {
 }
 
 template <typename T>
-NDObject *Kernel::Broadcast(T val, ShapeRef *shape, DType type, bool dummy_load) {
-  NDObject *load = nullptr;
-  if (dummy_load) {
-    load = new NDLoadDummy(type);
-    kernel_->Append(load);
-  }
+NDObject *Kernel::Broadcast(T val, ShapeRef *shape, DType type) {
   NDObject *obj;
   if constexpr (std::is_pointer<T>::value) {
-    obj = new BroadcastScalarRefOp<T>(val, shape, type, load);
+    obj = new BroadcastScalarRefOp<T>(val, shape, type);
   } else {
-    obj = new BroadcastScalarOp(EncodeScalar(val, type), shape, type, load);
+    obj = new BroadcastScalarOp(EncodeScalar(val, type), shape, type);
   }
   kernel_->Append(obj);
   return obj;
 }
 
-template NDObject *Kernel::Broadcast<float>(float val, ShapeRef *shape, DType type, bool dummy_load);
-template NDObject *Kernel::Broadcast<int32_t>(int32_t val, ShapeRef *shape, DType type, bool dummy_load);
-template NDObject *Kernel::Broadcast<Float16>(Float16 val, ShapeRef *shape, DType type, bool dummy_load);
-template NDObject *Kernel::Broadcast<BFloat16>(BFloat16 val, ShapeRef *shape, DType type, bool dummy_load);
-template NDObject *Kernel::Broadcast<float *>(float *val, ShapeRef *shape, DType type, bool dummy_load);
-template NDObject *Kernel::Broadcast<int32_t *>(int32_t *val, ShapeRef *shape, DType type, bool dummy_load);
-template NDObject *Kernel::Broadcast<int64_t *>(int64_t *val, ShapeRef *shape, DType type, bool dummy_load);
-template NDObject *Kernel::Broadcast<Float16 *>(Float16 *val, ShapeRef *shape, DType type, bool dummy_load);
-template NDObject *Kernel::Broadcast<BFloat16 *>(BFloat16 *val, ShapeRef *shape, DType type, bool dummy_load);
+template NDObject *Kernel::Broadcast<float>(float val, ShapeRef *shape, DType type);
+template NDObject *Kernel::Broadcast<int32_t>(int32_t val, ShapeRef *shape, DType type);
+template NDObject *Kernel::Broadcast<Float16>(Float16 val, ShapeRef *shape, DType type);
+template NDObject *Kernel::Broadcast<BFloat16>(BFloat16 val, ShapeRef *shape, DType type);
+template NDObject *Kernel::Broadcast<float *>(float *val, ShapeRef *shape, DType type);
+template NDObject *Kernel::Broadcast<int32_t *>(int32_t *val, ShapeRef *shape, DType type);
+template NDObject *Kernel::Broadcast<int64_t *>(int64_t *val, ShapeRef *shape, DType type);
+template NDObject *Kernel::Broadcast<Float16 *>(Float16 *val, ShapeRef *shape, DType type);
+template NDObject *Kernel::Broadcast<BFloat16 *>(BFloat16 *val, ShapeRef *shape, DType type);
 
 NDObject *Kernel::Broadcast(NDObject *input, ShapeRef *shape) {
   if (input->type_id_ == DType::kBool) {

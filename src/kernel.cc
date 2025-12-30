@@ -33,7 +33,7 @@ class IdleCleanWrap : public CodeWrap {
       auto store = static_cast<NDAccess *>(op);
       auto k = new VKernelD();
       KernelBuilder b(k);
-      auto broadcast = b.Broadcast(0, store->shape_ref_, store->type_id_, true);
+      auto broadcast = b.Broadcast(0, store->shape_ref_, store->type_id_);
       auto out = static_cast<NDAccess *>(b.Store(store->addr_.gm, broadcast));
       k->CodeGen();
       auto &addr = store->addr_;

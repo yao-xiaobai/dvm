@@ -461,7 +461,7 @@ class AtomicCleanWrap : public CodeWrap {
     clear_shape_.size = 1;
     auto type = store->type_id_;
     KernelBuilder b(&kernel_);
-    auto op = b.Broadcast(GetRedInitScalar(red_op), &clear_shape_, type, true);
+    auto op = b.Broadcast(GetRedInitScalar(red_op), &clear_shape_, type);
     store_ = static_cast<NDStore *>(b.Store(store->addr_.gm, op));
   }
 
@@ -1719,12 +1719,25 @@ NDObject *BroadcastOp::Clone() {
   return new BroadcastOp(lhs, dst_shape_ref_);
 }
 
+BroadcastScalarOp::~BroadcastScalarOp() {
+  if (dummy_load_) {
+    delete dummy_load_;
+  }
+}
+
 void BroadcastScalarOp::Normalize(std::vector<NDObject *> &run_ops) {
   // update nd_ from shape_ref_
   auto dims = shape_ref_->size;
   ndd_.dims.resize(dims);
   for (size_t i = 0; i < dims; ++i) {
     ndd_.dims[i] = shape_ref_->data[dims - i - 1];
+  }
+  if (run_ops.empty()) {
+    if (dummy_load_ == nullptr) {
+      dummy_load_ = new NDLoadDummy(type_id_);
+    }
+    lhs_ = dummy_load_;
+    run_ops.push_back(dummy_load_);
   }
 }
 
@@ -1737,7 +1750,7 @@ uint64_t BroadcastScalarOp::Emit(VectorKernel &k) {
   return vBroadcastS::Encode(insn_, ITEM_SIZE[type_id_] == sizeof(uint32_t) ? V_BROADCAST_S : V_BROADCAST_S_B16, op);
 }
 
-NDObject *BroadcastScalarOp::Clone() { return new BroadcastScalarOp(scalar_, shape_ref_, type_id_, lhs_); }
+NDObject *BroadcastScalarOp::Clone() { return new BroadcastScalarOp(scalar_, shape_ref_, type_id_); }
 
 void BroadcastScalarOp::Dump(bool verbose, std::ostringstream &oss) {
   oss << "BroadcastS";
