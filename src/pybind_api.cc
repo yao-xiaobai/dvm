@@ -506,14 +506,13 @@ py::object KernelPy::Binary(const py::object &lhs, const py::object &rhs) {
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
-py::object KernelPy::Broadcast(const py::object &input, const py::object &shape, const std::string &dtype,
-                               bool dummy_load) {
+py::object KernelPy::Broadcast(const py::object &input, const py::object &shape, const std::string &dtype) {
   auto shape_ref = GetShapeRef(shape);
   NDObject *op;
   auto [is_scalar, scalar] = GetScalar<float>(input);
   if (is_scalar) {
     auto type_id = StringToTypeID(dtype);
-    op = kernel_.Broadcast(scalar, shape_ref, type_id, dummy_load);
+    op = kernel_.Broadcast(scalar, shape_ref, type_id);
   } else {
     auto in_obj = input.cast<NDOpPyPtr>()->Get();
     op = kernel_.Broadcast(in_obj, shape_ref);
@@ -1120,7 +1119,7 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("logical_or", &KernelPy::Binary<BinaryOpType::kLogicalOr>, "emit logical_or")
     .def("select", &KernelPy::Select, "emit select op")
     .def("broadcast", &KernelPy::Broadcast, "emit broadcast op", py::arg("input"), py::arg("shape"),
-         py::arg("dtype") = "float32", py::arg("dummy_load") = true)
+         py::arg("dtype") = "float32")
     .def("reshape", &KernelPy::Reshape, "emit reshape op")
     .def("sum", &KernelPy::Reduce<ReduceOpType::kSum>, py::arg("input"), py::arg("dims"), py::arg("keepdims") = false, "emit sum")
     .def("max", &KernelPy::Reduce<ReduceOpType::kMax>, py::arg("input"), py::arg("dims"), py::arg("keepdims") = false, "emit max")

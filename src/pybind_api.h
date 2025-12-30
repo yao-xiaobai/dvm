@@ -113,7 +113,7 @@ class KernelPy {
   py::object Unary(const py::object &input);
   template <BinaryOpType op_type>
   py::object Binary(const py::object &lhs, const py::object &rhs);
-  py::object Broadcast(const py::object &input, const py::object &shape, const std::string &dtype, bool dummy_load);
+  py::object Broadcast(const py::object &input, const py::object &shape, const std::string &dtype);
   py::object Reshape(const py::object &input, const py::object &shape);
   py::object Cast(const py::object &input, const std::string &type);
   template <ReduceOpType op_type>
