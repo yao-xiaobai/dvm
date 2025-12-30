@@ -31,7 +31,6 @@
 #include <cstdlib>
 
 #include "acl/acl_rt.h"
-#include "hccl/hccl.h"
 #include "system.h"
 
 namespace dvm {
@@ -588,11 +587,7 @@ bool MemoryComm::Init() {
 }
 
 HcclComm::HcclComm(void *hccl) : hccl_(hccl) {
-  uint32_t data;
-  HcclGetRankId(hccl, &data);
-  rank_id_ = data;
-  HcclGetRankSize(hccl, &data);
-  rank_size_ = data;
+  // TODO:
 }
 
 }  // namespace dvm

@@ -53,6 +53,12 @@ if [ $# -eq 1 ]; then
   fi
 fi
 
+CCEC_BUILD_DATE=$(ccec --version | head -n 1)
+if [[ ${CCEC_BUILD_DATE:0:10} > "2025-12-00" ]]; then
+  export CANN_VER_85=1
+  echo "CANN version is 8.5+"
+fi
+
 # Optional: Print environment summary
 echo "Environment summary:"
 echo "---------------------------------"

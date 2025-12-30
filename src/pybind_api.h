@@ -74,8 +74,6 @@ class ShapeRefPy {
 class PyKernelBuilder : public Kernel {
  public:
   static constexpr int kExtStages = kKernelTypelEnd + 1;
-  static constexpr int kExtHccl = kKernelTypelEnd + 2;
-  static constexpr int kExtCommPipe = kKernelTypelEnd + 3;
   void Reset(int type);
   void StageSwitch(int type);
   NDObject *StageLoad(NDObject *stage_store);

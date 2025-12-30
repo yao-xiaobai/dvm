@@ -26,11 +26,9 @@
 #include "pybind11/stl.h"
 #include "acl/acl_rt.h"
 #include "acl/acl_prof.h"
-#include "hccl/hccl.h"
 #include "kernel.h"
 #include "pybind_api.h"
 #include "msprof.h"
-#include "ckernel.h"
 #include "xkernel.h"
 
 namespace dvm {
@@ -133,9 +131,7 @@ std::unordered_map<std::string, int> kernel_type_map = {{"", kStaticShape},
                                                         {"dyn_split_w", kDynSplitW},
                                                         {"eager_w", kEagerSplitW},
                                                         {"sch", kSchedule},
-                                                        {"stages", PyKernelBuilder::kExtStages},
-                                                        {"hccl", PyKernelBuilder::kExtHccl},
-                                                        {"comm_pipe", PyKernelBuilder::kExtCommPipe}};
+                                                        {"stages", PyKernelBuilder::kExtStages}};
 
 template <typename T>
 T &FindVectorInfo(std::vector<T> &infos, NDObject *op) {
@@ -155,7 +151,6 @@ struct MpCtx {
   int shmid{0};
   volatile int64_t *bars{nullptr};
   Comm comm;
-  HcclComm hccl{nullptr};
 };
 MpCtx g_mpc;
 }  // end namespace
@@ -392,10 +387,6 @@ void PyKernelBuilder::Reset(int type) {
     Kernel::Reset(static_cast<KernelType>(type));
   } else if (type == kExtStages) {
     kernel_ = new StagesKernel();
-  } else if (type == kExtHccl) {
-    kernel_ = new HcclCommKernel();
-  } else if (type == kExtCommPipe) {
-    kernel_ = new CommPipeKernel();
   } else {
     ASSERT(0);
   }
@@ -406,13 +397,6 @@ void PyKernelBuilder::StageSwitch(int type) {
   auto ktype = static_cast<KernelType>(type);
   if (real_ktype_ == kExtStages) {
     static_cast<StagesKernel *>(kernel_)->builder_.StageSwitch(ktype);
-  } else if (real_ktype_ == kExtCommPipe) {
-    auto impl = static_cast<CommPipeKernel *>(kernel_);
-    if (type == kExtHccl) {
-      impl->SwitchComm();
-    } else {
-      impl->StageSwitch(ktype);
-    }
   } else {
     ASSERT(0);
   }
@@ -423,22 +407,12 @@ NDObject *PyKernelBuilder::StageLoad(NDObject *stage_store) {
   if (real_ktype_ == kExtStages) {
     return static_cast<StagesKernel *>(kernel_)->builder_.StageLoad(store);
   }
-  if (real_ktype_ == kExtCommPipe) {
-    auto op = new NDLoad(nullptr, store->shape_ref_, store->type_id_);
-    static_cast<CommPipeKernel *>(kernel_)->StageLoad(op, store);
-    return op;
-  }
   return nullptr;
 }
 
 NDObject *PyKernelBuilder::StageStore(NDObject *input) {
   if (real_ktype_ == kExtStages) {
     return static_cast<StagesKernel *>(kernel_)->builder_.StageStore(input);
-  }
-  if (real_ktype_ == kExtCommPipe) {
-    auto op = new NDStore(nullptr, input);
-    static_cast<CommPipeKernel *>(kernel_)->StageStore(op);
-    return op;
   }
   return nullptr;
 }
@@ -994,7 +968,7 @@ void KernelPy::Reset() {
 void KernelPy::Fork(int size, const std::string &comm_type) {
   ASSERT(size <= static_cast<int>(sizeof(g_mpc.pids) / sizeof(pid_t)));
   g_mpc.rank_size = size;
-  auto shm_size = 1024 + sizeof(HcclRootInfo);
+  auto shm_size = 1024;
   g_mpc.shmid = ::shmget(IPC_PRIVATE, shm_size, IPC_CREAT | 0600);
   for (int i = 1; i < size; ++i) {
     g_mpc.rank_id = i;
@@ -1011,26 +985,11 @@ INIT_COMM:
   g_mpc.bars = (int64_t *)shmat(g_mpc.shmid, nullptr, 0);
   g_mpc.bars[rank_id] = 0;
   ERROR_CHECK(aclrtSetDevice(rank_id));
-  if (comm_type == "hccl") {
-    auto shm_info = (HcclRootInfo *)(g_mpc.bars + size);
-    if (rank_id == 0) {
-      HcclRootInfo root_info;
-      ERROR_CHECK(HcclGetRootInfo(&root_info));
-      memcpy_s(shm_info, sizeof(root_info), &root_info, sizeof(root_info));
-    }
-    Barrier();
-    ERROR_CHECK(HcclCommInitRootInfo(size, shm_info, rank_id, &g_mpc.hccl));
-    g_mpc.comm.Init(g_mpc.hccl);
-  } else {
-    g_mpc.comm.Init(rank_id, size);
-  }
+  g_mpc.comm.Init(rank_id, size);
 }
 
 void KernelPy::Join() {
   // TODO: free g_mpc.comm
-  if (g_mpc.hccl) {
-    ERROR_CHECK(HcclCommDestroy(g_mpc.hccl));
-  }
   ::shmdt((void *)(g_mpc.bars));
   if (g_mpc.rank_id > 0) {
     ::exit(0);
