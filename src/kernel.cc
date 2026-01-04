@@ -1608,45 +1608,48 @@ class RemapKernel : public T {
 
 template <bool dyn_shape>
 uint64_t SpecVector<dyn_shape>::FallCodeGen() {
+  struct _CloneHelper : public CloneHelper {
+    NDObject *GetClone(NDObject *op) override { return clones_[op->index_]; }
+    std::vector<NDObject *> clones_;
+  };
   if (fall_kernel_ == nullptr) {
     auto stage_kernel = new RemapKernel<std::conditional_t<dyn_shape, DynStagesKernel, StagesKernel>>();
     for (int i = 0; i <= last_stage_; ++i) {
       stage_kernel->AddStage(new std::conditional_t<dyn_shape, VKernelD, VKernelS>());
     }
-    std::vector<NDObject *> clones;
-    clones.reserve(stage_ids_.size());
+    _CloneHelper  helper;
+    helper.clones_.reserve(stage_ids_.size());
     for (size_t i = 0; i < stage_ids_.size(); ++i) {
       auto src_op = build_ops_[i];
       src_op->index_ = i;
-      auto clone_op = src_op->Clone();
+      auto clone_op = src_op->Clone(helper);
       INIT_SSTORE(clone_op);
-      clones.push_back(clone_op);
+      clone_op->index_ = i;
+      helper.clones_.push_back(clone_op);
       if (!clone_op->IsSimd()) {
         stage_kernel->Remap(static_cast<NDAccess *>(clone_op), static_cast<NDAccess *>(src_op));
       }
       auto out_sid = stage_ids_[i];
-      clone_op->ForInput([this, out_sid, stage_kernel, &clones](NDObject *&in) {
+      clone_op->ForInput([this, out_sid, stage_kernel, &helper](NDObject *&in) {
         auto in_sid = stage_ids_[in->index_];
-        auto in_op = clones[in->index_];
         if (in_sid == out_sid) {
-          in = in_op;
           return;
         }
         auto out_stage = stage_kernel->KernelAt(out_sid);
         NDAccess *load;
-        if (in_op->IsLoad()) {
-          load = static_cast<NDAccess *>(in->Clone());
+        if (in->IsLoad()) {
+          load = static_cast<NDAccess *>(in->Clone(helper));
           stage_kernel->Remap(load, static_cast<NDAccess *>(in));
         } else {
-          auto store = GET_SSTORE(in_op);
+          auto store = GET_SSTORE(in);
           if (store == nullptr) {
-            store = new NDStore(in_op);
-            SET_SSTORE(in_op, store);
+            store = new NDStore(in);
+            SET_SSTORE(in, store);
             auto in_stage = stage_kernel->KernelAt(in_sid);
             in_stage->Append(store);
             stage_kernel->StageStore(in_stage, store);
           }
-          load = new NDLoad(nullptr, in_op->shape_ref_, in_op->type_id_);
+          load = new NDLoad(nullptr, in->shape_ref_, in->type_id_);
           stage_kernel->StageLoad(out_stage, load, store);
         }
         out_stage->Append(load);
