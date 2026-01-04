@@ -135,14 +135,12 @@ int32_t ProfCommandHandler(uint32_t type, VOID_PTR data, uint32_t len) {
   if (profType == PROF_COMMANDHANDLE_TYPE_STOP) {
     g_system.enable_profile_ = false;
   }
-  if ((profSwitch & MSPROF_TASK_TIME_L0) != 0) {
-    g_system.profiler_level_ = Level0;
+  if ((profSwitch & PROF_TASK_TIME_MASK) != 0) {
+  g_system.profiler_level_ = Level0;
   }
-#ifndef __CANN_85__
-  if ((profSwitch & PROF_TASK_TIME_L1) != 0) {
+  if ((profSwitch & PROF_TASK_TIME_L1_MASK) != 0) {
     g_system.profiler_level_ = Level1;
   }
-#endif
   return 0;
 }
 

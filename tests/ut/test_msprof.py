@@ -4,9 +4,8 @@ from dvm.tester import Tester
 import shutil
 from tests.mark_utils import arg_mark
 
-# TODO: adapt to CANN 8.5
 
-#@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("mode", ["static", "eager"])
 def test_aiv(mode):
     path_name = "./profile_aiv"
@@ -22,7 +21,7 @@ def test_aiv(mode):
     assert ("Dvm" in info)
 
 
-#@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("mode", ["mix", "eager"])
 def test_aic(mode):
     path_name = "./profile_aic"
@@ -42,7 +41,7 @@ def test_aic(mode):
     assert ("Dvm" in info)
 
 
-#@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
+@arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize("mode", ["mix", "eager"])
 def test_mix_aic(mode):
     path_name = "./profile_mix_aic"
