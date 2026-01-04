@@ -521,7 +521,7 @@ void NDObject::Shard(const ShardParam &sp) {
   }
 }
 
-NDObject *NDObject::Clone() {
+NDObject *NDObject::Clone(CloneHelper &h) {
   DvmException("[BUG] NDObject::Clone is not inheritted!");
   return nullptr;
 }
@@ -534,7 +534,7 @@ uint64_t NDLoadDummy::Emit(VectorKernel &k) {
   return 1;
 }
 
-NDObject *NDLoadDummy::Clone() { return new NDLoadDummy(type_id_); }
+NDObject *NDLoadDummy::Clone(CloneHelper &h) { return new NDLoadDummy(type_id_); }
 
 void NDLoadDummy::Dump(bool verbose, std::ostringstream &oss) { oss << "LoadDummy"; }
 
@@ -650,7 +650,7 @@ void NDLoad::Normalize(std::vector<NDObject *> &run_ops) {
   round_tile_.resize(0);
 }
 
-NDObject *NDLoad::Clone() { return new NDLoad(addr_.gm, shape_ref_, type_id_); }
+NDObject *NDLoad::Clone(CloneHelper &h) { return new NDLoad(addr_.gm, shape_ref_, type_id_); }
 
 void NDLoad::Dump(bool verbose, std::ostringstream &oss) { oss << "Load"; }
 
@@ -821,7 +821,7 @@ uint64_t NDViewLoad::Emit(VectorKernel &k) {
   return vViewLoad::Encode(insn_, V_LOAD_VIEW, op);
 }
 
-NDObject *NDViewLoad::Clone() { return new NDViewLoad(addr_.gm, shape_ref_, src_stride_ref_, offset_, type_id_); }
+NDObject *NDViewLoad::Clone(CloneHelper &h) { return new NDViewLoad(addr_.gm, shape_ref_, src_stride_ref_, offset_, type_id_); }
 
 void NDViewLoad::Dump(bool verbose, std::ostringstream &oss) {
   oss << "ViewLoad";
@@ -874,7 +874,7 @@ uint64_t NDMultiLoad::Emit(VectorKernel &k) {
   return vMultiLoad::Encode(insn_, vAccInsnID::V_MULTI_LOAD, op, nullptr);
 }
 
-NDObject *NDMultiLoad::Clone() { return new NDMultiLoad(static_cast<uint8_t *>(addr_.gm), shape_ref_, type_id_, comm_); }
+NDObject *NDMultiLoad::Clone(CloneHelper &h) { return new NDMultiLoad(static_cast<uint8_t *>(addr_.gm), shape_ref_, type_id_, comm_); }
 
 void NDMultiLoad::Dump(bool verbose, std::ostringstream &oss) { oss << "MultiLoad"; }
 
@@ -922,7 +922,7 @@ uint64_t NDPadStore::Emit(VectorKernel &k) {
   return vSliceSL::Encode(insn_, vAccInsnID::V_SLICE_STORE, op, nullptr);
 }
 
-NDObject *NDPadStore::Clone() { return new NDPadStore(lhs_, pad_size_); }
+NDObject *NDPadStore::Clone(CloneHelper &h) { return new NDPadStore(h.GetClone(lhs_), pad_size_); }
 
 void NDPadStore::Dump(bool verbose, std::ostringstream &oss) { oss << "PadStore"; }
 
@@ -1117,7 +1117,7 @@ uint64_t NDStore::Emit(VectorKernel &k) {
   return vStore::Encode(insn_, vAccInsnID::V_STORE, op, rounds);
 }
 
-NDObject *NDStore::Clone() { return new NDStore(lhs_); }
+NDObject *NDStore::Clone(CloneHelper &h) { return new NDStore(h.GetClone(lhs_)); }
 
 void NDStore::Dump(bool verbose, std::ostringstream &oss) { oss << "Store"; }
 
@@ -1127,7 +1127,7 @@ uint64_t CopyOp::Emit(VectorKernel &k) {
   return EmitCopy(insn_, xbuf_, lhs_->xbuf_, nd_.stride_back() * ITEM_SIZE[type_id_]);
 }
 
-NDObject *CopyOp::Clone() { return new CopyOp(lhs_); }
+NDObject *CopyOp::Clone(CloneHelper &h) { return new CopyOp(h.GetClone(lhs_)); }
 
 void CopyOp::Dump(bool verbose, std::ostringstream &oss) { oss << "Copy"; }
 
@@ -1167,7 +1167,7 @@ uint64_t ReshapeOp::Emit(VectorKernel &k) {
   return EmitCopy(insn_, xbuf_, lhs_->xbuf_, ndd_.stride_back() * ITEM_SIZE[type_id_]);
 }
 
-NDObject *ReshapeOp::Clone() { return new ReshapeOp(lhs_, dst_shape_ref_); }
+NDObject *ReshapeOp::Clone(CloneHelper &h) { return new ReshapeOp(h.GetClone(lhs_), dst_shape_ref_); }
 
 void ReshapeOp::Dump(bool verbose, std::ostringstream &oss) { oss << "Reshape"; }
 
@@ -1221,7 +1221,7 @@ uint64_t UnaryOp::Emit(VectorKernel &k) {
   return vUnary::Encode(insn_, id, op);
 }
 
-NDObject *UnaryOp::Clone() { return new UnaryOp(op_type_, lhs_); }
+NDObject *UnaryOp::Clone(CloneHelper &h) { return new UnaryOp(op_type_, h.GetClone(lhs_)); }
 
 void UnaryOp::Dump(bool verbose, std::ostringstream &oss) { oss << unary_id_list[op_type_].name; }
 
@@ -1246,7 +1246,7 @@ uint64_t RemovePadOp::Emit(VectorKernel &k) {
   return vRemovePad::Encode(insn_, id_list[type_id_], op);
 }
 
-NDObject *RemovePadOp::Clone() { return new RemovePadOp(lhs_); }
+NDObject *RemovePadOp::Clone(CloneHelper &h) { return new RemovePadOp(h.GetClone(lhs_)); }
 
 void RemovePadOp::Dump(bool verbose, std::ostringstream &oss) { oss << "RemovePad"; }
 
@@ -1298,7 +1298,7 @@ uint64_t ElementAnyOp::Emit(VectorKernel &k) {
   return size;
 }
 
-NDObject *ElementAnyOp::Clone() { return new ElementAnyOp(lhs_); }
+NDObject *ElementAnyOp::Clone(CloneHelper &h) { return new ElementAnyOp(h.GetClone(lhs_)); }
 
 void ElementAnyOp::Dump(bool verbose, std::ostringstream &oss) { oss << "ElementAny"; }
 
@@ -1312,7 +1312,7 @@ uint64_t CastOp::Emit(VectorKernel &k) {
   return vUnary::Encode(insn_, id, op);
 }
 
-NDObject *CastOp::Clone() { return new CastOp(lhs_, type_id_); }
+NDObject *CastOp::Clone(CloneHelper &h) { return new CastOp(h.GetClone(lhs_), type_id_); }
 
 void CastOp::Dump(bool verbose, std::ostringstream &oss) { oss << "Cast"; }
 
@@ -1328,7 +1328,7 @@ uint64_t BinaryScalarOp::Emit(VectorKernel &k) {
   return vBinaryS::Encode(insn_, id, op);
 }
 
-NDObject *BinaryScalarOp::Clone() { return new BinaryScalarOp(op_type_, lhs_, scalar_); }
+NDObject *BinaryScalarOp::Clone(CloneHelper &h) { return new BinaryScalarOp(op_type_, h.GetClone(lhs_), scalar_); }
 
 void BinaryScalarOp::Dump(bool verbose, std::ostringstream &oss) {
   oss << binarys_id_list[op_type_].name;
@@ -1351,7 +1351,7 @@ uint64_t CompareScalarOp::Emit(VectorKernel &k) {
   return vCompareS::Encode(insn_, id, op);
 }
 
-NDObject *CompareScalarOp::Clone() { return new CompareScalarOp(cmp_op_, lhs_, scalar_); }
+NDObject *CompareScalarOp::Clone(CloneHelper &h) { return new CompareScalarOp(cmp_op_, h.GetClone(lhs_), scalar_); }
 
 void CompareScalarOp::Dump(bool verbose, std::ostringstream &oss) {
   oss << "CompareS";
@@ -1466,10 +1466,10 @@ uint64_t BinaryOp::Emit(VectorKernel &k) {
   return vBinary::Encode(insn_, id, op);
 }
 
-NDObject *BinaryOp::Clone() {
+NDObject *BinaryOp::Clone(CloneHelper &h) {
   auto lhs = norm_.lhs_stuff_ops_.empty() ? lhs_ : norm_.lhs_stuff_ops_.front()->lhs_;
   auto rhs = norm_.rhs_stuff_ops_.empty() ? rhs_ : norm_.rhs_stuff_ops_.front()->lhs_;
-  return new BinaryOp(op_type_, lhs, rhs);
+  return new BinaryOp(op_type_, h.GetClone(lhs), h.GetClone(rhs));
 }
 
 void BinaryOp::Dump(bool verbose, std::ostringstream &oss) { oss << binary_id_list[op_type_].name; }
@@ -1501,10 +1501,10 @@ void CompareOp::Dump(bool verbose, std::ostringstream &oss) {
   }
 }
 
-NDObject *CompareOp::Clone() {
+NDObject *CompareOp::Clone(CloneHelper &h) {
   auto lhs = norm_.lhs_stuff_ops_.empty() ? lhs_ : norm_.lhs_stuff_ops_.front()->lhs_;
   auto rhs = norm_.rhs_stuff_ops_.empty() ? rhs_ : norm_.rhs_stuff_ops_.front()->lhs_;
-  return new CompareOp(cmp_op_, lhs, rhs);
+  return new CompareOp(cmp_op_, h.GetClone(lhs), h.GetClone(rhs));
 }
 
 uint64_t PowerOp::Emit(VectorKernel &k) {
@@ -1519,10 +1519,10 @@ uint64_t PowerOp::Emit(VectorKernel &k) {
   return vBinaryWS::Encode(insn_, V_POW, op);
 }
 
-NDObject *PowerOp::Clone() {
+NDObject *PowerOp::Clone(CloneHelper &h) {
   auto lhs = norm_.lhs_stuff_ops_.empty() ? lhs_ : norm_.lhs_stuff_ops_.front()->lhs_;
   auto rhs = norm_.rhs_stuff_ops_.empty() ? rhs_ : norm_.rhs_stuff_ops_.front()->lhs_;
-  return new PowerOp(lhs, rhs);
+  return new PowerOp(h.GetClone(lhs), h.GetClone(rhs));
 }
 
 void PowerOp::Dump(bool verbose, std::ostringstream &oss) { oss << "Power"; }
@@ -1565,16 +1565,26 @@ void SelectOp::Normalize(std::vector<NDObject *> &run_ops) {
     if (nd[i] != rhs_dim) rhs_bc = true;
     if (nd[i] != xhs_dim) xhs_bc = true;
   }
-  auto insert_broadcast = [&input, &run_ops, this, &nd](size_t idx) {
-    size_t stuff_idx = 0;
-    *input[idx] = InsertImplicitBroadcast(*input[idx], nd, stuff_ops_[idx], stuff_idx);
-    for (size_t i = 0; i < stuff_idx; ++i) {
-      run_ops.push_back(stuff_ops_[idx][i]);
-    }
-  };
-  if (lhs_bc) insert_broadcast(0);
-  if (rhs_bc) insert_broadcast(1);
-  if (xhs_bc) insert_broadcast(2);
+  if (flags_ & OBJ_FLAG_EAGER) {
+    auto insert_broadcast = [&run_ops, &nd](NDObject *input) -> NDObject * {
+      size_t stuff_idx = run_ops.size();
+      return InsertImplicitBroadcast(input, nd, run_ops, stuff_idx);
+    };
+    if (lhs_bc) lhs_ = insert_broadcast(lhs_);
+    if (rhs_bc) rhs_ = insert_broadcast(rhs_);
+    if (xhs_bc) xhs_ = insert_broadcast(xhs_);
+  } else {
+    auto insert_broadcast = [&input, &run_ops, this, &nd](size_t idx) {
+      size_t stuff_idx = 0;
+      *input[idx] = InsertImplicitBroadcast(*input[idx], nd, stuff_ops_[idx], stuff_idx);
+      for (size_t i = 0; i < stuff_idx; ++i) {
+        run_ops.push_back(stuff_ops_[idx][i]);
+      }
+    };
+    if (lhs_bc) insert_broadcast(0);
+    if (rhs_bc) insert_broadcast(1);
+    if (xhs_bc) insert_broadcast(2);
+  }
   nd_ = lhs_->nd_;
 }
 
@@ -1599,11 +1609,11 @@ uint64_t SelectOp::Emit(VectorKernel &k) {
   return vSelect::Encode(insn_, id_list[type_id_], op);
 }
 
-NDObject *SelectOp::Clone() {
+NDObject *SelectOp::Clone(CloneHelper &h) {
   auto lhs = stuff_ops_[0].empty() ? lhs_ : stuff_ops_[0].front()->lhs_;
   auto rhs = stuff_ops_[1].empty() ? rhs_ : stuff_ops_[1].front()->lhs_;
   auto xhs = stuff_ops_[2].empty() ? xhs_ : stuff_ops_[2].front()->lhs_;
-  return new SelectOp(lhs, rhs, xhs);
+  return new SelectOp(h.GetClone(xhs), h.GetClone(lhs), h.GetClone(rhs));
 }
 
 void SelectOp::Dump(bool verbose, std::ostringstream &oss) { oss << "Select"; }
@@ -1714,9 +1724,9 @@ void BroadcastOp::Normalize(std::vector<NDObject *> &run_ops) {
   }
 }
 
-NDObject *BroadcastOp::Clone() {
+NDObject *BroadcastOp::Clone(CloneHelper &h) {
   auto lhs = stuff_ops_.empty() ? lhs_ : stuff_ops_.front()->lhs_;
-  return new BroadcastOp(lhs, dst_shape_ref_);
+  return new BroadcastOp(h.GetClone(lhs), dst_shape_ref_);
 }
 
 BroadcastScalarOp::~BroadcastScalarOp() {
@@ -1738,6 +1748,8 @@ void BroadcastScalarOp::Normalize(std::vector<NDObject *> &run_ops) {
     }
     lhs_ = dummy_load_;
     run_ops.push_back(dummy_load_);
+  } else {
+    lhs_ = nullptr;
   }
 }
 
@@ -1750,7 +1762,7 @@ uint64_t BroadcastScalarOp::Emit(VectorKernel &k) {
   return vBroadcastS::Encode(insn_, ITEM_SIZE[type_id_] == sizeof(uint32_t) ? V_BROADCAST_S : V_BROADCAST_S_B16, op);
 }
 
-NDObject *BroadcastScalarOp::Clone() { return new BroadcastScalarOp(scalar_, shape_ref_, type_id_); }
+NDObject *BroadcastScalarOp::Clone(CloneHelper &h) { return new BroadcastScalarOp(scalar_, shape_ref_, type_id_); }
 
 void BroadcastScalarOp::Dump(bool verbose, std::ostringstream &oss) {
   oss << "BroadcastS";
@@ -2043,9 +2055,9 @@ uint64_t ReduceOp::Emit(VectorKernel &k) {
   return size;
 }
 
-NDObject *ReduceOp::Clone() {
+NDObject *ReduceOp::Clone(CloneHelper &h) {
   NDObject *input = stuff_ops_.empty() ? lhs_ : stuff_ops_.front()->lhs_;
-  return new ReduceOp(input, red_op_, dims_ref_, keepdims_);
+  return new ReduceOp(h.GetClone(input), red_op_, dims_ref_, keepdims_);
 }
 
 void OneHotOp::Normalize(std::vector<NDObject *> &run_ops) {
@@ -2145,7 +2157,9 @@ uint64_t OneHotOp::Emit(VectorKernel &k) {
   return vOneHot::Encode(insn_, ITEM_SIZE[type_id_] == 2 ? V_ONE_HOT_B16 : V_ONE_HOT, on_value_, off_value_, op);
 }
 
-NDObject *OneHotOp::Clone() { return new OneHotOp(lhs_, depth_, axis_, on_value_, off_value_, type_id_); }
+NDObject *OneHotOp::Clone(CloneHelper &h) {
+  return new OneHotOp(h.GetClone(lhs_), depth_, axis_, on_value_, off_value_, type_id_);
+}
 
 void OneHotOp::Dump(bool verbose, std::ostringstream &oss) {
   oss << "OneHot";
@@ -2429,7 +2443,9 @@ void CubeOp::Tile(vCubeOp *op) {
   k0_ = op->k0;
 }
 
-NDObject *CubeOp::Clone() { return new CubeOp(lhs_, rhs_, trans_a_, trans_b_, bias_); }
+NDObject *CubeOp::Clone(CloneHelper &h) {
+  return new CubeOp(h.GetClone(lhs_), h.GetClone(rhs_), trans_a_, trans_b_, bias_ ? h.GetClone(bias_) : nullptr);
+}
 
 void CubeOp::Dump(bool verbose, std::ostringstream &oss) {
   oss << "MatMul";
@@ -2677,8 +2693,10 @@ GmmOp::GmmOp(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject 
   obj_id_ = kGmmOp;
 }
 
-NDObject *GmmOp::Clone() {
-  return new GmmOp(lhs_, rhs_, trans_a_, trans_b_, bias_, group_list_, group_type_, group_list_type_);
+NDObject *GmmOp::Clone(CloneHelper &h) {
+  auto bias = bias_ ? h.GetClone(bias_) : nullptr;
+  return new GmmOp(h.GetClone(lhs_), h.GetClone(rhs_), trans_a_, trans_b_, bias, group_list_, group_type_,
+                   group_list_type_);
 }
 
 void GmmOp::Dump(bool verbose, std::ostringstream &oss) {
@@ -2825,7 +2843,7 @@ void ReduceScatterOp::AlignProp(NDObject *op, PropRange &range) {
   BroadReduceAlignProp<PropRange::REDUCE>(lhs_nd.data->dims, ndd.dims, range);
 }
 
-NDObject *ReduceScatterOp::Clone() { return new ReduceScatterOp(lhs_, comm_); }
+NDObject *ReduceScatterOp::Clone(CloneHelper &h) { return new ReduceScatterOp(h.GetClone(lhs_), comm_); }
 
 void ReduceScatterOp::Dump(bool verbose, std::ostringstream &oss) { oss << "ReduceScatter"; }
 
@@ -3612,8 +3630,8 @@ uint64_t AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
 }
 
 template <bool is_bf16>
-NDObject *AllReduceOp<is_bf16>::Clone() {
-  auto op = new AllReduceOp<is_bf16>(ReduceOpType::kSum, lhs_, comm_);
+NDObject *AllReduceOp<is_bf16>::Clone(CloneHelper &h) {
+  auto op = new AllReduceOp<is_bf16>(ReduceOpType::kSum, h.GetClone(lhs_), comm_);
   op->insn_id_ = insn_id_;
   return op;
 }
@@ -3759,7 +3777,7 @@ uint64_t AllGatherOp::Emit(VectorKernel &k) {
   return code_size;
 }
 
-NDObject *AllGatherOp::Clone() { return new AllGatherOp(lhs_, comm_); }
+NDObject *AllGatherOp::Clone(CloneHelper &h) { return new AllGatherOp(h.GetClone(lhs_), comm_); }
 
 void AllGatherOp::Dump(bool verbose, std::ostringstream &oss) { oss << "AllGather"; }
 
@@ -3859,7 +3877,7 @@ uint64_t AllGatherV2Op::Emit(VectorKernel &k) {
   return code_size;
 }
 
-NDObject *AllGatherV2Op::Clone() { return new AllGatherV2Op(lhs_, comm_); }
+NDObject *AllGatherV2Op::Clone(CloneHelper &h) { return new AllGatherV2Op(h.GetClone(lhs_), comm_); }
 
 void AllGatherV2Op::Dump(bool verbose, std::ostringstream &oss) { oss << "AllGatherV2"; }
 }  // namespace dvm
