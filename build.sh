@@ -17,6 +17,8 @@
 BASEPATH=$(cd "$(dirname $0)"; pwd)
 OUTPUT_DIR="${BASEPATH}/output"
 
+echo "test pipeline"
+
 usage()
 {
   echo "Usage:"
