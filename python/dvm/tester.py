@@ -250,26 +250,24 @@ class Tester(Kernel):
             stdout=subprocess.DEVNULL
         )
         output_lines = []
-        for folder_name in sorted(os.listdir(path)):
-            folder_path = os.path.join(path, folder_name)
-            if os.path.isdir(folder_path) and "PROF" in folder_name:
-                profiler_dir = os.path.join(
-                    folder_path, "mindstudio_profiler_output")
-                if os.path.isdir(profiler_dir):
-                    for file_name in sorted(os.listdir(profiler_dir)):
-                        file_path = os.path.join(profiler_dir, file_name)
-                        if (os.path.isfile(file_path) and
-                            "op_statistic" in file_name and
-                                file_name.lower().endswith(".csv")):
-                            with open(file_path, "r", encoding="utf-8", newline="") as f:
-                                reader = list(csv.reader(f))
-                            col_widths = [max(len(cell) for cell in col)
-                                          for col in zip(*reader)]
-                            table = "\n".join(
-                                " | ".join(cell.ljust(width) for cell, width in zip(row, col_widths))
-                                for row in reader
-                            )
-                            output_lines.append(f"\n===== {file_path} =====\n{table}")
+        for root, _, files in os.walk(path):
+            for file_name in files:
+                if file_name.startswith("op_statistic") and file_name.lower().endswith(
+                    ".csv"
+                ):
+                    file_path = os.path.join(root, file_name)
+                    with open(file_path, "r", encoding="utf-8", newline="") as f:
+                        reader = list(csv.reader(f))
+                    col_widths = [
+                        max(len(cell) for cell in col) for col in zip(*reader)
+                    ]
+                    table = "\n".join(
+                        " | ".join(
+                            cell.ljust(width) for cell, width in zip(row, col_widths)
+                        )
+                        for row in reader
+                    )
+                    output_lines.append(f"\n===== {file_path} =====\n{table}")
         return "\n\n".join(output_lines)
 
     def set_passes(self, *pass_names):
