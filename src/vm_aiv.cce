@@ -602,11 +602,23 @@ __aicore_inline__ void BroadcastX(bcodeptr_t pc, uint64_t head, uint64_t tile) {
 __aicore_inline__ void BroadcastY(bcodeptr_t pc, uint64_t head) {
   vBroadcastY op;
   vBroadcastY::Decode(pc, head, op);
-  __ubuf__ uint8_t *xd = (__ubuf__ uint8_t*)(op.xd);
-  __ubuf__ uint8_t *xn = (__ubuf__ uint8_t*)(op.xn);
-  for (uint64_t i = 0; i < op.dup_num; ++i) {
-    copy_ubuf_to_ubuf(xd, xn, 0, op.iter_num, op.dup_stride, 0, (op.dup_num - 1) * op.dup_stride);
-    xd += op.dup_stride << 5;
+  __ubuf__ uint8_t *xd = (__ubuf__ uint8_t *)(op.xd);
+  __ubuf__ uint8_t *xn = (__ubuf__ uint8_t *)(op.xn);
+  uint64_t dst_rs = op.dup_num * op.dup_stride;
+  uint64_t block_size = 1;
+  uint64_t lenburst = op.dup_stride;
+  copy_ubuf_to_ubuf(xd, xn, 0, op.iter_num, lenburst, 0, dst_rs - lenburst);
+  while ((block_size << 1) <= op.dup_num) {
+    pipe_barrier(PIPE_V);
+    copy_ubuf_to_ubuf(xd + (lenburst << 5), xd, 0, op.iter_num, lenburst, dst_rs - lenburst, dst_rs - lenburst);
+    block_size <<= 1;
+    lenburst <<= 1;
+  }
+  if (op.dup_num > block_size) {
+    lenburst = (op.dup_num - block_size) * op.dup_stride;
+    pipe_barrier(PIPE_V);
+    copy_ubuf_to_ubuf(xd + (block_size * op.dup_stride << 5), xd, 0, op.iter_num, lenburst, dst_rs - lenburst,
+                      dst_rs - lenburst);
   }
 }
 
