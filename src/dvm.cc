@@ -28,39 +28,39 @@
 namespace dvm {
 std::mutex g_rt_kernel_launch_mutex;
 namespace {
-static const BinarySOpType binary_map[kBinaryOpEnd] = {
+static const BinarySOpType binary_map[kBinaryTypeEnd] = {
   kEquals, kNotEquals, kGreaters,     kGreaterEquals, kLesss,    kLessEquals,   kAdds,         kBinarySOpEnd,
   kMuls,   kDivs,      kBinarySOpEnd, kMaximums,      kMinimums, kBinarySOpEnd, kBinarySOpEnd,
 };
 
-static const BinarySOpType lhs_val_binary_map[kBinaryOpEnd] = {
+static const BinarySOpType lhs_val_binary_map[kBinaryTypeEnd] = {
   kEquals, kNotEquals, kLesss,        kLessEquals, kGreaters, kGreaterEquals, kAdds,         kBinarySOpEnd,
   kMuls,   ksDiv,      kBinarySOpEnd, kMaximums,   kMinimums, kBinarySOpEnd,  kBinarySOpEnd,
 };
 static constexpr const char* kUnnamedDvmOp = "UnnamedDvmOp";
 template <typename T>
 struct TypeTrait {
-  static constexpr DType ID = kTypeEnd;
+  static constexpr DataType ID = kDataTypeEnd;
   using code_t = uint8_t;
 };
 template <>
 struct TypeTrait<int32_t> {
-  static constexpr DType ID = kInt32;
+  static constexpr DataType ID = kInt32;
   using code_t = uint32_t;
 };
 template <>
 struct TypeTrait<float> {
-  static constexpr DType ID = kFloat32;
+  static constexpr DataType ID = kFloat32;
   using code_t = uint32_t;
 };
 template <>
 struct TypeTrait<Float16> {
-  static constexpr DType ID = kFloat16;
+  static constexpr DataType ID = kFloat16;
   using code_t = uint16_t;
 };
 template <>
 struct TypeTrait<BFloat16> {
-  static constexpr DType ID = kBFloat16;
+  static constexpr DataType ID = kBFloat16;
   using code_t = uint16_t;
 };
 
@@ -236,16 +236,16 @@ NDObject *PowS(Kernel *kernel, NDObject *obj, const T &value) {
   } else {
     while (iter_num) {
       if (iter_num & 1) {
-        res = res == nullptr ? obj : kernel->Binary<BinaryOpType::kMul>(res, obj);
+        res = res == nullptr ? obj : kernel->Binary<BinaryType::kMul>(res, obj);
       }
       if (iter_num != 1) {
-        obj = kernel->Binary<BinaryOpType::kMul>(obj, obj);
+        obj = kernel->Binary<BinaryType::kMul>(obj, obj);
       }
       iter_num >>= 1;
     }
   }
   if (value < T(0)) {
-    res = kernel->Unary<UnaryOpType::kReciprocal>(res);
+    res = kernel->Unary<UnaryType::kReciprocal>(res);
   }
   return res;
 }
@@ -273,7 +273,7 @@ inline bool operator<(const BFloat16 &a, const BFloat16 &b) { return static_cast
 template <typename T>
 class BroadcastScalarRefOp : public BroadcastScalarOp {
  public:
-  BroadcastScalarRefOp(T scalar, ShapeRef *shape_ref, DType type_id)
+  BroadcastScalarRefOp(T scalar, ShapeRef *shape_ref, DataType type_id)
       : BroadcastScalarOp(0, shape_ref, type_id), scalar_ref_(scalar) {}
   uint64_t Emit(VectorKernel &k) {
     scalar_ = EncodeScalar(*scalar_ref_, type_id_);
@@ -317,8 +317,8 @@ class BinaryScalarRefOp : public BinaryScalarOp {
   T scalar_ref_;
 };
 
-template <BinaryOpType op_type>
-NDObject *BinaryPromotion(Kernel *kernel, dvm::DType promote_dtype, NDObject *lhs, NDObject *rhs) {
+template <BinaryType op_type>
+NDObject *BinaryPromotion(Kernel *kernel, dvm::DataType promote_dtype, NDObject *lhs, NDObject *rhs) {
   auto orig_dtype = lhs->type_id_;
   lhs = kernel->Cast(lhs, promote_dtype);
   rhs = kernel->Cast(rhs, promote_dtype);
@@ -326,19 +326,19 @@ NDObject *BinaryPromotion(Kernel *kernel, dvm::DType promote_dtype, NDObject *lh
   return kernel->Cast(result, orig_dtype);
 }
 
-template <UnaryOpType op_type>
-NDObject *UnaryPromotion(Kernel *kernel, dvm::DType promote_dtype, NDObject *lhs) {
+template <UnaryType op_type>
+NDObject *UnaryPromotion(Kernel *kernel, dvm::DataType promote_dtype, NDObject *lhs) {
   auto orig_dtype = lhs->type_id_;
   lhs = kernel->Cast(lhs, promote_dtype);
   auto result = kernel->Unary<op_type>(lhs);
   return kernel->Cast(result, orig_dtype);
 }
 
-template <BinaryOpType op_type, typename T, bool rhs_val>
+template <BinaryType op_type, typename T, bool rhs_val>
 NDObject *GetBinaryS(Kernel *kernel, T val, NDObject *input) {
   auto vkernel = kernel->GetImpl();
-  if constexpr (op_type == BinaryOpType::kAdd || op_type == BinaryOpType::kMul || op_type == BinaryOpType::kMinimum ||
-                op_type == BinaryOpType::kMinimum) {
+  if constexpr (op_type == BinaryType::kAdd || op_type == BinaryType::kMul || op_type == BinaryType::kMinimum ||
+                op_type == BinaryType::kMinimum) {
     NDObject *obj;
     if constexpr (std::is_pointer<T>::value) {
       obj = new BinaryScalarRefOp<T>(binary_map[op_type], input, val);
@@ -347,7 +347,7 @@ NDObject *GetBinaryS(Kernel *kernel, T val, NDObject *input) {
     }
     vkernel->Append(obj);
     return obj;
-  } else if constexpr (op_type == BinaryOpType::kDiv) {
+  } else if constexpr (op_type == BinaryType::kDiv) {
     if (input->type_id_ == kBFloat16) {
       auto result = GetBinaryS<op_type, T, rhs_val>(kernel, val, kernel->Cast(input, kFloat32));
       return kernel->Cast(result, input->type_id_);
@@ -361,9 +361,9 @@ NDObject *GetBinaryS(Kernel *kernel, T val, NDObject *input) {
     }
     vkernel->Append(obj);
     return obj;
-  } else if constexpr (op_type == BinaryOpType::kEqual || op_type == BinaryOpType::kNotEqual ||
-                       op_type == BinaryOpType::kGreater || op_type == BinaryOpType::kGreaterEqual ||
-                       op_type == BinaryOpType::kLess || op_type == BinaryOpType::kLessEqual) {
+  } else if constexpr (op_type == BinaryType::kEqual || op_type == BinaryType::kNotEqual ||
+                       op_type == BinaryType::kGreater || op_type == BinaryType::kGreaterEqual ||
+                       op_type == BinaryType::kLess || op_type == BinaryType::kLessEqual) {
     auto type_id = input->type_id_;
     if (type_id != kInt32 || g_system.Arch() == kAiCore_C310) {
       NDObject *obj;
@@ -377,7 +377,7 @@ NDObject *GetBinaryS(Kernel *kernel, T val, NDObject *input) {
       return obj;
     }
     return nullptr;
-  } else if constexpr (op_type == BinaryOpType::kPow) {
+  } else if constexpr (op_type == BinaryType::kPow) {
     if constexpr (std::is_pointer<T>::value) {
       return nullptr;
     } else {
@@ -387,24 +387,24 @@ NDObject *GetBinaryS(Kernel *kernel, T val, NDObject *input) {
         }
       } else if (val > T(0)) {
         if (input->type_id_ != kFloat32) {
-          auto result = GetBinaryS<BinaryOpType::kPow, float, false>(kernel, static_cast<float>(val),
+          auto result = GetBinaryS<BinaryType::kPow, float, false>(kernel, static_cast<float>(val),
                                                                      kernel->Cast(input, kFloat32));
           return kernel->Cast(result, input->type_id_);
         }
-        auto tmp = GetBinaryS<BinaryOpType::kMul, float, true>(kernel, std::log(static_cast<float>(val)), input);
-        return kernel->Unary<UnaryOpType::kExp>(tmp);
+        auto tmp = GetBinaryS<BinaryType::kMul, float, true>(kernel, std::log(static_cast<float>(val)), input);
+        return kernel->Unary<UnaryType::kExp>(tmp);
       }
       return nullptr;
     }
-  } else if constexpr (op_type == BinaryOpType::kSub) {
+  } else if constexpr (op_type == BinaryType::kSub) {
     if constexpr (std::is_pointer<T>::value) {
       return nullptr;
     } else {
       if constexpr (rhs_val) {
-        return GetBinaryS<BinaryOpType::kAdd, T, true>(kernel, -val, input);
+        return GetBinaryS<BinaryType::kAdd, T, true>(kernel, -val, input);
       } else {
-        auto neg_input = GetBinaryS<BinaryOpType::kMul, T, true>(kernel, static_cast<T>(-1), input);
-        return GetBinaryS<BinaryOpType::kAdd, T, true>(kernel, val, neg_input);
+        auto neg_input = GetBinaryS<BinaryType::kMul, T, true>(kernel, static_cast<T>(-1), input);
+        return GetBinaryS<BinaryType::kAdd, T, true>(kernel, val, neg_input);
       }
     }
   }
@@ -413,7 +413,7 @@ NDObject *GetBinaryS(Kernel *kernel, T val, NDObject *input) {
 
 class NDSliceLoad : public NDViewLoad {
  public:
-  NDSliceLoad(void *src, ShapeRef *src_ref, ShapeRef *start_ref, ShapeRef *size_ref, DType type_id)
+  NDSliceLoad(void *src, ShapeRef *src_ref, ShapeRef *start_ref, ShapeRef *size_ref, DataType type_id)
       : NDViewLoad(src, size_ref, &stride_data_, &offset_data_, type_id), start_ref_(start_ref), src_ref_(src_ref) {
     MESS(offset_data_, 10);
   }
@@ -448,7 +448,7 @@ class NDSliceLoad : public NDViewLoad {
 class NDStridedSliceLoad : public NDSliceLoad {
  public:
   NDStridedSliceLoad(void *src, ShapeRef *src_ref, ShapeRef *start_ref, ShapeRef *end_ref, ShapeRef *step_ref,
-                     DType type_id = kFloat32)
+                     DataType type_id = kFloat32)
       : NDSliceLoad(src, src_ref, start_ref, &shape_, type_id), end_ref_(end_ref), step_ref_(step_ref) {}
   void Normalize(std::vector<NDObject *> &run_ops) {
     ASSERT(std::all_of(step_ref_->data, step_ref_->data + step_ref_->size, [](int64_t i) { return i == 1; }));
@@ -535,7 +535,7 @@ void Comm::Init(void *hccl_comm) {
 }
 
 #define ASSERT_KTYPE_SPLIT(type) \
-  ASSERT(type == KernelType::kEager || type == KernelType::kStaticSplit || type == KernelType::kDynSplit)
+  ASSERT(type == KernelTypeX::kEager_ || type == KernelTypeX::kStaticSplit || type == KernelTypeX::kDynSplit)
 
 Kernel::Kernel() : kernel_{nullptr}, msprof_helper_{nullptr}, op_name_{kUnnamedDvmOp}, op_fullname_{kUnnamedDvmOp} {
   g_system.Init();
@@ -546,51 +546,45 @@ Kernel::~Kernel() {
   delete msprof_helper_;
 }
 
-void Kernel::Reset(KernelType type) {
+void Kernel::Reset(KernelType type, uint32_t flags) {
   if (kernel_) {
     delete kernel_;
   }
   switch (type) {
-    case kStaticShape:
-      kernel_ = new VKernelS();
+    case KernelType::kVector: {
+      bool dynamic = flags & KernelFlag::kDynamic;
+      if (flags & KernelFlag::kSpeculate) {
+        if (dynamic) {
+          kernel_ = new SpecVector<true>(kDynSpec);
+        } else {
+          kernel_ = new SpecVector<false>(kStaticSpec);
+        }
+      } else {
+        kernel_ = dynamic ? new VKernelD() : new VKernelS();
+      }
       break;
-    case kDynShape:
-      kernel_ = new VKernelD();
+    }
+    case KernelType::kCube:
+    case KernelType::kMix:
+      kernel_ = flags & KernelFlag::kDynamic ? new DynMixKernel() : new MixKernel();
       break;
-    case kStaticParallel:
+    case KernelType::kParallel:
+      EXCEPTION_IF(flags & KernelFlag::kDynamic , "dynamic shape parallel is not support");
       kernel_ = new VKernelP();
       break;
-    case kStaticMix:
-      kernel_ = new MixKernel();
+    case KernelType::kSplit: {
+      bool unify_ws = flags & KernelFlag::kUnifyWS;
+      if (flags & KernelFlag::kDynamic) {
+        kernel_ = unify_ws ? new SplitGraphDW() : new SplitGraphD();
+      } else {
+        kernel_ = new SplitGraphS(unify_ws);
+      }
       break;
-    case kDynMix:
-      kernel_ = new DynMixKernel();
+    }
+    case KernelType::kEager:
+      kernel_ = flags & KernelFlag::kUnifyWS ? new SplitEagerW() : new VKernelE();
       break;
-    case kStaticSpec:
-      kernel_ = new SpecVector<false>(kStaticSpec);
-      break;
-    case kDynSpec:
-      kernel_ = new SpecVector<true>(kDynSpec);
-      break;
-    case kStaticSplit:
-      kernel_ = new SplitGraphS(false);
-      break;
-    case kDynSplit:
-      kernel_ = new SplitGraphD();
-      break;
-    case kEager:
-      kernel_ = new VKernelE();
-      break;
-    case kStaticSplitW:
-      kernel_ = new SplitGraphS(true);
-      break;
-    case kDynSplitW:
-      kernel_ = new SplitGraphDW();
-      break;
-    case kEagerSplitW:
-      kernel_ = new SplitEagerW();
-      break;
-    case kSchedule:
+    case KernelType::kSchedule:
       kernel_ = new SchKernel();
       break;
     default:
@@ -599,13 +593,13 @@ void Kernel::Reset(KernelType type) {
   }
 }
 
-NDObject *Kernel::Load(void *addr, ShapeRef *shape, DType type) {
+NDObject *Kernel::Load(void *addr, ShapeRef *shape, DataType type) {
   NDObject *obj = new NDLoad(addr, shape, type);
   kernel_->Append(obj);
   return obj;
 }
 
-NDObject *Kernel::Load(void *addr, ShapeRef *shape, ShapeRef *stride, const int64_t *offset, DType type) {
+NDObject *Kernel::Load(void *addr, ShapeRef *shape, ShapeRef *stride, const int64_t *offset, DataType type) {
   NDObject *obj;
   if (stride) {
     obj = new NDViewLoad(addr, shape, stride, offset, type);
@@ -616,42 +610,42 @@ NDObject *Kernel::Load(void *addr, ShapeRef *shape, ShapeRef *stride, const int6
   return obj;
 }
 
-NDObject *Kernel::SliceLoad(void *addr, ShapeRef *shape, ShapeRef *start, ShapeRef *size, DType type) {
+NDObject *Kernel::SliceLoad(void *addr, ShapeRef *shape, ShapeRef *start, ShapeRef *size, DataType type) {
   auto obj = new NDSliceLoad(addr, shape, start, size, type);
   kernel_->Append(obj);
   return obj;
 }
 
 NDObject *Kernel::StridedSliceLoad(void *addr, ShapeRef *shape, ShapeRef *start, ShapeRef *end, ShapeRef *step,
-                                   DType type) {
+                                   DataType type) {
   auto obj = new NDStridedSliceLoad(addr, shape, start, end, step, type);
   kernel_->Append(obj);
   return obj;
 }
 
-NDObject *Kernel::MultiLoad(void *addr, ShapeRef *shape, DType type, const Comm *comm) {
+NDObject *Kernel::MultiLoad(void *addr, ShapeRef *shape, DataType type, const Comm *comm) {
   NDObject *obj = new NDMultiLoad(static_cast<uint8_t *>(addr), shape, type, comm->GetImpl());
   kernel_->Append(obj);
   return obj;
 }
 
-template <UnaryOpType op_type>
+template <UnaryType op_type>
 NDObject *Kernel::Unary(NDObject *input) {
   switch (input->type_id_) {
     case kBool:
-      return UnaryPromotion<op_type>(this, DType::kFloat16, input);
+      return UnaryPromotion<op_type>(this, DataType::kFloat16, input);
     case kBFloat16:
-      return UnaryPromotion<op_type>(this, DType::kFloat32, input);
+      return UnaryPromotion<op_type>(this, DataType::kFloat32, input);
     case kFloat16: {
-      if constexpr (op_type >= UnaryOpType::kRound && op_type <= UnaryOpType::kTrunc) {
-        return UnaryPromotion<op_type>(this, DType::kFloat32, input);
+      if constexpr (op_type >= UnaryType::kRound && op_type <= UnaryType::kTrunc) {
+        return UnaryPromotion<op_type>(this, DataType::kFloat32, input);
       }
       break;
     }
     case kInt32: {
-      if constexpr (op_type == UnaryOpType::kAbs) {
+      if constexpr (op_type == UnaryType::kAbs) {
         if (g_system.Arch() == kAiCore_C220) {
-          return Binary<BinaryOpType::kMaximum>(input, Binary<BinaryOpType::kMul>(input, -1));
+          return Binary<BinaryType::kMaximum>(input, Binary<BinaryType::kMul>(input, -1));
         }
       }
       break;
@@ -659,11 +653,11 @@ NDObject *Kernel::Unary(NDObject *input) {
     default:
       break;
   }
-  if constexpr (op_type == UnaryOpType::kLogicalNot) {
-    return Binary<BinaryOpType::kSub>(1, input);
+  if constexpr (op_type == UnaryType::kLogicalNot) {
+    return Binary<BinaryType::kSub>(1, input);
   }
-  if constexpr (op_type == UnaryOpType::kReciprocal) {
-    return Binary<BinaryOpType::kDiv>(1, input);
+  if constexpr (op_type == UnaryType::kReciprocal) {
+    return Binary<BinaryType::kDiv>(1, input);
   }
   NDObject *obj = new UnaryOp(op_type, input);
   kernel_->Append(obj);
@@ -671,19 +665,19 @@ NDObject *Kernel::Unary(NDObject *input) {
 }
 
 #define DEF_UNARY(op) template NDObject *Kernel::Unary<op>(NDObject *)
-DEF_UNARY(UnaryOpType::kSqrt);
-DEF_UNARY(UnaryOpType::kAbs);
-DEF_UNARY(UnaryOpType::kLog);
-DEF_UNARY(UnaryOpType::kExp);
-DEF_UNARY(UnaryOpType::kReciprocal);
-DEF_UNARY(UnaryOpType::kIsFinite);
-DEF_UNARY(UnaryOpType::kLogicalNot);
-DEF_UNARY(UnaryOpType::kRound);
-DEF_UNARY(UnaryOpType::kFloor);
-DEF_UNARY(UnaryOpType::kCeil);
-DEF_UNARY(UnaryOpType::kTrunc);
+DEF_UNARY(UnaryType::kSqrt);
+DEF_UNARY(UnaryType::kAbs);
+DEF_UNARY(UnaryType::kLog);
+DEF_UNARY(UnaryType::kExp);
+DEF_UNARY(UnaryType::kReciprocal);
+DEF_UNARY(UnaryType::kIsFinite);
+DEF_UNARY(UnaryType::kLogicalNot);
+DEF_UNARY(UnaryType::kRound);
+DEF_UNARY(UnaryType::kFloor);
+DEF_UNARY(UnaryType::kCeil);
+DEF_UNARY(UnaryType::kTrunc);
 
-template <BinaryOpType op_type, typename L, typename R>
+template <BinaryType op_type, typename L, typename R>
 NDObject *Kernel::Binary(L lhs, R rhs) {
   if constexpr (!std::is_same<L, NDObject *>::value) {
     if (rhs->type_id_ == kBool) {
@@ -706,29 +700,29 @@ NDObject *Kernel::Binary(L lhs, R rhs) {
   } else {
     switch (lhs->type_id_) {
       case kBool:
-        return BinaryPromotion<op_type>(this, DType::kFloat16, lhs, rhs);
+        return BinaryPromotion<op_type>(this, DataType::kFloat16, lhs, rhs);
       case kBFloat16: {
-        if constexpr (op_type == BinaryOpType::kPow || op_type == BinaryOpType::kDiv) {
-          return BinaryPromotion<op_type>(this, DType::kFloat32, lhs, rhs);
+        if constexpr (op_type == BinaryType::kPow || op_type == BinaryType::kDiv) {
+          return BinaryPromotion<op_type>(this, DataType::kFloat32, lhs, rhs);
         }
         break;
       }
       case kFloat16: {
-        if constexpr (op_type == BinaryOpType::kPow) {
-          return BinaryPromotion<op_type>(this, DType::kFloat32, lhs, rhs);
+        if constexpr (op_type == BinaryType::kPow) {
+          return BinaryPromotion<op_type>(this, DataType::kFloat32, lhs, rhs);
         }
         break;
       }
       case kInt32: {
         if (g_system.Arch() == kAiCore_C220) {
           if constexpr (op_type == kGreaterEqual) {
-            return Binary<BinaryOpType::kEqual>(Binary<BinaryOpType::kMaximum>(lhs, rhs), lhs);
+            return Binary<BinaryType::kEqual>(Binary<BinaryType::kMaximum>(lhs, rhs), lhs);
           } else if constexpr (op_type == kLess) {
-            return Binary<BinaryOpType::kNotEqual>(Binary<BinaryOpType::kMaximum>(lhs, rhs), lhs);
+            return Binary<BinaryType::kNotEqual>(Binary<BinaryType::kMaximum>(lhs, rhs), lhs);
           } else if constexpr (op_type == kLessEqual) {
-            return Binary<BinaryOpType::kEqual>(Binary<BinaryOpType::kMinimum>(lhs, rhs), lhs);
+            return Binary<BinaryType::kEqual>(Binary<BinaryType::kMinimum>(lhs, rhs), lhs);
           } else if constexpr (op_type == kGreater) {
-            return Binary<BinaryOpType::kNotEqual>(Binary<BinaryOpType::kMinimum>(lhs, rhs), lhs);
+            return Binary<BinaryType::kNotEqual>(Binary<BinaryType::kMinimum>(lhs, rhs), lhs);
           }
         }
         break;
@@ -737,7 +731,7 @@ NDObject *Kernel::Binary(L lhs, R rhs) {
         break;
     }
     NDObject *obj;
-    if constexpr (op_type == BinaryOpType::kPow) {
+    if constexpr (op_type == BinaryType::kPow) {
       obj = new PowerOp(lhs, rhs);
     } else if constexpr (static_cast<int>(op_type) < V_CMP_ALL) {
       obj = new CompareOp(op_type, lhs, rhs);
@@ -770,21 +764,21 @@ NDObject *Kernel::Binary(L lhs, R rhs) {
   template NDObject *Kernel::Binary<op>(Float16 *, NDObject *);  \
   template NDObject *Kernel::Binary<op>(BFloat16 *, NDObject *)
 
-DEF_BINARY(BinaryOpType::kEqual);
-DEF_BINARY(BinaryOpType::kNotEqual);
-DEF_BINARY(BinaryOpType::kGreater);
-DEF_BINARY(BinaryOpType::kGreaterEqual);
-DEF_BINARY(BinaryOpType::kLess);
-DEF_BINARY(BinaryOpType::kLessEqual);
-DEF_BINARY(BinaryOpType::kAdd);
-DEF_BINARY(BinaryOpType::kSub);
-DEF_BINARY(BinaryOpType::kMul);
-DEF_BINARY(BinaryOpType::kDiv);
-DEF_BINARY(BinaryOpType::kPow);
-DEF_BINARY(BinaryOpType::kMaximum);
-DEF_BINARY(BinaryOpType::kMinimum);
-DEF_BINARY(BinaryOpType::kLogicalAnd);
-DEF_BINARY(BinaryOpType::kLogicalOr);
+DEF_BINARY(BinaryType::kEqual);
+DEF_BINARY(BinaryType::kNotEqual);
+DEF_BINARY(BinaryType::kGreater);
+DEF_BINARY(BinaryType::kGreaterEqual);
+DEF_BINARY(BinaryType::kLess);
+DEF_BINARY(BinaryType::kLessEqual);
+DEF_BINARY(BinaryType::kAdd);
+DEF_BINARY(BinaryType::kSub);
+DEF_BINARY(BinaryType::kMul);
+DEF_BINARY(BinaryType::kDiv);
+DEF_BINARY(BinaryType::kPow);
+DEF_BINARY(BinaryType::kMaximum);
+DEF_BINARY(BinaryType::kMinimum);
+DEF_BINARY(BinaryType::kLogicalAnd);
+DEF_BINARY(BinaryType::kLogicalOr);
 
 NDObject *Kernel::Select(NDObject *cond, NDObject *lhs, NDObject *rhs) {
   if (cond->type_id_ != lhs->type_id_) {
@@ -795,8 +789,8 @@ NDObject *Kernel::Select(NDObject *cond, NDObject *lhs, NDObject *rhs) {
   return obj;
 }
 
-NDObject *Kernel::Cast(NDObject *input, DType type) {
-  static const int g_cast_staff_type[kTypeEnd][kTypeEnd] = {
+NDObject *Kernel::Cast(NDObject *input, DataType type) {
+  static const int g_cast_staff_type[kDataTypeEnd][kDataTypeEnd] = {
     {-1, -1, kFloat16, kFloat16, kFloat16},  // V_BOOL
     {-1, -1, kFloat32, -1, -1},              // V_FLOAT16
     {kFloat32, kFloat32, -1, -1, -1},        // V_BFLOAT16
@@ -812,11 +806,11 @@ NDObject *Kernel::Cast(NDObject *input, DType type) {
     if (input->type_id_ == kBFloat16 && g_system.Arch() == kAiCore_C220) {
       input = Cast(input, kFloat32);
     }
-    input = Binary<BinaryOpType::kNotEqual>(input, 0);
+    input = Binary<BinaryType::kNotEqual>(input, 0);
   }
   auto stuff_type = g_cast_staff_type[input->type_id_][type];
   while (stuff_type != -1) {
-    input = new CastOp(input, static_cast<DType>(stuff_type));
+    input = new CastOp(input, static_cast<DataType>(stuff_type));
     kernel_->Append(input);
     stuff_type = g_cast_staff_type[input->type_id_][type];
   }
@@ -838,7 +832,7 @@ NDObject *Kernel::ElemAny(NDObject *input) {
 }
 
 template <typename T>
-NDObject *Kernel::Broadcast(T val, ShapeRef *shape, DType type) {
+NDObject *Kernel::Broadcast(T val, ShapeRef *shape, DataType type) {
   NDObject *obj;
   if constexpr (std::is_pointer<T>::value) {
     obj = new BroadcastScalarRefOp<T>(val, shape, type);
@@ -849,21 +843,21 @@ NDObject *Kernel::Broadcast(T val, ShapeRef *shape, DType type) {
   return obj;
 }
 
-template NDObject *Kernel::Broadcast<float>(float val, ShapeRef *shape, DType type);
-template NDObject *Kernel::Broadcast<int32_t>(int32_t val, ShapeRef *shape, DType type);
-template NDObject *Kernel::Broadcast<Float16>(Float16 val, ShapeRef *shape, DType type);
-template NDObject *Kernel::Broadcast<BFloat16>(BFloat16 val, ShapeRef *shape, DType type);
-template NDObject *Kernel::Broadcast<float *>(float *val, ShapeRef *shape, DType type);
-template NDObject *Kernel::Broadcast<int32_t *>(int32_t *val, ShapeRef *shape, DType type);
-template NDObject *Kernel::Broadcast<int64_t *>(int64_t *val, ShapeRef *shape, DType type);
-template NDObject *Kernel::Broadcast<Float16 *>(Float16 *val, ShapeRef *shape, DType type);
-template NDObject *Kernel::Broadcast<BFloat16 *>(BFloat16 *val, ShapeRef *shape, DType type);
+template NDObject *Kernel::Broadcast<float>(float val, ShapeRef *shape, DataType type);
+template NDObject *Kernel::Broadcast<int32_t>(int32_t val, ShapeRef *shape, DataType type);
+template NDObject *Kernel::Broadcast<Float16>(Float16 val, ShapeRef *shape, DataType type);
+template NDObject *Kernel::Broadcast<BFloat16>(BFloat16 val, ShapeRef *shape, DataType type);
+template NDObject *Kernel::Broadcast<float *>(float *val, ShapeRef *shape, DataType type);
+template NDObject *Kernel::Broadcast<int32_t *>(int32_t *val, ShapeRef *shape, DataType type);
+template NDObject *Kernel::Broadcast<int64_t *>(int64_t *val, ShapeRef *shape, DataType type);
+template NDObject *Kernel::Broadcast<Float16 *>(Float16 *val, ShapeRef *shape, DataType type);
+template NDObject *Kernel::Broadcast<BFloat16 *>(BFloat16 *val, ShapeRef *shape, DataType type);
 
 NDObject *Kernel::Broadcast(NDObject *input, ShapeRef *shape) {
-  if (input->type_id_ == DType::kBool) {
-    auto cast1 = Cast(input, DType::kFloat16);
+  if (input->type_id_ == DataType::kBool) {
+    auto cast1 = Cast(input, DataType::kFloat16);
     auto obj = Broadcast(cast1, shape);
-    auto cast2 = Cast(obj, DType::kBool);
+    auto cast2 = Cast(obj, DataType::kBool);
     return cast2;
   }
   auto obj = new BroadcastOp(input, shape);
@@ -892,7 +886,7 @@ NDObject *Kernel::Reshape(NDObject *input, ShapeRef *shape) {
 }
 
 NDObject *Kernel::_Reduce(int op_type, NDObject *input, ShapeRef *dims, bool keepdims) {
-  if (input->type_id_ != DType::kFloat32 && op_type == kSum) {
+  if (input->type_id_ != DataType::kFloat32 && op_type == kSum) {
     return nullptr;
   }
   auto obj = new ReduceOp(input, op_type, dims, keepdims);
@@ -905,7 +899,7 @@ NDObject *Kernel::Store(void *addr, NDObject *input) {
     input = Copy(input);
   }
   auto ktype = kernel_->KType();
-  if (ktype == kEager) {
+  if (ktype == kEager_) {
     if (auto store = VKernelE::GetStore(input)) {
       store->addr_.gm = addr;
       store->flags_ |= OBJ_FLAG_EAGER;
@@ -930,7 +924,7 @@ void Kernel::SetStoreInplace(NDObject *store) {
 
 NDObject *Kernel::_AllReduce(int op_type, NDObject *input, const Comm *comm) {
   NDObject *obj;
-  if (input->type_id_ == DType::kBFloat16) {
+  if (input->type_id_ == DataType::kBFloat16) {
     obj = new AllReduceOp<true>(op_type, input, comm->GetImpl());
   } else {
     obj = new AllReduceOp<false>(op_type, input, comm->GetImpl());
@@ -963,7 +957,7 @@ NDObject *Kernel::ReduceScatter(NDObject *input, const Comm *comm) {
 
 NDObject *Kernel::MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias) {
   CubeOp *obj = new CubeOp(lhs, rhs, trans_a, trans_b, bias);
-  if (kernel_->KType() == KernelType::kEager) {
+  if (kernel_->KType() == KernelTypeX::kEager_) {
     return static_cast<VKernelE *>(kernel_)->AppendCube(obj);
   }
   kernel_->Append(obj);
@@ -971,40 +965,39 @@ NDObject *Kernel::MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_
 }
 
 NDObject *Kernel::GroupedMatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias,
-                                NDObject *group_list, GroupType group_type, GroupListType group_list_type) {
+                                NDObject *group_list, GmmSplitType group_type, GmmListType group_list_type) {
   GmmOp *obj = new GmmOp(lhs, rhs, trans_a, trans_b, bias, group_list, group_type, group_list_type);
-  if (kernel_->KType() == KernelType::kEager) {
+  if (kernel_->KType() == KernelTypeX::kEager_) {
     return static_cast<VKernelE *>(kernel_)->AppendCube(obj);
   }
   kernel_->Append(obj);
   return obj;
 }
 
-int Kernel::ParallelNext() {
-  if (kernel_->KType() == KernelType::kStaticParallel) {
+void Kernel::ParallelNext() {
+  if (kernel_->KType() == KernelTypeX::kStaticParallel) {
     static_cast<VKernelP *>(kernel_)->AppendNext();
   } else {
     ASSERT(0);
   }
-  return 0;
 }
 
 void Kernel::SpecNext() { static_cast<_SpecVector *>(kernel_)->Next(); }
 
 ShapeRef *Kernel::GetShape(NDObject *op) const { return op->shape_ref_; }
 
-DType Kernel::GetDType(NDObject *op) const { return op->type_id_; }
+DataType Kernel::GetDType(NDObject *op) const { return op->type_id_; }
 
-uint64_t Kernel::CodeGen() {
+size_t Kernel::CodeGen() {
   uint64_t ws_size = kernel_->CodeGen();
   return kernel_->code_.ReserveWorkspace(ws_size);
 }
 
 void Kernel::Infer() {
   auto ktype = kernel_->KType();
-  if (ktype == KernelType::kStaticSplit || ktype == KernelType::kDynSplit) {
+  if (ktype == KernelTypeX::kStaticSplit || ktype == KernelTypeX::kDynSplit) {
     static_cast<_SplitGraph *>(kernel_)->Infer();
-  } else if (ktype == KernelType::kDynShape) {
+  } else if (ktype == KernelTypeX::kDynShape) {
     auto dyn_kernel = static_cast<VKernelD *>(kernel_);
     dyn_kernel->Normalize(false);
   }
@@ -1016,30 +1009,15 @@ int Kernel::Launch(void *workspace, void *stream) {
   return code.Launch(workspace, stream);
 }
 
-void Kernel::SetOpName(const char *op_name, const char *op_fullname) {
-  op_fullname_ = op_fullname;
-  op_name_ = op_name;
-}
-
-int Kernel::Launch(const RelocTable &reloc_table, void **inputs, void **outputs, void *workspace, void *stream) {
-  auto launch = [&]() {
-    auto loads = reinterpret_cast<NDAccess **>(reloc_table.inputs);
-    for (size_t i = 0; i < reloc_table.inputs_size; ++i) {
-      (*loads++)->addr_.Reloc(*inputs++);
-    }
-
-    auto stores = reinterpret_cast<NDAccess **>(reloc_table.outputs);
-    for (size_t i = 0; i < reloc_table.outputs_size; ++i) {
-      (*stores++)->addr_.Reloc(*outputs++);
-    }
-
-    auto &code = kernel_->code_;
-    code.RelocBinds(workspace);
-    return code.Launch(workspace, stream);
-  };
-
+int Kernel::Launch(const RelocEntry *relocs, size_t reloc_size, void *workspace, void *stream) {
+  auto reloc = relocs;
+  for (size_t i = 0; i < reloc_size; ++i, ++reloc) {
+    static_cast<NDAccess *>(reloc->io)->addr_.Reloc(reloc->addr);
+  }
+  auto &code = kernel_->code_;
+  code.RelocBinds(workspace);
   if (!g_system.enable_profile_) {
-    return launch();
+    return code.Launch(workspace, stream);
   }
   if (msprof_helper_ == nullptr) {
     msprof_helper_ = new MsprofHelper();
@@ -1047,13 +1025,13 @@ int Kernel::Launch(const RelocTable &reloc_table, void **inputs, void **outputs,
     info.op_name = op_name_;
     info.op_fullname = op_fullname_;
     info.block_dim = kernel_->code_.block_dim_;
-    auto loads = reinterpret_cast<NDAccess **>(reloc_table.inputs);
-    for (size_t i = 0; i < reloc_table.inputs_size; ++i) {
-      info.AppendInput(*loads++);
-    }
-    auto stores = reinterpret_cast<NDAccess **>(reloc_table.outputs);
-    for (size_t i = 0; i < reloc_table.outputs_size; ++i) {
-      info.AppendOutput(*stores++);
+    for (size_t i = 0; i < reloc_size; ++i) {
+      auto op = relocs[i].io;
+      if (op->IsLoad()) {
+        info.AppendInput(op);
+      } else {
+        info.AppendOutput(op);
+      }
     }
     msprof_helper_->InitReportNode();
   } else if (kernel_->KType() == kDynShape) {
@@ -1069,7 +1047,7 @@ int Kernel::Launch(const RelocTable &reloc_table, void **inputs, void **outputs,
       msprof_helper_->ReportTask();
       return ret;
     });
-    return launch();
+    return code.Launch(workspace, stream);
   }
 }
 
@@ -1137,17 +1115,12 @@ int Kernel::Launch(void *stream) {
   return 0;
 }
 
-void Kernel::SetWsAlloc(WsAllocFunc ws_alloc, void *user_data) {
+void Kernel::CodeGen(const RelocEntry *relocs, size_t reloc_size, WsAllocator *ws_alloc) {
   ASSERT_KTYPE_SPLIT(kernel_->KType());
-  static_cast<_SplitKernel *>(kernel_)->SetWsAlloc(ws_alloc, user_data);
+  static_cast<_SplitKernel *>(kernel_)->CodeGenR(relocs, reloc_size, ws_alloc);
 }
 
-void Kernel::CodeGen(const RelocEntry *reloc_table, size_t reloc_size) {
-  ASSERT_KTYPE_SPLIT(kernel_->KType());
-  static_cast<_SplitKernel *>(kernel_)->CodeGenR(reloc_table, reloc_size);
-}
-
-void Kernel::EagerClear() {
+void Kernel::Clear() {
   auto kernel = static_cast<VKernelE *>(kernel_);
   kernel->Clear();
 }
@@ -1162,13 +1135,13 @@ const char *Kernel::Das() const {
   return das.c_str();
 }
 
-NDStage *Kernel::NewStage(StageType type) {
-  ASSERT(kernel_->KType() == kSchedule);
+NDStage *Kernel::NewStage(KernelType type) {
+  ASSERT(kernel_->KType() == kSchedule_);
   auto kernel = static_cast<SchKernel *>(kernel_);
   NDStage *stage = nullptr;
-  if (type == StageType::kVector) {
+  if (type == KernelType::kVector) {
     stage = new VectorNode();
-  } else if (type == StageType::kCube) {
+  } else if (type == KernelType::kCube) {
     stage = new CubeNode();
   } else {
     stage = nullptr;  // TODO:
@@ -1178,7 +1151,7 @@ NDStage *Kernel::NewStage(StageType type) {
 }
 
 Schedule &Kernel::GetSchedule() {
-  ASSERT(kernel_->KType() == kSchedule);
+  ASSERT(kernel_->KType() == kSchedule_);
   return static_cast<SchKernel *>(kernel_)->sch_;
 }
 
@@ -1228,18 +1201,8 @@ void Schedule::Pipeline(TileAxis *from, TileAxis *to) {
   to->stage_->AddPipeWait(to, set);
 }
 
-void SetDeterministic(bool enable) { g_system.deterministic_ = enable; }
-
-void SetOnlineTuning(bool enable) {
-  auto &sys = g_system;
-  if (enable) {
-    sys.online_tuner_ = new OnlineCubeTuner();
-    sys.lazy_tuner_ = new LazyCubeTuner();
-  } else {
-    delete sys.online_tuner_;
-    delete sys.lazy_tuner_;
-    sys.online_tuner_ = nullptr;
-    sys.lazy_tuner_ = nullptr;
-  }
+SysConfig &SysConfig::Instance() {
+  g_system.Init();
+  return g_system;
 }
 }  // namespace dvm

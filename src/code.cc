@@ -1099,7 +1099,7 @@ class DisAssembler {
     auto child_indent = indent + "  ";
     if (target != Code::kTargetVec) {
       auto lookup = (entry >> V_ENTRY_P_AIC_LKUP_OFFSET) & V_ENTRY_P_LKUP_MASK;
-      auto programs = get_programs(g_system.CoreNum(kCube), lookup);
+      auto programs = get_programs(g_system.CoreNum(CoreType::kAIC), lookup);
       for (auto &prog : programs) {
         oss << child_indent << "// block_range=[" << prog.b_begin << ", " << prog.b_begin + prog.b_num << ")" << std::endl;
         uint64_t prog_size = vGetBitRange(prog.entry, V_ENTRY_CODE_SIZE_OFFSET, V_ENTRY_CODE_SIZE_BITS) * sizeof(uint64_t);
@@ -1109,7 +1109,7 @@ class DisAssembler {
     }
     if (target != Code::kTargetCube) {
       auto lookup = (entry >> V_ENTRY_P_AIV_LKUP_OFFSET) & V_ENTRY_P_LKUP_MASK;
-      auto programs = get_programs(g_system.CoreNum(kVector), lookup);
+      auto programs = get_programs(g_system.CoreNum(CoreType::kAIV), lookup);
       for (auto &prog : programs) {
         oss << child_indent << "// block_range=[" << prog.b_begin << ", " << prog.b_begin + prog.b_num << ")" << std::endl;
         uint64_t prog_size = vGetBitRange(prog.entry, V_ENTRY_CODE_SIZE_OFFSET, V_ENTRY_CODE_SIZE_BITS) * sizeof(uint64_t);
@@ -1291,7 +1291,7 @@ void Code::CombineWrap(Code *code, uint64_t ws_base) {}
 void Code::DasWrap(std::ostringstream &oss) { DisAssembler(oss).Run(this, "vmain"); }
 
 void PCodeEncoder::Reset(Code *code, int target, int max_prog_num, uint64_t code_reserve) {
-  uint64_t reserve_size = Code::HeadSize() + g_system.CoreNum(kCube) * 3 +
+  uint64_t reserve_size = Code::HeadSize() + g_system.CoreNum(CoreType::kAIC) * 3 +
                           vProgEntry::CODE_SIZE * sizeof(uint64_t) * max_prog_num + code_reserve;
   code->Alloc(reserve_size);
   code->target_ = target;
@@ -1304,12 +1304,12 @@ void PCodeEncoder::Reset(Code *code, int target, int max_prog_num, uint64_t code
   uint64_t head_data = 0;
   if (target != Code::kTargetVec) {
     aic_lookup_ = prog_data_;
-    prog_data_ += g_system.CoreNum(kCube);
+    prog_data_ += g_system.CoreNum(CoreType::kAIC);
     head_data |= (aic_lookup_ - code_body) << V_ENTRY_P_AIC_LKUP_OFFSET;
   }
   if (target != Code::kTargetCube) {
     aiv_lookup_ = prog_data_;
-    prog_data_ += g_system.CoreNum(kVector);
+    prog_data_ += g_system.CoreNum(CoreType::kAIV);
     head_data |= (aiv_lookup_ - code_body) << V_ENTRY_P_AIV_LKUP_OFFSET;
   }
   constexpr uint64_t align_size = 8;

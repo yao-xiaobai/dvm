@@ -20,7 +20,7 @@ from tests.mark_utils import arg_mark
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-@pytest.mark.parametrize('mode', ["split", "split_w"])
+@pytest.mark.parametrize('mode', ["split", "split:unify_ws"])
 def test_split_static_vec(mode):
     t = Tester(mode)
     in_shape, red_dims = [10, 4096], (0,)
@@ -42,7 +42,7 @@ def test_split_static_vec(mode):
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
-@pytest.mark.parametrize('mode', ["split", "split_w"])
+@pytest.mark.parametrize('mode', ["split", "split:unify_ws"])
 def test_split_static_matmul_with_bias(mode):
     t = Tester(mode)
     x_data = np.random.normal(0, 0.1, [1000, 3333]).astype(np.float16)
@@ -60,7 +60,7 @@ def test_split_static_matmul_with_bias(mode):
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-@pytest.mark.parametrize('mode', ["dyn_split", "dyn_split_w"])
+@pytest.mark.parametrize('mode', ["split:dyn", "split:dyn,unify_ws"])
 def test_split_dyn_vec(mode):
     t = Tester(mode)
     x = t.load([-1], "float16")
@@ -88,7 +88,7 @@ def test_split_dyn_vec(mode):
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
-@pytest.mark.parametrize('mode', ["dyn_split", "dyn_split_w"])
+@pytest.mark.parametrize('mode', ["split:dyn", "split:dyn,unify_ws"])
 def test_split_dyn_matmul(mode):
     t = Tester(mode)
     x = t.load([-1, -1], "float16")
@@ -114,7 +114,7 @@ def test_split_dyn_matmul(mode):
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_split_dyn_atomic_reloc():
-    t = Tester("dyn_split")
+    t = Tester("split:dyn")
     x = t.load([-1, -1], "float32")
     y = t.sum(x, [0], True)
     out = t.store(y)
@@ -130,7 +130,7 @@ def test_split_dyn_atomic_reloc():
 @pytest.mark.mix
 @pytest.mark.parametrize('x_shape, y_shape, mode', [
     [[1024, 2048], [2048, 2048], "split"],
-    [[1024, 2048], [2048, 2048], "dyn_split"],
+    [[1024, 2048], [2048, 2048], "split:dyn"],
     [[1024, 40960], [40960, 4096], "split"],
 ])
 def test_split_matmul_store(x_shape, y_shape, mode):
@@ -150,7 +150,7 @@ def test_split_matmul_store(x_shape, y_shape, mode):
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
-@pytest.mark.parametrize('mode', ["split_w", "dyn_split_w"])
+@pytest.mark.parametrize('mode', ["split:unify_ws", "split:dyn,unify_ws"])
 def test_split_ws_align(mode):
     t = Tester(mode)
     b_data = np.random.normal(0, 0.1, [1979]).astype(np.float32)

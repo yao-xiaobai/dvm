@@ -74,17 +74,15 @@ class ShapeRefPy {
 class PyKernelBuilder : public Kernel {
  public:
   static constexpr int kExtStages = kKernelTypelEnd + 1;
-  void Reset(int type);
+  void Reset(int type, uint32_t flags);
   void StageSwitch(int type);
   NDObject *StageLoad(NDObject *stage_store);
   NDObject *StageStore(NDObject *input);
-  bool IsSplit() const { return real_ktype_ >= kStaticSplit && real_ktype_ <= kEagerSplitW; }
-  bool IsDynShape() const {
-    return real_ktype_ == kDynShape || real_ktype_ == kDynMix || real_ktype_ == kDynSpec || real_ktype_ == kDynSplit ||
-           real_ktype_ == kDynSplitW;
-  }
+  bool IsSplit() const { return real_ktype_ == KernelType::kSplit ||  real_ktype_ == KernelType::kEager; }
+  bool IsDynShape() const { return flags_ & KernelFlag::kDynamic; }
 
   int real_ktype_{0};
+  uint32_t flags_{0};
 };
 
 class KernelRunner;
@@ -109,14 +107,14 @@ class KernelPy {
   py::object Store(const py::object &obj);
   py::object PadStore(const py::object &obj, int64_t pad_shape);
   void SetStoreInplace(const py::object &store);
-  template <UnaryOpType op_type>
+  template <UnaryType op_type>
   py::object Unary(const py::object &input);
-  template <BinaryOpType op_type>
+  template <BinaryType op_type>
   py::object Binary(const py::object &lhs, const py::object &rhs);
   py::object Broadcast(const py::object &input, const py::object &shape, const std::string &dtype);
   py::object Reshape(const py::object &input, const py::object &shape);
   py::object Cast(const py::object &input, const std::string &type);
-  template <ReduceOpType op_type>
+  template <ReduceType op_type>
   py::object Reduce(const py::object &input, const py::object &dims, bool keepdims);
   py::object Select(const py::object &cond, const py::object &lhs, const py::object &rhs);
   py::object ElementAny(const py::object &input);
@@ -160,8 +158,8 @@ class KernelPy {
   py::object Perf();
   py::object Msprof(const std::string &path, int64_t test_num);
 
-  static void SetDeterm(bool enable) { SetDeterministic(enable); }
-  static void SetTuning(bool enable) { SetOnlineTuning(enable); }
+  static void SetDeterm(bool enable);
+  static void SetTuning(bool enable);
   static void SetCubeStoreType(int type) { g_system.SetCubeStoreType((CubeStoreType)type); }
 
   static void InitComm(int rank_id, int rank_size, const std::string &comm_type);

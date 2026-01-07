@@ -20,7 +20,7 @@ from tests.mark_utils import arg_mark
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-@pytest.mark.parametrize('mode', ["eager", "eager_w"])
+@pytest.mark.parametrize('mode', ["eager", "eager:unify_ws"])
 def test_eager_split_end(mode):
     ''' reduce -> broad '''
     t = Tester(mode)
@@ -195,7 +195,7 @@ def test_eager_reduce_multi_user():
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
-@pytest.mark.parametrize('mode', ["eager", "eager_w"])
+@pytest.mark.parametrize('mode', ["eager", "eager:unify_ws"])
 @pytest.mark.parametrize('shape_a, shape_b', [
     [[128, 1024], [1024, 256]],  # no pad
     [[128, 500], [500, 256]],  # pad a
@@ -565,7 +565,7 @@ def test_reduce_depend():
 
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
-@pytest.mark.parametrize('mode', ["eager", "eager_w"])
+@pytest.mark.parametrize('mode', ["eager", "eager:unify_ws"])
 def test_skip_output(mode):
     t = Tester(mode)
     a = np.random.normal(0, 0.1, [1, 32, 2, 4]).astype(np.float32)

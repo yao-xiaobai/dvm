@@ -67,9 +67,9 @@ enum AiCoreArch {
   kAiCore_C310,
 };
 
-enum CoreType {
-  kVector,
-  kCube,
+enum class CoreType {
+  kAIV,
+  kAIC,
 };
 
 enum SocType {
@@ -106,7 +106,7 @@ enum ProfilerLevel {
 using LaunchFunc = std::function<rtError_t(const void *, uint32_t, void *, uint32_t, rtSmDesc_t *, rtStream_t)>;
 
 class CubeTuner;
-class System {
+class System : public SysConfig {
  public:
   System() = default;
   ~System();
@@ -116,6 +116,13 @@ class System {
     }
   }
 
+  SysConfig &SetDeterm() override;
+  SysConfig &UnsetDeterm() override;
+  SysConfig &SetOnlineTuner() override;
+  SysConfig &UnsetOnlineTuner() override;
+  SysConfig &SetLazyTuner() override;
+  SysConfig &UnsetLazyTuner() override;
+
   // hardware config
   AiCoreArch Arch() const { return arch_; }
   void SetLocalMemSize(uint64_t size) { local_mem_size_ = size; }
@@ -124,8 +131,8 @@ class System {
   uint64_t L2Size() const { return l2_size_; }
   uint64_t L1Size() const { return l1_size_; }
   uint64_t L0CSize() const { return l0c_size_; }
-  uint64_t CoreNum(CoreType core_type = kVector) const {
-    return core_type == kVector ? vector_core_num_ : cube_core_num_;
+  uint64_t CoreNum(CoreType core_type = CoreType::kAIV) const {
+    return core_type == CoreType::kAIV ? vector_core_num_ : cube_core_num_;
   }
   uint64_t EventNum() const { return event_num_; }
   SocType SocName() const { return soc_name_; }
@@ -194,8 +201,8 @@ constexpr uint64_t SIMD_BLOCK_SIZE = 32;
 constexpr uint64_t SIMD_REPEAT_SIZE = 256;
 constexpr uint64_t PARAM_TABLE_LIMIT = 4096;
 
-extern const uint64_t ITEM_SIZE[dvm::kTypeEnd];
-extern const char *DTYPE_NAMES[dvm::kTypeEnd];
-extern const uint64_t ITEM_SIMD_WIDTH_MAX[kTypeEnd];
+extern const uint64_t ITEM_SIZE[dvm::kDataTypeEnd];
+extern const char *DTYPE_NAMES[dvm::kDataTypeEnd];
+extern const uint64_t ITEM_SIMD_WIDTH_MAX[kDataTypeEnd];
 }  // namespace dvm
 #endif  // _DVM_SYSTEM_H_

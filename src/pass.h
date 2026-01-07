@@ -26,7 +26,7 @@ namespace dvm::pass {
 class BasicBlock;
 class ObjectList {
  public:
-  ObjectList() : sentinel_(kTypeEnd) {}
+  ObjectList() : sentinel_(kDataTypeEnd) {}
   void Build(const std::vector<NDObject *> &objects, bool reindex);
 
   void Insert(NDObject *pos, NDObject *obj) {

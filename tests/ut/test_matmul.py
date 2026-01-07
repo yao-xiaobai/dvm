@@ -456,7 +456,7 @@ def test_matmul_n_big(shape_a, shape_b):
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 def test_dyn_matmul():
-    t = Tester('dyn_mix')
+    t = Tester('mix:dyn')
     x = t.load([-1, -1], "float16")
     y = t.load([-1, -1], "float16")
     z = t.load([-1, -1], "float16")
@@ -642,7 +642,7 @@ def test_matmul_post_fusion_cc_ub_sync_2(shape_a, shape_b):
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
-@pytest.mark.parametrize('mode', ["mix", "dyn_mix"])
+@pytest.mark.parametrize('mode', ["mix", "mix:dyn"])
 def test_same_matmul_input(mode):
     t = Tester(mode)
     g0 = np.random.normal(0, 0.01, [1024, 2048]).astype(np.float16)
@@ -655,7 +655,7 @@ def test_same_matmul_input(mode):
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
-@pytest.mark.parametrize('mode', ["mix", "dyn_mix"])
+@pytest.mark.parametrize('mode', ["mix", "mix:dyn"])
 def test_same_matmul_vec_input(mode):
     t = Tester(mode)
     g0 = np.random.normal(0, 0.01, [1024, 1024]).astype(np.float16)

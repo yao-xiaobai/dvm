@@ -160,7 +160,7 @@ def test_gmm_bias_bf16(m, n, k, group_list):
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 def test_dyn_gmm_type0():
-    t = Tester("dyn_mix")
+    t = Tester("mix:dyn")
     x = t.load([-1, 256], "float16")
     w = t.load([4, 256, 2048], "float16")
     group_list = t.load([-1], "int64")
@@ -280,7 +280,7 @@ def test_gmm_type2_postfusion(mode, m, n, k, group_list):
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.mix
 def test_dyn_gmm_type2():
-    t = Tester("dyn_mix")
+    t = Tester("mix:dyn")
     x = t.load([4096, -1], "float16")
     w = t.load([-1, 2048], "float16")
     z = t.load([-1, -1], "float32")
