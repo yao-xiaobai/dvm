@@ -1193,7 +1193,7 @@ _SplitKernel::_SplitKernel(KernelType type) : VKernel(type) {
     if (const char *width = getenv("DVM_EAGER_PV_WIDTH"); width != nullptr) {
       g_eager_pv_width = std::stoi(width);
     } else {
-      g_eager_pv_width = g_system.deterministic_ ? 0 : 4;
+      g_eager_pv_width = 0;
     }
     ASSERT(g_eager_pv_width <= EagerVector::kMaxPvNum);
   }
