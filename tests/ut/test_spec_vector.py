@@ -21,7 +21,7 @@ from tests.mark_utils import arg_mark
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_spec_base():
-    t = Tester("spec")
+    t = Tester("vector:spec")
     a0 = np.random.normal(0, 1, [1024, 500]).astype(np.float32)
     x0 = t.load(a0)
     x0 = t.mul(x0, 0.1)
@@ -32,7 +32,7 @@ def test_spec_base():
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_spec_fall_reshape():
-    t = Tester("spec")
+    t = Tester("vector:spec")
     shape_a, shape_b, shape_c, red_dims = [10, 4, 64], [10, 4, 1], [10, 32, 8], (1,)
     a = np.random.normal(0.0, 0.3, shape_a).astype(np.float32)
     b = np.random.normal(0.0, 0.3, shape_b).astype(np.float32)
@@ -49,7 +49,7 @@ def test_spec_fall_reshape():
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 @pytest.mark.parametrize('shape_a, dims', [[[2, 30, 8000], (1,)], [[4, 128], (0,)], [[3, 40], (1,)], [[500], (0,)]])
 def test_spec_fall_reduce(shape_a, dims):
-    t = Tester("spec")
+    t = Tester("vector:spec")
     a = np.random.normal(0.0, 0.3, shape_a).astype(np.float32)
     x1 = t.load(a)
     x2 = t.add(x1, 0.02)
@@ -62,7 +62,7 @@ def test_spec_fall_reduce(shape_a, dims):
 
 @arg_mark(plat_marks=['platform_ascend910b'], level_mark='level0', card_mark='onecard', essential_mark='essential')
 def test_dyn_spec_fall_reduce():
-    t = Tester("dyn_spec")
+    t = Tester("vector:spec,dyn")
     x1 = t.load([-1], "float32")
     x2 = t.add(x1, 0.02)
     dims = ShapeRef()

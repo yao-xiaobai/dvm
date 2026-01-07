@@ -55,9 +55,9 @@ void OnlineCubeTuner::GenTile(CubeOp *op, vCubeOp *code) {
     ERROR_CHECK(aclrtMalloc(&dev_N_, op->rhs_->Size() + 512, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
     ERROR_CHECK(aclrtMalloc(&dev_O_, op->Size() + 512, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
     TuneData td;
-    td.kernel.Reset(kStaticMix);
-    auto m_input = td.kernel.Load(dev_M_, op->lhs_->shape_ref_, DType::kFloat16);
-    auto n_input = td.kernel.Load(dev_N_, op->rhs_->shape_ref_, DType::kFloat16);
+    td.kernel.Reset(KernelType::kCube, 0);
+    auto m_input = td.kernel.Load(dev_M_, op->lhs_->shape_ref_, DataType::kFloat16);
+    auto n_input = td.kernel.Load(dev_N_, op->rhs_->shape_ref_, DataType::kFloat16);
     auto matmul = new CubeOp(m_input, n_input, op->trans_a_, op->trans_b_);
     if (op->type_id_ == dvm::kFloat32) matmul->SetOutFp32(false);
     td.kernel.GetImpl()->Append(matmul);
@@ -81,7 +81,7 @@ void OnlineCubeTuner::TileV3(TuneData &td, CubeOp *mm, vCubeOp *op) {
   auto l0c_max = g_system.L0CSize() / FP32_SIZE;
   auto bias_size = mm->bias_ ? MAX_BIAS_SIZE : 0;
   auto l1_max = (g_system.L1Size() / 2 - bias_size) / ITEM_SIZE[mm->lhs_->type_id_];
-  auto core_num = g_system.CoreNum(CoreType::kCube);
+  auto core_num = g_system.CoreNum(CoreType::kAIC);
   uint32_t round_m = RoundUp<uint32_t>(mm->m_align_, BLOCK_SIZE);
   uint32_t round_n = RoundUp<uint32_t>(mm->n_align_, BLOCK_SIZE);
   uint32_t round_k = RoundUp<uint32_t>(mm->k_align_, BLOCK_SIZE);
@@ -261,7 +261,7 @@ void LazyCubeTuner::BuildTileSpace(CubeOp *op, vCubeOp *code, std::vector<Tuning
   auto l0c_max = g_system.L0CSize() / FP32_SIZE;
   auto bias_size = op->bias_ ? MAX_BIAS_SIZE : 0;
   auto l1_max = (g_system.L1Size() / 2 - bias_size) / ITEM_SIZE[op->lhs_->type_id_];
-  auto core_num = g_system.CoreNum(CoreType::kCube);
+  auto core_num = g_system.CoreNum(CoreType::kAIC);
   uint32_t round_m = RoundUp<uint32_t>(op->m_align_, BLOCK_SIZE);
   uint32_t round_n = RoundUp<uint32_t>(op->n_align_, BLOCK_SIZE);
   uint32_t round_k = RoundUp<uint32_t>(op->k_align_, BLOCK_SIZE);

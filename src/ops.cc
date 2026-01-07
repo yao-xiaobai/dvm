@@ -29,11 +29,11 @@ namespace dvm {
 namespace {
 struct InsnIdTable {
   const char *name;
-  vSimdInsnID ids[kTypeEnd];
+  vSimdInsnID ids[kDataTypeEnd];
 };
 
-static const InsnIdTable unary_id_list[kUnaryOpEnd] = {
-  // must keep consistent order with UnaryOpType
+static const InsnIdTable unary_id_list[kUnaryTypeEnd] = {
+  // must keep consistent order with UnaryType
   {"Sqrt", {V_NONE, V_SQRT_FP16, V_NONE, V_SQRT, V_NONE}},
   {"Abs", {V_NONE, V_ABS_FP16, V_NONE, V_ABS, V_ABS_INT32}},
   {"Log", {V_NONE, V_LOG_FP16, V_NONE, V_LOG, V_NONE}},
@@ -47,7 +47,7 @@ static const InsnIdTable unary_id_list[kUnaryOpEnd] = {
   {"Trunc", {V_NONE, V_NONE, V_NONE, V_TRUNC, V_NONE}}};
 
 static const InsnIdTable binary_id_list[] = {
-  // must keep consistent order with BinaryOpType
+  // must keep consistent order with BinaryType
   {"Equal", {V_NONE, V_CMP_FP16, V_CMP_BF16, V_CMP, V_CMP_INT32}},
   {"NotEqual", {V_NONE, V_CMP_FP16, V_CMP_BF16, V_CMP, V_CMP_INT32}},
   {"Greater", {V_NONE, V_CMP_FP16, V_CMP_BF16, V_CMP, V_CMP_INT32}},
@@ -79,7 +79,7 @@ static const InsnIdTable binarys_id_list[] = {
   {"Maximum", {V_NONE, V_MAXS_FP16, V_MAXS_BF16, V_MAXS, V_MAXS_INT32}},
   {"Minimum", {V_NONE, V_MINS_FP16, V_MINS_BF16, V_MINS, V_MINS_INT32}}};
 
-static const vSimdInsnID cast_id_list[][kTypeEnd] = {
+static const vSimdInsnID cast_id_list[][kDataTypeEnd] = {
   {V_NONE, V_CAST_BOOL_TO_FP16, V_NONE, V_NONE, V_NONE},                             // V_BOOL
   {V_CAST_FP16_TO_BOOL, V_NONE, V_NONE, V_CAST_FP16_TO_FP32, V_CAST_FP16_TO_INT32},  // V_FLOAT16
   {V_NONE, V_NONE, V_NONE, V_CAST_BF16_TO_FP32, V_CAST_BF16_TO_INT32},               // V_BFLOAT16
@@ -87,21 +87,21 @@ static const vSimdInsnID cast_id_list[][kTypeEnd] = {
   {V_NONE, V_CAST_INT32_TO_FP16, V_NONE, V_CAST_INT32_TO_FP32, V_NONE},              // V_INT32
 };
 
-static const vSimdInsnID reduce_x_list[][ReduceOpType::kReduceOpEnd] = {
+static const vSimdInsnID reduce_x_list[][ReduceType::kReduceTypeEnd] = {
   {V_NONE, V_NONE, V_NONE},                // V_BOOL
   {V_NONE, V_RMAX_X_FP16, V_RMIN_X_FP16},  // V_FLOAT16
   {V_NONE, V_NONE, V_NONE},                // V_BFLOAT16
   {V_RSUM_X, V_RMAX_X, V_RMIN_X},          // V_FLOAT32
 };
 
-static const vSimdInsnID reduce_y_list[][ReduceOpType::kReduceOpEnd] = {
+static const vSimdInsnID reduce_y_list[][ReduceType::kReduceTypeEnd] = {
   {V_NONE, V_NONE, V_NONE},                // V_BOOL
   {V_NONE, V_RMAX_Y_FP16, V_RMIN_Y_FP16},  // V_FLOAT16
   {V_NONE, V_NONE, V_NONE},                // V_BFLOAT16
   {V_RSUM_Y, V_RMAX_Y, V_RMIN_Y},          // V_FLOAT32
 };
 
-static const scode_t reduce_init_value[][ReduceOpType::kReduceOpEnd] = {
+static const scode_t reduce_init_value[][ReduceType::kReduceTypeEnd] = {
   {0, 0, 0},                    // V_BOOL
   {0, 0xFC00, 0x7C00},          // V_FLOAT16
   {0, 0, 0},                    // V_BFLOAT16
@@ -165,7 +165,7 @@ NDObject *InsertImplicitBroadcast(NDObject *obj, const DimArray &dst_shape, std:
   return last_broadcast_op;
 }
 
-uint64_t SelectSimdWidth(uint64_t iter_size, DType type_id) {
+uint64_t SelectSimdWidth(uint64_t iter_size, DataType type_id) {
   uint64_t block_width = ITEM_SIMD_WIDTH_MAX[type_id] >> 3;
   ASSERT(iter_size % block_width == 0);
   uint64_t iter_block = iter_size / block_width;
@@ -179,7 +179,7 @@ uint64_t SelectSimdWidth(uint64_t iter_size, DType type_id) {
 }
 
 uint64_t EmitClearPad(uint64_t *pc, NDObject *op, uint64_t iter_tail, uint64_t simd_width, uint64_t scalar = 0) {
-  const static vSimdInsnID id_list[kTypeEnd] = {V_NONE, V_CLR_PAD_B16, V_CLR_PAD_B16, V_CLR_PAD, V_CLR_PAD};
+  const static vSimdInsnID id_list[kDataTypeEnd] = {V_NONE, V_CLR_PAD_B16, V_CLR_PAD_B16, V_CLR_PAD, V_CLR_PAD};
   vClearPad clr_op;
   clr_op.xd = op->xbuf_;
   clr_op.iter_size = op->nd_.lead_dim();
@@ -268,7 +268,7 @@ void BuildDimRounds(const DimArray &round_tile, uint64_t rounds[]) {
   }
 }
 
-scode_t GetRedInitScalarEncode(int red_op, DType op_type) {
+scode_t GetRedInitScalarEncode(int red_op, DataType op_type) {
   ASSERT(op_type == kFloat32 || op_type == kFloat16);
   return reduce_init_value[op_type][red_op];
 }
@@ -370,7 +370,7 @@ std::ostream &operator<<(std::ostream &oss, const NDSpace &nd) {
   return oss;
 }
 
-void DumpScalarCode(std::ostringstream &oss, scode_t code, DType type) {
+void DumpScalarCode(std::ostringstream &oss, scode_t code, DataType type) {
   switch (type) {
     case kFloat16: {
       oss << Float16(static_cast<uint16_t>(code));
@@ -1233,7 +1233,7 @@ int UnaryOp::QueryId(const std::string &op_name) {
 }
 
 uint64_t RemovePadOp::Emit(VectorKernel &k) {
-  const static vSimdInsnID id_list[kTypeEnd] = {V_NONE, V_REMOVEPAD_U16, V_REMOVEPAD_U16, V_REMOVEPAD, V_REMOVEPAD};
+  const static vSimdInsnID id_list[kDataTypeEnd] = {V_NONE, V_REMOVEPAD_U16, V_REMOVEPAD_U16, V_REMOVEPAD, V_REMOVEPAD};
   if (nd_.lead_dim() == nd_.lead_stride() || nd_.stride_back() == nd_.lead_stride()) {
     return CopyOp::Emit(k);
   }
@@ -1600,7 +1600,7 @@ uint64_t SelectOp::Emit(VectorKernel &k) {
   vSelect op;
   op.xd = xbuf_;
   op.xn = lhs_->xbuf_;
-  const static vSimdInsnID id_list[kTypeEnd] = {V_NONE, V_SEL_FP16, V_SEL_BF16, V_SEL, V_SEL_INT32};
+  const static vSimdInsnID id_list[kDataTypeEnd] = {V_NONE, V_SEL_FP16, V_SEL_BF16, V_SEL, V_SEL_INT32};
   op.count = nd_.stride_back();
   op.xm = rhs_->xbuf_;
   op.cond = xhs_->xbuf_;
@@ -1664,7 +1664,7 @@ uint64_t _BroadcastOp::EmitBroadcastX(uint64_t *p, int end_dim) {
   op.lead_num = end_dim + 1 < rank_size ? ndd_[end_dim + 1] : 1;
   op.iter_num = end_dim + 2 < rank_size ? ndd_.stride_back() / ndd_.stride(end_dim + 1) : 1;
   op.lead_pad = lhs_->nd_.lead_stride() - lhs_->nd_.lead_dim();
-  const static vSimdInsnID id_list[kTypeEnd] = {V_NONE, V_BROADCAST_X_B16, V_BROADCAST_X_B16, V_BROADCAST_X_B32,
+  const static vSimdInsnID id_list[kDataTypeEnd] = {V_NONE, V_BROADCAST_X_B16, V_BROADCAST_X_B16, V_BROADCAST_X_B32,
                                                 V_BROADCAST_X_B32};
   ASSERT(id_list[type_id_] != V_NONE);
   return vBroadcastX::Encode(p, id_list[type_id_], op);
@@ -1798,7 +1798,7 @@ uint64_t _ReduceOp::Emit(VectorKernel &k) {
   if (ndd_.strides.empty()) {
     ndd_.UpdateStride(k.LeadAlign());
   }
-  ASSERT(red_op_ < ReduceOpType::kReduceOpEnd);
+  ASSERT(red_op_ < ReduceType::kReduceTypeEnd);
   if (ndd_.lead_dim() == lhs_->nd_.lead_dim() && ndd_.stride_back() == lhs_->nd_.stride_back()) {
     return EmitCopy(insn_, xbuf_, lhs_->xbuf_, ndd_.stride_back() * ITEM_SIZE[type_id_]);
   } else if (start_dim_ <= lhs_->nd_.lead_idx()) {  // reduce x
@@ -2369,7 +2369,7 @@ float CubeOp::CostFunc(vCubeOp *op, uint32_t m0, uint32_t n0) {
     return std::numeric_limits<float>::max();
   }
   auto core_need = m_loop * n_loop;
-  auto core_num = g_system.CoreNum(CoreType::kCube);
+  auto core_num = g_system.CoreNum(CoreType::kAIC);
   auto l2_num = g_system.L2Size() / ITEM_SIZE[lhs_->type_id_];
   uint32_t block_dim = core_need < core_num ? core_need : core_num;
   uint32_t m_once = block_dim < n_loop ? m0 : block_dim / n_loop * m0;
@@ -2464,7 +2464,7 @@ void CubeOp::TileV1(vCubeOp *op) {
   Tile(op);
   op->swizzle = vCubeOp::SwizzleEncode(op->m_real > op->n_real ? V_CUBE_SWIZ_VISIT_nZ : V_CUBE_SWIZ_VISIT_zN,
                                        DEFAULT_SWIZZLE_COUNT);
-  auto core_num = g_system.CoreNum(CoreType::kCube);
+  auto core_num = g_system.CoreNum(CoreType::kAIC);
   op->m_loop = CeilDiv(m_real_, m0_);
   op->n_loop = CeilDiv(n_real_, n0_);
   core_loop_ = op->m_loop * op->n_loop * batch_c0_ * batch_c1_;
@@ -2475,7 +2475,7 @@ static uint32_t GetSwizzle(uint64_t major, uint64_t minor, uint64_t major_loop, 
                            bool major_align, bool minor_align, uint32_t block_dim, float &mincost) {
   constexpr float L2_BW = 5.0f;
   const uint64_t CACHE_LINE = 512 / ITEM_SIZE[kFloat16];
-  uint32_t core_num = g_system.CoreNum(CoreType::kCube);
+  uint32_t core_num = g_system.CoreNum(CoreType::kAIC);
   uint64_t cache_limit = (g_system.L2Size() / ITEM_SIZE[kFloat16] - 256 * 128 * 8 * core_num) / k_real;
   uint64_t swizzle_cnt = 0;
   uint64_t minsize = major * major_loop + minor * minor_loop;
@@ -2564,7 +2564,7 @@ void CubeOp::TileV2(vCubeOp *op, uint32_t swizzle_type) {
       if (n0 > round_n) n0 = round_n;
     }
     // 2. get core_loop, block_dim
-    uint32_t core_num = g_system.CoreNum(CoreType::kCube);
+    uint32_t core_num = g_system.CoreNum(CoreType::kAIC);
     uint32_t m_loop = CeilDiv(op->m_real, m0);
     uint32_t n_loop = CeilDiv(op->n_real, n0);
     uint32_t core_loop = m_loop * n_loop * batch_c0_ * batch_c1_;
@@ -2685,7 +2685,7 @@ void CubeOp::CodeGen(vCubeOp *op, CubeTuner *tuner) {
 }
 
 GmmOp::GmmOp(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias, NDObject *group_list,
-             GroupType group_type, GroupListType group_list_type)
+             GmmSplitType group_type, GmmListType group_list_type)
     : CubeOp(lhs, rhs, trans_a, trans_b, bias),
       group_list_(group_list),
       group_type_(group_type),
@@ -2742,13 +2742,13 @@ void GmmOp::CodeGen(vCubeOp *op, CubeTuner *tuner) {
   if (group_type_ == kSplit_K) {
     op->flags |= V_CUBE_FLAG_GROUP_K;
   }
-  if (group_list_type_ == GroupListType::kSize) {
+  if (group_list_type_ == GmmListType::kListSize) {
     op->flags |= V_CUBE_FLAG_GMM_SIZE_MODE;
   }
   op->gm_group_list = static_cast<NDAccess *>(group_list_)->addr_.data;
   op->group_list_size = group_list_->shape_ref_->data[0];
 
-  block_dim_ = g_system.CoreNum(CoreType::kCube);
+  block_dim_ = g_system.CoreNum(CoreType::kAIC);
   if (group_type_ == kSplit_K) {
     core_loop_ = op->m_loop * op->n_loop * op->group_list_size;
   }
@@ -3016,9 +3016,9 @@ uint64_t ReduceScatterOp::MultiLoadEmit(VectorKernel &k) {
 
 AllReduceOpBase::AllReduceOpBase(int op_type, NDObject *input, const Communicator *comm)
     : CommOp(input, comm, ObjectType::kAllReduce) {
-  if (op_type == ReduceOpType::kSum) {
+  if (op_type == ReduceType::kSum) {
     insn_id_ = binary_id_list[kAdd].ids[type_id_ == kBFloat16 ? kFloat32 : type_id_];
-  } else if (op_type == ReduceOpType::kMax) {
+  } else if (op_type == ReduceType::kMax) {
     insn_id_ = binary_id_list[kMaximum].ids[type_id_ == kBFloat16 ? kFloat32 : type_id_];
   } else {
     ASSERT(0);
@@ -3631,7 +3631,7 @@ uint64_t AllReduceOp<is_bf16>::Emit(VectorKernel &k) {
 
 template <bool is_bf16>
 NDObject *AllReduceOp<is_bf16>::Clone(CloneHelper &h) {
-  auto op = new AllReduceOp<is_bf16>(ReduceOpType::kSum, h.GetClone(lhs_), comm_);
+  auto op = new AllReduceOp<is_bf16>(ReduceType::kSum, h.GetClone(lhs_), comm_);
   op->insn_id_ = insn_id_;
   return op;
 }

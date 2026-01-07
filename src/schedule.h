@@ -276,7 +276,7 @@ class SequenceNode : public NDDomain {
 
 class SchKernel : public VKernel {
  public:
-  SchKernel() : VKernel(kSchedule), sch_(&root_), wrap_(this) { code_.InsertWrap(&wrap_); }
+  SchKernel() : VKernel(kSchedule_), sch_(&root_), wrap_(this) { code_.InsertWrap(&wrap_); }
 
   void Append(NDObject *obj) override;
   uint64_t CodeGen() override;

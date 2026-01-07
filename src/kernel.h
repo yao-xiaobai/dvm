@@ -25,9 +25,28 @@
 #include "pass.h"
 
 namespace dvm {
+
+enum KernelTypeX { // TODO: unify to KernelType and flags
+  kStaticShape,
+  kDynShape,
+  kStaticParallel,
+  kStaticMix,
+  kDynMix,
+  kStaticSpec,
+  kDynSpec,
+  kStaticSplit,
+  kDynSplit,
+  kEager_,
+  kStaticSplitW,
+  kDynSplitW,
+  kEagerSplitW,
+  kSchedule_,
+  kKernelTypelEnd,
+};
+
 class VKernel {
  public:
-  explicit VKernel(KernelType ktype) : ktype_(ktype) {}
+  explicit VKernel(KernelTypeX ktype) : ktype_(ktype) {}
   virtual ~VKernel();
 
   virtual void Append(NDObject *obj);
@@ -40,20 +59,20 @@ class VKernel {
     return dump_str_;
   }
   virtual std::string &DisAssemble();
-  KernelType KType() const { return ktype_; }
+  KernelTypeX KType() const { return ktype_; }
 
   void UpdateIdle(const std::vector<NDObject *> &cleans);
 
   Code code_;
 
  protected:
-  KernelType ktype_;
+  KernelTypeX ktype_;
   std::string dump_str_;
 };
 
 class VectorKernel : public VKernel {
  public:
-  explicit VectorKernel(KernelType ktype) : VKernel(ktype) {
+  explicit VectorKernel(KernelTypeX ktype) : VKernel(ktype) {
     MESS(max_type_, 100);
     MESS(min_type_, 200);
     MESS(visit_, reinterpret_cast<VisitCoder *>(100));
@@ -198,7 +217,7 @@ class VectorKernel : public VKernel {
 
 class VKernelS : public VectorKernel {
  public:
-  VKernelS(KernelType ktype = KernelType::kStaticShape) : VectorKernel(ktype) {}
+  VKernelS(KernelTypeX ktype = KernelTypeX::kStaticShape) : VectorKernel(ktype) {}
   ~VKernelS() override;
   void Append(NDObject *obj) override;
   uint64_t CodeGen() override;
@@ -232,7 +251,7 @@ class VKernelS : public VectorKernel {
 
 class VKernelD : public VKernelS {
  public:
-  VKernelD() : VKernelS(KernelType::kDynShape) {}
+  VKernelD() : VKernelS(KernelTypeX::kDynShape) {}
   bool NormBuild() override;
 
   void Recover() {
@@ -259,7 +278,7 @@ class _SpecVector : public VKernelD {
 template <bool dyn_shape>
 class SpecVector : public _SpecVector {
  public:
-  SpecVector(KernelType ktype) : _SpecVector() { ktype_ = ktype; }
+  SpecVector(KernelTypeX ktype) : _SpecVector() { ktype_ = ktype; }
   uint64_t CodeGen() override;
   uint64_t FallCodeGen();
 };
@@ -267,7 +286,7 @@ class SpecVector : public _SpecVector {
 class IsolateWrapVP;
 class VKernelP : public VKernel {
  public:
-  VKernelP() : VKernel(KernelType::kStaticParallel) { children_.push_back(new VKernelS()); }
+  VKernelP() : VKernel(KernelTypeX::kStaticParallel) { children_.push_back(new VKernelS()); }
   ~VKernelP() override;
   void AppendNext() {
     children_.push_back(new VKernelS());

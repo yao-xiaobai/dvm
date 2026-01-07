@@ -70,11 +70,11 @@ inline void BF16ToF32(uint16_t *input, float *output, uint32_t size) {
   }
 }
 
-DType StringToTypeID(const std::string &type) {
-  static std::unordered_map<std::string, DType> map;
+DataType StringToTypeID(const std::string &type) {
+  static std::unordered_map<std::string, DataType> map;
   if (map.empty()) {
-    for (int i = 0; i < DType::kTypeEnd; ++i) {
-      map[DTYPE_NAMES[i]] = DType(i);
+    for (int i = 0; i < DataType::kDataTypeEnd; ++i) {
+      map[DTYPE_NAMES[i]] = DataType(i);
     }
   }
   auto it = map.find(type);
@@ -82,8 +82,8 @@ DType StringToTypeID(const std::string &type) {
   return it->second;
 }
 
-std::string GetBufferFormat(const DType type) {
-  const std::string formats[kTypeEnd] = {
+std::string GetBufferFormat(const DataType type) {
+  const std::string formats[kDataTypeEnd] = {
     py::format_descriptor<bool>::format(),     "e",
     py::format_descriptor<uint16_t>::format(), py::format_descriptor<float>::format(),
     py::format_descriptor<int32_t>::format(),  py::format_descriptor<int64_t>::format()};
@@ -116,21 +116,14 @@ inline void ResetStoreMemory(const std::vector<KernelPy::StoreInfo> &stores) {
   }
 }
 
-std::unordered_map<std::string, int> kernel_type_map = {{"", kStaticShape},
-                                                        {"static", kStaticShape},
-                                                        {"dyn", kDynShape},
-                                                        {"mix", kStaticMix},
-                                                        {"dyn_mix", kDynMix},
-                                                        {"parallel", kStaticParallel},
-                                                        {"spec", kStaticSpec},
-                                                        {"dyn_spec", kDynSpec},
-                                                        {"split", kStaticSplit},
-                                                        {"dyn_split", kDynSplit},
-                                                        {"eager", kEager},
-                                                        {"split_w", kStaticSplitW},
-                                                        {"dyn_split_w", kDynSplitW},
-                                                        {"eager_w", kEagerSplitW},
-                                                        {"sch", kSchedule},
+std::unordered_map<std::string, int> kernel_type_map = {{"", KernelType::kVector},
+                                                        {"vector",KernelType::kVector},
+                                                        {"cube", KernelType::kCube},
+                                                        {"mix", KernelType::kMix},
+                                                        {"parallel", KernelType::kParallel},
+                                                        {"split", KernelType::kSplit},
+                                                        {"eager", KernelType::kEager},
+                                                        {"sch", KernelType::kSchedule},
                                                         {"stages", PyKernelBuilder::kExtStages}};
 
 template <typename T>
@@ -155,7 +148,7 @@ struct MpCtx {
 MpCtx g_mpc;
 }  // end namespace
 
-class KernelRunner {
+class KernelRunner : public WsAllocator {
  public:
   using LoadInfo = KernelPy::LoadInfo;
   using StoreInfo = KernelPy::StoreInfo;
@@ -163,7 +156,6 @@ class KernelRunner {
   virtual ~KernelRunner() {}
   virtual void AllocLoad(const py::buffer_info &buf, LoadInfo &load) = 0;
   virtual void AllocStore(StoreInfo &store) = 0;
-  virtual void *AllocWS(uint64_t size) = 0;
   virtual void Reset() = 0;
   virtual int Run(PyKernelBuilder &kernel, void *workspace, bool sync) = 0;
 };
@@ -197,7 +189,7 @@ class DevRunner : public KernelRunner {
     dev_mem_.push_back(store.dev);
   }
 
-  void *AllocWS(uint64_t size) override {
+  void *Alloc(size_t size) override {
     void *ws = nullptr;
     if (size > 0) {
       ERROR_CHECK(aclrtMalloc(&ws, size, ACL_MEM_TYPE_HIGH_BAND_WIDTH));
@@ -246,7 +238,7 @@ class DryRunner : public KernelRunner {
     host_mem_.push_back(store.host);
     store.dev = store.host;
   }
-  void *AllocWS(uint64_t size) override {
+  void *Alloc(size_t size) override {
     void *ws = nullptr;
     if (size > 0) {
       ws = std::malloc(size);
@@ -294,7 +286,7 @@ class DasRunner : public KernelRunner {
     store.dev = addr_;
     addr_ += store.size;
   }
-  void *AllocWS(uint64_t size) override {
+  void *Alloc(size_t size) override {
     void *ws = nullptr;
     if (size > 0) {
       ws = addr_;
@@ -376,25 +368,20 @@ void ShapeRefPy::Update(const py::object &shape) {
   *shape_ref_ = shape_;
 }
 
-void *WsAllocCallback(uint64_t size, void *user_data) {
-  ASSERT(user_data);
-  auto runner = static_cast<KernelRunner *>(user_data);
-  return runner->AllocWS(size);
-}
-
-void PyKernelBuilder::Reset(int type) {
-  if (type < KernelType::kKernelTypelEnd) {
-    Kernel::Reset(static_cast<KernelType>(type));
+void PyKernelBuilder::Reset(int type, uint32_t flags) {
+  if (type < KernelType::kKernelTypeEnd) {
+    Kernel::Reset(static_cast<KernelType>(type), flags);
   } else if (type == kExtStages) {
     kernel_ = new StagesKernel();
   } else {
     ASSERT(0);
   }
   real_ktype_ = type;
+  flags_ = flags;
 }
 
 void PyKernelBuilder::StageSwitch(int type) {
-  auto ktype = static_cast<KernelType>(type);
+  auto ktype = static_cast<KernelTypeX>(type);
   if (real_ktype_ == kExtStages) {
     static_cast<StagesKernel *>(kernel_)->builder_.StageSwitch(ktype);
   } else {
@@ -422,13 +409,26 @@ KernelPy::KernelPy(const std::string &ker_type, const std::string &run_type, int
   ERROR_CHECK(aclrtGetDeviceCount(&dev_count));
   ASSERT(static_cast<uint32_t>(dev_id) < dev_count);
   ERROR_CHECK(aclrtSetDevice(dev_id));
-  auto it = kernel_type_map.find(ker_type);
-  auto type = it != kernel_type_map.end() ? it->second : kStaticShape;
-  runner_ = RunnerManager::Instance().Get(run_type, dev_id);
-  kernel_.Reset(type);
-  if (kernel_.IsSplit()) {
-    kernel_.SetWsAlloc(WsAllocCallback, runner_);
+  auto pos = ker_type.find(':', 0);
+  auto type_name = ker_type.substr(0, pos);
+  uint32_t flags = 0;
+  while (pos != std::string::npos) {
+    pos++;
+    auto end = ker_type.find(',', pos);
+    auto flag_name = ker_type.substr(pos, end == std::string::npos ? end : end - pos);
+    if (flag_name == "dyn") {
+      flags |= KernelFlag::kDynamic;
+    } else if (flag_name == "unify_ws") {
+      flags |= KernelFlag::kUnifyWS;
+    } else if (flag_name == "spec") {
+      flags |= KernelFlag::kSpeculate;
+    }
+    pos = end;
   }
+  auto it = kernel_type_map.find(type_name);
+  auto type = it != kernel_type_map.end() ? it->second : KernelType::kVector;
+  runner_ = RunnerManager::Instance().Get(run_type, dev_id);
+  kernel_.Reset(type, flags);
 }
 
 KernelPy::~KernelPy() {
@@ -450,7 +450,7 @@ ShapeRef *KernelPy::GetShapeRef(const py::object &shape) {
   return shape_.emplace_back(new ShapeRef(shape_vec));
 }
 
-template <UnaryOpType op_type>
+template <UnaryType op_type>
 py::object KernelPy::Unary(const py::object &input) {
   auto in_obj = input.cast<NDOpPyPtr>()->Get();
   auto op = kernel_.Unary<op_type>(in_obj);
@@ -471,7 +471,7 @@ py::object KernelPy::Select(const py::object &cond, const py::object &lhs, const
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
-template <ReduceOpType op_type>
+template <ReduceType op_type>
 py::object KernelPy::Reduce(const py::object &input, const py::object &dims, bool keepdims) {
   auto in_obj = input.cast<NDOpPyPtr>()->Get();
   auto dims_ref = GetShapeRef(dims);
@@ -479,7 +479,7 @@ py::object KernelPy::Reduce(const py::object &input, const py::object &dims, boo
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
-template <BinaryOpType op_type>
+template <BinaryType op_type>
 py::object KernelPy::Binary(const py::object &lhs, const py::object &rhs) {
   NDObject *op;
   if (py::isinstance<py::int_>(lhs)) {
@@ -644,11 +644,11 @@ py::object KernelPy::ElementAny(const py::object &input) {
 
 py::object KernelPy::AllReduce(const std::string &type, const py::object &input) {
   auto input_obj = input.cast<NDOpPyPtr>()->Get();
-  ReduceOpType reduce_type{ReduceOpType::kReduceOpEnd};
+  ReduceType reduce_type{ReduceType::kReduceTypeEnd};
   if (type == "sum") {
-    reduce_type = ReduceOpType::kSum;
+    reduce_type = ReduceType::kSum;
   } else if (type == "max") {
-    reduce_type = ReduceOpType::kMax;
+    reduce_type = ReduceType::kMax;
   } else {
     throw py::value_error("Unsupported AllReduce type: " + type);
   }
@@ -691,7 +691,7 @@ py::object KernelPy::GroupedMatMul(const py::object &lhs, const py::object &rhs,
   NDObject *bias_obj = bias.is_none() ? nullptr : bias.cast<NDOpPyPtr>()->Get();
   NDObject *group_list_obj = group_list.is_none() ? nullptr : group_list.cast<NDOpPyPtr>()->Get();
   auto op = kernel_.GroupedMatMul(lhs_obj, rhs_obj, trans_a, trans_b, bias_obj, group_list_obj,
-                                  dvm::GroupType(group_type), (GroupListType)group_list_type);
+                                  dvm::GmmSplitType(group_type), (GmmListType)group_list_type);
   return py::cast(std::make_shared<NDObjectPy>(op));
 }
 
@@ -728,8 +728,16 @@ py::object KernelPy::MakeFloatScalar() { return py::cast(std::make_shared<NDSymF
 void KernelPy::ParallelNext() { kernel_.ParallelNext(); }
 
 void KernelPy::StageSwitch(const std::string &ker_type) {
-  auto it = kernel_type_map.find(ker_type);
-  auto type = it != kernel_type_map.end() ? it->second : kStaticShape;
+  int type = KernelTypeX::kStaticShape;
+  if (ker_type == "mix") {
+    type = KernelTypeX::kStaticMix;
+  } else if (ker_type == "dyn_mix") {
+    type = KernelTypeX::kDynMix;
+  } else if (ker_type == "parallel") {
+    type = KernelTypeX::kStaticParallel;
+  } else {
+    type = KernelTypeX::kStaticShape;
+  }
   kernel_.StageSwitch(type);
 }
 
@@ -770,7 +778,7 @@ void KernelPy::CodeGen(const py::object &pass_names) {
       runner_->AllocStore(info);
       relocs.emplace_back(op, info.dev);
     }
-    kernel_.CodeGen(relocs.data(), relocs.size());
+    kernel_.CodeGen(relocs.data(), relocs.size(), runner_);
     return;
   }
   uint64_t workspace_size;
@@ -786,7 +794,7 @@ void KernelPy::CodeGen(const py::object &pass_names) {
   } else {
     workspace_size = kernel_.CodeGen();
   }
-  workspace_ = runner_->AllocWS(workspace_size);
+  workspace_ = runner_->Alloc(workspace_size);
 }
 
 py::object KernelPy::DisAssemble() {
@@ -858,30 +866,25 @@ py::object KernelPy::Msprof(const std::string &path, int64_t test_num) {
     }
   } else {
     constexpr const char *kTempFusionOp = "DvmOp";
-    kernel_.SetOpName(kTempFusionOp, kTempFusionOp);
+    kernel_.SetNameHint(kTempFusionOp, kTempFusionOp);
     PrepareIO();
     runner_->Run(kernel_, workspace_, true);
     mgr.ProfStart();
-    RelocTable reloc_table;
+    std::vector<RelocEntry> relocs;
+    relocs.reserve(loads_.size() + stores_.size());
     std::vector<void *> inputs_addr;
     std::vector<void *> outputs_addr;
     std::vector<NDObject *> inputs;
     std::vector<NDObject *> outputs;
     for (auto &info : loads_) {
-      inputs_addr.emplace_back(info.dev);
-      inputs.emplace_back(info.op);
+      relocs.emplace_back(info.op, info.dev);
     }
     for (auto &info : stores_) {
-      outputs_addr.emplace_back(info.dev);
-      outputs.emplace_back(info.op);
+      relocs.emplace_back(info.op, info.dev);
     }
-    reloc_table.inputs = inputs.data();
-    reloc_table.outputs = outputs.data();
-    reloc_table.inputs_size = inputs.size();
-    reloc_table.outputs_size = outputs.size();
     while (test_num--) {
       ResetStoreMemory(stores_);
-      ERROR_CHECK(kernel_.Launch(reloc_table, inputs_addr.data(), outputs_addr.data(), workspace_, nullptr));
+      ERROR_CHECK(kernel_.Launch(relocs.data(), relocs.size(), workspace_, nullptr));
     }
   }
   aclrtSynchronizeStream(nullptr);
@@ -952,8 +955,8 @@ void KernelPy::PrepareIO() {
 
 void KernelPy::Reset() {
   runner_->Reset();
-  if (kernel_.GetImpl()->KType() == kEager) {
-    kernel_.EagerClear();
+  if (kernel_.GetImpl()->KType() == kEager_) {
+    kernel_.Clear();
     loads_.clear();
     stores_.clear();
     for (auto ref : shape_) {
@@ -1016,14 +1019,14 @@ int KernelPy::RankId() { return g_mpc.rank_id; }
 int KernelPy::RankSize() { return g_mpc.rank_size; }
 
 py::object KernelPy::NewStage(const std::string &name) {
-  StageType type;
+  KernelType type;
   if (name == "aiv") {
-    type = StageType::kVector;
+    type = KernelType::kVector;
   } else if (name == "aic") {
-    type = StageType::kCube;
+    type = KernelType::kCube;
   } else {
     DvmException("invalid stage type");
-    type = StageType::kEnd;
+    type = KernelType::kKernelTypeEnd;
   }
   auto stage = kernel_.NewStage(type);
   return py::cast(std::make_shared<HandlePy>(stage));
@@ -1032,6 +1035,24 @@ py::object KernelPy::NewStage(const std::string &name) {
 py::object KernelPy::GetSchedule() {
   Schedule &sch = kernel_.GetSchedule();
   return py::cast(std::make_shared<SchedulePy>(sch));
+}
+
+void KernelPy::SetDeterm(bool enable) {
+  auto &conf = SysConfig::Instance();
+  if (enable) {
+    conf.SetDeterm();
+  } else {
+    conf.UnsetDeterm();
+  }
+}
+
+void KernelPy::SetTuning(bool enable) {
+  auto &conf = SysConfig::Instance();
+  if (enable) {
+    conf.SetOnlineTuner().SetLazyTuner();
+  } else {
+    conf.UnsetOnlineTuner().UnsetLazyTuner();
+  }
 }
 
 void SchedulePy::Reorder(const py::list &all_axis) {
@@ -1089,41 +1110,41 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("store", &KernelPy::Store, "store array")
     .def("pad_store", &KernelPy::PadStore, "pad store array")
     .def("set_store_inplace", &KernelPy::SetStoreInplace, "store inplace")
-    .def("sqrt", &KernelPy::Unary<UnaryOpType::kSqrt>, "emit sqrt")
-    .def("abs", &KernelPy::Unary<UnaryOpType::kAbs>, "emit abs")
-    .def("log", &KernelPy::Unary<UnaryOpType::kLog>, "emit log")
-    .def("exp", &KernelPy::Unary<UnaryOpType::kExp>, "emit exp")
-    .def("reciprocal", &KernelPy::Unary<UnaryOpType::kReciprocal>, "emit reciprocal")
-    .def("isfinite", &KernelPy::Unary<UnaryOpType::kIsFinite>, "emit isfinite")
-    .def("logical_not", &KernelPy::Unary<UnaryOpType::kLogicalNot>, "emit logical_not")
-    .def("round", &KernelPy::Unary<UnaryOpType::kRound>, "emit round")
-    .def("floor", &KernelPy::Unary<UnaryOpType::kFloor>, "emit floor")
-    .def("ceil", &KernelPy::Unary<UnaryOpType::kCeil>, "emit ceil")
-    .def("trunc", &KernelPy::Unary<UnaryOpType::kTrunc>, "emit trunc")
+    .def("sqrt", &KernelPy::Unary<UnaryType::kSqrt>, "emit sqrt")
+    .def("abs", &KernelPy::Unary<UnaryType::kAbs>, "emit abs")
+    .def("log", &KernelPy::Unary<UnaryType::kLog>, "emit log")
+    .def("exp", &KernelPy::Unary<UnaryType::kExp>, "emit exp")
+    .def("reciprocal", &KernelPy::Unary<UnaryType::kReciprocal>, "emit reciprocal")
+    .def("isfinite", &KernelPy::Unary<UnaryType::kIsFinite>, "emit isfinite")
+    .def("logical_not", &KernelPy::Unary<UnaryType::kLogicalNot>, "emit logical_not")
+    .def("round", &KernelPy::Unary<UnaryType::kRound>, "emit round")
+    .def("floor", &KernelPy::Unary<UnaryType::kFloor>, "emit floor")
+    .def("ceil", &KernelPy::Unary<UnaryType::kCeil>, "emit ceil")
+    .def("trunc", &KernelPy::Unary<UnaryType::kTrunc>, "emit trunc")
     .def("cast", &KernelPy::Cast, "emit cast op")
     .def("element_any", &KernelPy::ElementAny, "emit element_any op")
-    .def("equal", &KernelPy::Binary<BinaryOpType::kEqual>, "emit equal")
-    .def("not_equal", &KernelPy::Binary<BinaryOpType::kNotEqual>, "emit equal")
-    .def("greater", &KernelPy::Binary<BinaryOpType::kGreater>, "emit greater")
-    .def("greater_equal", &KernelPy::Binary<BinaryOpType::kGreaterEqual>, "emit greater_equal")
-    .def("less", &KernelPy::Binary<BinaryOpType::kLess>, "emit less")
-    .def("less_equal", &KernelPy::Binary<BinaryOpType::kLessEqual>, "emit less_equal")
-    .def("add", &KernelPy::Binary<BinaryOpType::kAdd>, "emit add")
-    .def("sub", &KernelPy::Binary<BinaryOpType::kSub>, "emit sub")
-    .def("mul", &KernelPy::Binary<BinaryOpType::kMul>, "emit mul")
-    .def("div", &KernelPy::Binary<BinaryOpType::kDiv>, "emit div")
-    .def("pow", &KernelPy::Binary<BinaryOpType::kPow>, "emit pow")
-    .def("maximum", &KernelPy::Binary<BinaryOpType::kMaximum>, "emit maximum")
-    .def("minimum", &KernelPy::Binary<BinaryOpType::kMinimum>, "emit minimum")
-    .def("logical_and", &KernelPy::Binary<BinaryOpType::kLogicalAnd>, "emit logical_add")
-    .def("logical_or", &KernelPy::Binary<BinaryOpType::kLogicalOr>, "emit logical_or")
+    .def("equal", &KernelPy::Binary<BinaryType::kEqual>, "emit equal")
+    .def("not_equal", &KernelPy::Binary<BinaryType::kNotEqual>, "emit equal")
+    .def("greater", &KernelPy::Binary<BinaryType::kGreater>, "emit greater")
+    .def("greater_equal", &KernelPy::Binary<BinaryType::kGreaterEqual>, "emit greater_equal")
+    .def("less", &KernelPy::Binary<BinaryType::kLess>, "emit less")
+    .def("less_equal", &KernelPy::Binary<BinaryType::kLessEqual>, "emit less_equal")
+    .def("add", &KernelPy::Binary<BinaryType::kAdd>, "emit add")
+    .def("sub", &KernelPy::Binary<BinaryType::kSub>, "emit sub")
+    .def("mul", &KernelPy::Binary<BinaryType::kMul>, "emit mul")
+    .def("div", &KernelPy::Binary<BinaryType::kDiv>, "emit div")
+    .def("pow", &KernelPy::Binary<BinaryType::kPow>, "emit pow")
+    .def("maximum", &KernelPy::Binary<BinaryType::kMaximum>, "emit maximum")
+    .def("minimum", &KernelPy::Binary<BinaryType::kMinimum>, "emit minimum")
+    .def("logical_and", &KernelPy::Binary<BinaryType::kLogicalAnd>, "emit logical_add")
+    .def("logical_or", &KernelPy::Binary<BinaryType::kLogicalOr>, "emit logical_or")
     .def("select", &KernelPy::Select, "emit select op")
     .def("broadcast", &KernelPy::Broadcast, "emit broadcast op", py::arg("input"), py::arg("shape"),
          py::arg("dtype") = "float32")
     .def("reshape", &KernelPy::Reshape, "emit reshape op")
-    .def("sum", &KernelPy::Reduce<ReduceOpType::kSum>, py::arg("input"), py::arg("dims"), py::arg("keepdims") = false, "emit sum")
-    .def("max", &KernelPy::Reduce<ReduceOpType::kMax>, py::arg("input"), py::arg("dims"), py::arg("keepdims") = false, "emit max")
-    .def("min", &KernelPy::Reduce<ReduceOpType::kMin>, py::arg("input"), py::arg("dims"), py::arg("keepdims") = false, "emit min")
+    .def("sum", &KernelPy::Reduce<ReduceType::kSum>, py::arg("input"), py::arg("dims"), py::arg("keepdims") = false, "emit sum")
+    .def("max", &KernelPy::Reduce<ReduceType::kMax>, py::arg("input"), py::arg("dims"), py::arg("keepdims") = false, "emit max")
+    .def("min", &KernelPy::Reduce<ReduceType::kMin>, py::arg("input"), py::arg("dims"), py::arg("keepdims") = false, "emit min")
     .def("copy", &KernelPy::Copy, "emit copy op")
     .def("one_hot", &KernelPy::OneHot, "emit onehot op")
     .def("allreduce", &KernelPy::AllReduce, "emit allreduce op")

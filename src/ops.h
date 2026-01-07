@@ -326,7 +326,7 @@ class MemPool {
 };
 
 using scode_t = uint32_t;
-void DumpScalarCode(std::ostringstream &oss, scode_t code, DType type);
+void DumpScalarCode(std::ostringstream &oss, scode_t code, DataType type);
 
 enum CodeGenTmpl {
   kGenSimd0 = 0,
@@ -394,7 +394,7 @@ class VectorKernel;
 
 class NDObject {
  public:
-  NDObject(NDObject *lhs, NDObject *rhs, DType type_id, ObjectType obj_id) : lhs_(lhs), rhs_(rhs), obj_id_(obj_id) {
+  NDObject(NDObject *lhs, NDObject *rhs, DataType type_id, ObjectType obj_id) : lhs_(lhs), rhs_(rhs), obj_id_(obj_id) {
     type_id_ = type_id;
     MESS(index_, 10);
     MESS(reuse_dep_, 200);
@@ -470,7 +470,7 @@ class NDObject {
   uint64_t xbuf_;
   ShapeRef *shape_ref_;
   ObjectType obj_id_;
-  DType type_id_;
+  DataType type_id_;
   int prop_id_;
   int index_;
   int reuse_dep_;
@@ -484,14 +484,14 @@ class NDObject {
 
 class NDAccess : public NDObject {
  public:
-  NDAccess(void *gm, NDObject *lhs, DType type_id, ObjectType obj_id)
+  NDAccess(void *gm, NDObject *lhs, DataType type_id, ObjectType obj_id)
       : NDObject(lhs, nullptr, type_id, obj_id), addr_({gm}) {}
   RelocAddr addr_;
 };
 
 class NDLoadDummy : public NDAccess {
  public:
-  NDLoadDummy(DType type_id) : NDAccess(nullptr, nullptr, type_id, ObjectType::kLoadDummy) {
+  NDLoadDummy(DataType type_id) : NDAccess(nullptr, nullptr, type_id, ObjectType::kLoadDummy) {
     ndd_.dims.resize(1, 1);
     shape_.Resize(1);
     shape_[0] = 1;
@@ -510,7 +510,7 @@ class NDLoadDummy : public NDAccess {
 
 class NDLoad : public NDAccess {
  public:
-  NDLoad(void *src, ShapeRef *shape_ref, DType type_id = kFloat32)
+  NDLoad(void *src, ShapeRef *shape_ref, DataType type_id = kFloat32)
       : NDAccess(src, nullptr, type_id, ObjectType::kLoad) {
     shape_ref_ = shape_ref;
     nd_.data = &ndd_;
@@ -532,7 +532,7 @@ class NDLoad : public NDAccess {
 
 class NDViewLoad : public NDAccess {
  public:
-  NDViewLoad(void *src, ShapeRef *shape, ShapeRef *stride, const int64_t *offset, DType dtype)
+  NDViewLoad(void *src, ShapeRef *shape, ShapeRef *stride, const int64_t *offset, DataType dtype)
       : NDAccess(src, nullptr, dtype, ObjectType::kViewLoad), src_stride_ref_(stride), offset_(offset) {
     shape_ref_ = shape;
     nd_.data = &ndd_;
@@ -560,7 +560,7 @@ class NDViewLoad : public NDAccess {
 // split input to `multi_size` parts, everytime load a piece from all parts
 class NDMultiLoad : public NDLoad {
  public:
-  NDMultiLoad(uint8_t *src, ShapeRef *shape_ref, DType type_id, const Communicator *comm)
+  NDMultiLoad(uint8_t *src, ShapeRef *shape_ref, DataType type_id, const Communicator *comm)
       : NDLoad(src, shape_ref, type_id), comm_(comm) {
     obj_id_ = ObjectType::kMultiLoad;
   }
@@ -634,7 +634,7 @@ class NDPadStore : public NDAccess {
 class FlexOp : public NDObject {
  public:
   enum { kWsMax = 2 };
-  FlexOp(NDObject *lhs, NDObject *rhs, DType type_id, ObjectType obj_id) : NDObject(lhs, rhs, type_id, obj_id) {
+  FlexOp(NDObject *lhs, NDObject *rhs, DataType type_id, ObjectType obj_id) : NDObject(lhs, rhs, type_id, obj_id) {
     flags_ |= OBJ_FLAG_WORKSPACE;
   }
   ~FlexOp() override = default;
@@ -755,7 +755,7 @@ class ElementAnyOp : public NDObject {
 
 class CastOp : public NDObject {
  public:
-  CastOp(NDObject *input, DType type_id) : NDObject(input, nullptr, type_id, ObjectType::kCast) {
+  CastOp(NDObject *input, DataType type_id) : NDObject(input, nullptr, type_id, ObjectType::kCast) {
     ASSERT(type_id != lhs_->type_id_);
     shape_ref_ = input->shape_ref_;
   }
@@ -933,7 +933,7 @@ class BroadcastOp : public _BroadcastOp {
 
 class BroadcastScalarOp : public NDObject {
  public:
-  BroadcastScalarOp(scode_t scalar, ShapeRef *shape_ref, DType type_id)
+  BroadcastScalarOp(scode_t scalar, ShapeRef *shape_ref, DataType type_id)
       : NDObject(nullptr, nullptr, type_id, ObjectType::kBroadcastS), scalar_(scalar) {
     shape_ref_ = shape_ref;
     nd_.data = &ndd_;
@@ -994,7 +994,7 @@ class ReduceOp : public _ReduceOp {
       : _ReduceOp(input, red_op), keepdims_(keepdims) {
     dims_ref_ = dims_ref;
     shape_ref_ = &shape_;
-    if (g_system.deterministic_ && red_op_ == ReduceOpType::kSum) {
+    if (g_system.deterministic_ && red_op_ == ReduceType::kSum) {
       ws_num_ = 2;
       visit_ = new RedVisitCoder();
     } else {
@@ -1027,7 +1027,7 @@ class ReduceOp : public _ReduceOp {
 
 class OneHotOp : public NDObject {
  public:
-  OneHotOp(NDObject *indices, ShapeRef *depth, int axis, scode_t on_value, scode_t off_value, DType type_id)
+  OneHotOp(NDObject *indices, ShapeRef *depth, int axis, scode_t on_value, scode_t off_value, DataType type_id)
       : NDObject(indices, nullptr, type_id, kOneHot),
         on_value_(on_value),
         off_value_(off_value),
@@ -1169,7 +1169,7 @@ class CubeOp : public NDObject {
 class GmmOp : public CubeOp {
  public:
   GmmOp(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias, NDObject *group_list,
-        GroupType group_type, GroupListType group_list_type);
+        GmmSplitType group_type, GmmListType group_list_type);
 
   NDObject *Clone(CloneHelper &h) override;
   void Dump(bool verbose, std::ostringstream &oss) override;
@@ -1179,8 +1179,8 @@ class GmmOp : public CubeOp {
   void GenTiling(vCubeOp *code) override;
 
   NDObject *group_list_;
-  GroupType group_type_;
-  GroupListType group_list_type_;
+  GmmSplitType group_type_;
+  GmmListType group_list_type_;
 };
 
 class CommIdWrap : public CodeWrap {
@@ -1211,7 +1211,7 @@ class CommOp : public NDObject {
   std::vector<uint64_t> forward_events_;
   std::vector<uint64_t> backward_events_;
   bool mix_{false};
-  DType max_type_;
+  DataType max_type_;
   const Communicator *comm_;
   CommIdWrap id_wrap_;
 

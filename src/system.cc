@@ -96,9 +96,9 @@ extern const unsigned char g_vkernel_c220_bin[];
 extern unsigned int g_vkernel_c220_bin_len;
 namespace dvm {
 // {sizeof(int8_t), sizeof(float16), sizeof(bfloat16), sizeof(float32), sizeof(int32_t)}
-const uint64_t ITEM_SIZE[dvm::kTypeEnd] = {sizeof(int8_t), 2, 2, sizeof(float), sizeof(int32_t), sizeof(int64_t)};
-const char *DTYPE_NAMES[dvm::kTypeEnd] = {"bool", "float16", "bfloat16", "float32", "int32", "int64"};
-const uint64_t ITEM_SIMD_WIDTH_MAX[kTypeEnd] = {128, 128, 128, 64, 64};
+const uint64_t ITEM_SIZE[dvm::kDataTypeEnd] = {sizeof(int8_t), 2, 2, sizeof(float), sizeof(int32_t), sizeof(int64_t)};
+const char *DTYPE_NAMES[dvm::kDataTypeEnd] = {"bool", "float16", "bfloat16", "float32", "int32", "int64"};
+const uint64_t ITEM_SIMD_WIDTH_MAX[kDataTypeEnd] = {128, 128, 128, 64, 64};
 
 static std::string GetSocName() {
   const char *soc_name = getenv("DVM_SOC_NAME");
@@ -306,6 +306,42 @@ void *System::CreateStream() {
   auto ret = aclrtCreateStream(&stream);
   EXCEPTION_IF(ret != 0, "aclrtCreateStream");
   return stream;
+}
+
+SysConfig &System::SetDeterm() {
+  deterministic_ = true;
+  return *this;
+}
+
+SysConfig &System::UnsetDeterm() {
+  deterministic_ = false;
+  return *this;
+}
+
+SysConfig &System::SetOnlineTuner() {
+  if (online_tuner_ == nullptr) {
+    online_tuner_ = new OnlineCubeTuner();
+  }
+  return *this;
+}
+
+SysConfig &System::UnsetOnlineTuner() {
+  delete online_tuner_;
+  online_tuner_ = nullptr;
+  return *this;
+}
+
+SysConfig &System::SetLazyTuner() {
+  if (lazy_tuner_ == nullptr) {
+    lazy_tuner_ = new LazyCubeTuner();
+  }
+  return *this;
+}
+
+SysConfig &System::UnsetLazyTuner() {
+  delete lazy_tuner_;
+  lazy_tuner_ = nullptr;
+  return *this;
 }
 
 System g_system;

@@ -21,17 +21,17 @@
 #include <vector>
 
 namespace dvm {
-enum DType {
+enum DataType {
   kBool = 0,
   kFloat16,
   kBFloat16,
   kFloat32,
   kInt32,
   kInt64,
-  kTypeEnd,
+  kDataTypeEnd,
 };
 
-enum UnaryOpType {
+enum UnaryType {
   kSqrt = 0,
   kAbs,
   kLog,
@@ -43,10 +43,10 @@ enum UnaryOpType {
   kFloor,
   kCeil,
   kTrunc,
-  kUnaryOpEnd,
+  kUnaryTypeEnd,
 };
 
-enum BinaryOpType {
+enum BinaryType {
   kEqual = 0,
   kNotEqual,
   kGreater,
@@ -62,52 +62,44 @@ enum BinaryOpType {
   kMinimum,
   kLogicalAnd,
   kLogicalOr,
-  kBinaryOpEnd,
+  kBinaryTypeEnd,
 };
 
-enum ReduceOpType {
+enum ReduceType {
   kSum = 0,
   kMax,
   kMin,
-  kReduceOpEnd,
+  kReduceTypeEnd,
 };
 
-enum GroupType {
+enum GmmSplitType {
   kSplit_M = 0,
   kSplit_N,
   kSplit_K,
   kGroupTypeEnd,
 };
 
-enum class GroupListType {
-  kBound = 0,
-  kSize,
+enum GmmListType {
+  kListBound = 0,
+  kListSize,
   kEnd,
 };
 
 enum KernelType {
-  kStaticShape = 0,
-  kDynShape,
-  kStaticParallel,
-  kStaticMix,
-  kDynMix,
-  kStaticSpec,
-  kDynSpec,
-  kStaticSplit,
-  kDynSplit,
-  kEager,
-  kStaticSplitW,
-  kDynSplitW,
-  kEagerSplitW,
-  kSchedule,
-  kKernelTypelEnd,
-};
-
-enum class StageType {
   kVector = 0,
   kCube,
   kMix,
-  kEnd,
+  kParallel,
+  kSplit,
+  kEager,
+  kSchedule,
+  kKernelTypeEnd,
+};
+
+enum KernelFlag {
+  kDynamic = 0x1,
+  kUnifyWS = 0x2,
+  kSpeculate = 0x4,
 };
 
 class NDObject;
@@ -155,13 +147,6 @@ class BFloat16 {
   uint16_t value_;
 };
 
-struct RelocTable {
-  NDObject **inputs;
-  size_t inputs_size;
-  NDObject **outputs;
-  size_t outputs_size;
-};
-
 struct RelocEntry {
   RelocEntry() {}
   RelocEntry(NDObject *p, void *a) : io(p), addr(a) {}
@@ -169,7 +154,9 @@ struct RelocEntry {
   void *addr;
 };
 
-typedef void *(*WsAllocFunc)(uint64_t size, void *user_data);
+struct WsAllocator {
+  virtual void *Alloc(size_t size) = 0;
+};
 
 class Comm {
  public:
@@ -190,33 +177,32 @@ class Kernel {
   Kernel();
   ~Kernel();
 
-  void Reset(KernelType type);
-  void SetOpName(const char *op_name, const char *op_fullname);
-  void SetWsAlloc(WsAllocFunc ws_alloc, void *user_data);
+  void Reset(KernelType type, uint32_t flags);
+  void SetNameHint(const char *name, const char *fullname) {
+    op_name_ = name;
+    op_fullname_ = fullname;
+  }
 
-  int ParallelNext();
-  void SpecNext();
-
-  NDObject *Load(void *addr, ShapeRef *shape, DType type);
-  NDObject *Load(void *addr, ShapeRef *shape, ShapeRef *stride, const int64_t *offset, DType type);
-  NDObject *SliceLoad(void *addr, ShapeRef *shape, ShapeRef *start, ShapeRef *size, DType type);
-  NDObject *StridedSliceLoad(void *addr, ShapeRef *shape, ShapeRef *start, ShapeRef *end, ShapeRef *step, DType type);
-  NDObject *MultiLoad(void *addr, ShapeRef *shape, DType type, const Comm *comm);
+  NDObject *Load(void *addr, ShapeRef *shape, DataType type);
+  NDObject *Load(void *addr, ShapeRef *shape, ShapeRef *stride, const int64_t *offset, DataType type);
+  NDObject *SliceLoad(void *addr, ShapeRef *shape, ShapeRef *start, ShapeRef *size, DataType type);
+  NDObject *StridedSliceLoad(void *addr, ShapeRef *shape, ShapeRef *start, ShapeRef *end, ShapeRef *step, DataType type);
+  NDObject *MultiLoad(void *addr, ShapeRef *shape, DataType type, const Comm *comm);
   NDObject *Store(void *addr, NDObject *input);
   NDObject *PadStore(void *addr, NDObject *input, int64_t pad_size);
   void SetStoreInplace(NDObject *store);
 
-  template <UnaryOpType op_type>
+  template <UnaryType op_type>
   NDObject *Unary(NDObject *input);
-  template <BinaryOpType op_type, typename L, typename R>
+  template <BinaryType op_type, typename L, typename R>
   NDObject *Binary(L lhs, R rhs);
-  template <ReduceOpType op_type>
+  template <ReduceType op_type>
   NDObject *Reduce(NDObject *input, ShapeRef *dims, bool keepdims) { return _Reduce(op_type, input, dims, keepdims); }
   NDObject *Select(NDObject *cond, NDObject *lhs, NDObject *rhs);
-  NDObject *Cast(NDObject *input, DType type);
+  NDObject *Cast(NDObject *input, DataType type);
   NDObject *Broadcast(NDObject *input, ShapeRef *shape);
   template <typename T>
-  NDObject *Broadcast(T val, ShapeRef *shape, DType type);
+  NDObject *Broadcast(T val, ShapeRef *shape, DataType type);
   NDObject *Reshape(NDObject *input, ShapeRef *shape);
   NDObject *Copy(NDObject *input);
   template <typename T>
@@ -225,28 +211,30 @@ class Kernel {
 
   NDObject *MatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias);
   NDObject *GroupedMatMul(NDObject *lhs, NDObject *rhs, bool trans_a, bool trans_b, NDObject *bias,
-                          NDObject *group_list, GroupType group_type, GroupListType group_list_type);
+                          NDObject *group_list, GmmSplitType group_type, GmmListType group_list_type);
 
   // collective communication
-  template <ReduceOpType op_type>
+  template <ReduceType op_type>
   NDObject *AllReduce(NDObject *input, const Comm *comm) { return _AllReduce(op_type, input, comm); }
   NDObject *AllGather(NDObject *input, const Comm *comm);
   NDObject *AllGatherV2(NDObject *input, const Comm *comm);
   NDObject *ReduceScatter(NDObject *input, const Comm *comm);
 
-  NDStage *NewStage(StageType type);
+  void ParallelNext();
+  void SpecNext();
+  NDStage *NewStage(KernelType type);
   Schedule &GetSchedule();
 
-  uint64_t CodeGen();
-  int Launch(const RelocTable &reloc_table, void **inputs, void **outputs, void *workspace, void *stream);
+  size_t CodeGen();
+  int Launch(const RelocEntry *relocs, size_t reloc_size, void *workspace, void *stream);
 
   void Infer();
-  void CodeGen(const RelocEntry *reloc_table, size_t reloc_size);
+  void CodeGen(const RelocEntry *relocs, size_t reloc_size, WsAllocator *ws_alloc);
   int Launch(void *stream);
-  void EagerClear();
+  void Clear();
 
   ShapeRef *GetShape(NDObject *op) const;
-  DType GetDType(NDObject *op) const;
+  DataType GetDType(NDObject *op) const;
 
   const char *Dump() const;
   const char *Das() const;
@@ -261,33 +249,33 @@ class Kernel {
   MsprofHelper *msprof_helper_;
   const char *op_name_;
   const char *op_fullname_;
-
-  /* deprecated */
+ 
+  /* DEPRECATED */
  public:
   NDObject *Unary(int op_type, NDObject *input) {
     switch (op_type) {
-      case UnaryOpType::kSqrt:
-        return Unary<UnaryOpType::kSqrt>(input);
-      case UnaryOpType::kAbs:
-        return Unary<UnaryOpType::kAbs>(input);
-      case UnaryOpType::kLog:
-        return Unary<UnaryOpType::kLog>(input);
-      case UnaryOpType::kExp:
-        return Unary<UnaryOpType::kExp>(input);
-      case UnaryOpType::kReciprocal:
-        return Unary<UnaryOpType::kReciprocal>(input);
-      case UnaryOpType::kIsFinite:
-        return Unary<UnaryOpType::kIsFinite>(input);
-      case UnaryOpType::kLogicalNot:
-        return Unary<UnaryOpType::kLogicalNot>(input);
-      case UnaryOpType::kRound:
-        return Unary<UnaryOpType::kRound>(input);
-      case UnaryOpType::kFloor:
-        return Unary<UnaryOpType::kFloor>(input);
-      case UnaryOpType::kCeil:
-        return Unary<UnaryOpType::kCeil>(input);
-      case UnaryOpType::kTrunc:
-        return Unary<UnaryOpType::kTrunc>(input);
+      case UnaryType::kSqrt:
+        return Unary<UnaryType::kSqrt>(input);
+      case UnaryType::kAbs:
+        return Unary<UnaryType::kAbs>(input);
+      case UnaryType::kLog:
+        return Unary<UnaryType::kLog>(input);
+      case UnaryType::kExp:
+        return Unary<UnaryType::kExp>(input);
+      case UnaryType::kReciprocal:
+        return Unary<UnaryType::kReciprocal>(input);
+      case UnaryType::kIsFinite:
+        return Unary<UnaryType::kIsFinite>(input);
+      case UnaryType::kLogicalNot:
+        return Unary<UnaryType::kLogicalNot>(input);
+      case UnaryType::kRound:
+        return Unary<UnaryType::kRound>(input);
+      case UnaryType::kFloor:
+        return Unary<UnaryType::kFloor>(input);
+      case UnaryType::kCeil:
+        return Unary<UnaryType::kCeil>(input);
+      case UnaryType::kTrunc:
+        return Unary<UnaryType::kTrunc>(input);
       default:
         return nullptr;
     }
@@ -295,36 +283,36 @@ class Kernel {
   template <typename L, typename R>
   NDObject *Binary(int op_type, L lhs, R rhs) {
     switch (op_type) {
-      case BinaryOpType::kEqual:
-        return Binary<BinaryOpType::kEqual>(lhs, rhs);
-      case BinaryOpType::kNotEqual:
-        return Binary<BinaryOpType::kNotEqual>(lhs, rhs);
-      case BinaryOpType::kGreater:
-        return Binary<BinaryOpType::kGreater>(lhs, rhs);
-      case BinaryOpType::kGreaterEqual:
-        return Binary<BinaryOpType::kGreaterEqual>(lhs, rhs);
-      case BinaryOpType::kLess:
-        return Binary<BinaryOpType::kLess>(lhs, rhs);
-      case BinaryOpType::kLessEqual:
-        return Binary<BinaryOpType::kLessEqual>(lhs, rhs);
-      case BinaryOpType::kAdd:
-        return Binary<BinaryOpType::kAdd>(lhs, rhs);
-      case BinaryOpType::kSub:
-        return Binary<BinaryOpType::kSub>(lhs, rhs);
-      case BinaryOpType::kMul:
-        return Binary<BinaryOpType::kMul>(lhs, rhs);
-      case BinaryOpType::kDiv:
-        return Binary<BinaryOpType::kDiv>(lhs, rhs);
-      case BinaryOpType::kPow:
-        return Binary<BinaryOpType::kPow>(lhs, rhs);
-      case BinaryOpType::kMaximum:
-        return Binary<BinaryOpType::kMaximum>(lhs, rhs);
-      case BinaryOpType::kMinimum:
-        return Binary<BinaryOpType::kMinimum>(lhs, rhs);
-      case BinaryOpType::kLogicalAnd:
-        return Binary<BinaryOpType::kLogicalAnd>(lhs, rhs);
-      case BinaryOpType::kLogicalOr:
-        return Binary<BinaryOpType::kLogicalOr>(lhs, rhs);
+      case BinaryType::kEqual:
+        return Binary<BinaryType::kEqual>(lhs, rhs);
+      case BinaryType::kNotEqual:
+        return Binary<BinaryType::kNotEqual>(lhs, rhs);
+      case BinaryType::kGreater:
+        return Binary<BinaryType::kGreater>(lhs, rhs);
+      case BinaryType::kGreaterEqual:
+        return Binary<BinaryType::kGreaterEqual>(lhs, rhs);
+      case BinaryType::kLess:
+        return Binary<BinaryType::kLess>(lhs, rhs);
+      case BinaryType::kLessEqual:
+        return Binary<BinaryType::kLessEqual>(lhs, rhs);
+      case BinaryType::kAdd:
+        return Binary<BinaryType::kAdd>(lhs, rhs);
+      case BinaryType::kSub:
+        return Binary<BinaryType::kSub>(lhs, rhs);
+      case BinaryType::kMul:
+        return Binary<BinaryType::kMul>(lhs, rhs);
+      case BinaryType::kDiv:
+        return Binary<BinaryType::kDiv>(lhs, rhs);
+      case BinaryType::kPow:
+        return Binary<BinaryType::kPow>(lhs, rhs);
+      case BinaryType::kMaximum:
+        return Binary<BinaryType::kMaximum>(lhs, rhs);
+      case BinaryType::kMinimum:
+        return Binary<BinaryType::kMinimum>(lhs, rhs);
+      case BinaryType::kLogicalAnd:
+        return Binary<BinaryType::kLogicalAnd>(lhs, rhs);
+      case BinaryType::kLogicalOr:
+        return Binary<BinaryType::kLogicalOr>(lhs, rhs);
       default:
         return nullptr;
     }
@@ -333,12 +321,6 @@ class Kernel {
   NDObject *AllReduce(int op_type, NDObject *input, const Comm *comm) { return _AllReduce(op_type, input, comm); }
 
   int Launch(void *workspace, void *stream);
-  void EagerReset(WsAllocFunc ws_alloc, void *user_data) {
-    Reset(KernelType::kEager);
-    SetWsAlloc(ws_alloc, user_data);
-  }
-  void EagerCodeGen(const RelocEntry *reloc_table, size_t reloc_size) { CodeGen(reloc_table, reloc_size); }
-  int EagerLaunch(void *stream) { return Launch(stream); }
 };
 
 class NDDomain;
@@ -371,9 +353,25 @@ class Schedule {
   NDDomain *root_;
 };
 
-void SetDeterministic(bool enable);
+class SysConfig {
+ public:
+  SysConfig() = default;
+  ~SysConfig() = default;
+  static SysConfig &Instance();
+  virtual SysConfig &SetDeterm() = 0;
+  virtual SysConfig &UnsetDeterm() = 0;
+  virtual SysConfig &SetOnlineTuner() = 0;
+  virtual SysConfig &UnsetOnlineTuner() = 0;
+  virtual SysConfig &SetLazyTuner() = 0;
+  virtual SysConfig &UnsetLazyTuner() = 0;
+};
 
-void SetOnlineTuning(bool enable);
-
+/* DEPRECATED */
+using DType = DataType;
+using UnaryOpType = UnaryType;
+using BinaryOpType = BinaryType;
+using ReduceOpType = ReduceType;
+using GroupType = GmmSplitType;
+using GroupListType = GmmListType;
 }  // namespace dvm
 #endif  // _DVM_H_
