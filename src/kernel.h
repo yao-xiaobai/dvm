@@ -40,7 +40,6 @@ enum KernelTypeX { // TODO: unify to KernelType and flags
   kStaticSplitW,
   kDynSplitW,
   kEagerSplitW,
-  kSchedule_,
   kKernelTypelEnd,
 };
 

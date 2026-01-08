@@ -92,7 +92,6 @@ enum KernelType {
   kParallel,
   kSplit,
   kEager,
-  kSchedule,
   kKernelTypeEnd,
 };
 
@@ -106,8 +105,6 @@ class NDObject;
 class VKernel;
 class MsprofHelper;
 class Communicator;
-class NDStage;
-class Schedule;
 
 struct ShapeRef {
   ShapeRef() {}
@@ -222,8 +219,6 @@ class Kernel {
 
   void ParallelNext();
   void SpecNext();
-  NDStage *NewStage(KernelType type);
-  Schedule &GetSchedule();
 
   size_t CodeGen();
   int Launch(const RelocEntry *relocs, size_t reloc_size, void *workspace, void *stream);
@@ -249,7 +244,7 @@ class Kernel {
   MsprofHelper *msprof_helper_;
   const char *op_name_;
   const char *op_fullname_;
- 
+
   /* DEPRECATED */
  public:
   NDObject *Unary(int op_type, NDObject *input) {
@@ -321,36 +316,6 @@ class Kernel {
   NDObject *AllReduce(int op_type, NDObject *input, const Comm *comm) { return _AllReduce(op_type, input, comm); }
 
   int Launch(void *workspace, void *stream);
-};
-
-class NDDomain;
-class TileAxis;
-
-class Schedule {
- public:
-  explicit Schedule(NDDomain *root) : root_(root) {}
-  ~Schedule() = default;
-
-  NDDomain *RootDomain() const { return root_; }
-  NDDomain *BlockDomain(NDDomain *parent);
-  void AddStage(NDDomain *dom, NDStage *stage);
-  void Normalize();
-
-  TileAxis *Tiling(NDStage *stage);
-  TileAxis *TilingV(NDStage *stage, int depth, uint64_t last_factor);
-  TileAxis *TilingC(NDStage *stage, uint32_t m0, uint32_t k0, uint32_t n0, uint32_t swiz_dir, uint32_t swiz_cnt);
-
-  void Reorder(TileAxis **axises, size_t num);
-  TileAxis *Split(TileAxis *a, uint64_t stride);
-  TileAxis *View(TileAxis *a, uint64_t stride);
-  TileAxis *Fuse(TileAxis *a1, TileAxis *a2);
-  uint64_t GetExtent(TileAxis *a);
-
-  void Parallel(TileAxis *a, NDDomain *dom, size_t block_num);
-  void Pipeline(TileAxis *from, TileAxis *to);
-
- protected:
-  NDDomain *root_;
 };
 
 class SysConfig {

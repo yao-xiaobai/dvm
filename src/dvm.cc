@@ -23,7 +23,6 @@
 #include "msprof.h"
 #include "tuning.h"
 #include "comm.h"
-#include "schedule.h"
 
 namespace dvm {
 std::mutex g_rt_kernel_launch_mutex;
@@ -584,9 +583,6 @@ void Kernel::Reset(KernelType type, uint32_t flags) {
     case KernelType::kEager:
       kernel_ = flags & KernelFlag::kUnifyWS ? new SplitEagerW() : new VKernelE();
       break;
-    case KernelType::kSchedule:
-      kernel_ = new SchKernel();
-      break;
     default:
       ASSERT(0);
       break;
@@ -1133,72 +1129,6 @@ const char *Kernel::Dump() const {
 const char *Kernel::Das() const {
   std::string &das = kernel_->DisAssemble();
   return das.c_str();
-}
-
-NDStage *Kernel::NewStage(KernelType type) {
-  ASSERT(kernel_->KType() == kSchedule_);
-  auto kernel = static_cast<SchKernel *>(kernel_);
-  NDStage *stage = nullptr;
-  if (type == KernelType::kVector) {
-    stage = new VectorNode();
-  } else if (type == KernelType::kCube) {
-    stage = new CubeNode();
-  } else {
-    stage = nullptr;  // TODO:
-  }
-  kernel->SetCurrent(stage);
-  return stage;
-}
-
-Schedule &Kernel::GetSchedule() {
-  ASSERT(kernel_->KType() == kSchedule_);
-  return static_cast<SchKernel *>(kernel_)->sch_;
-}
-
-NDDomain *Schedule::BlockDomain(NDDomain *parent) {
-  auto dom = new ParallelNode();
-  parent->Add(dom);
-  return dom;
-}
-
-void Schedule::AddStage(NDDomain *dom, NDStage *stage) { dom->Add(stage); }
-
-void Schedule::Normalize() { static_cast<SequenceNode *>(root_)->Normalize(); }
-
-TileAxis *Schedule::Tiling(NDStage *stage) { return stage->Tiling(); }
-
-TileAxis *Schedule::TilingV(NDStage *stage, int depth, uint64_t last_factor) {
-  ASSERT(stage->type_ == kNodeVector);
-  return static_cast<VectorNode *>(stage)->Tiling(depth, last_factor);
-}
-
-TileAxis *Schedule::TilingC(NDStage *stage, uint32_t m0, uint32_t k0, uint32_t n0, uint32_t swiz_dir,
-                            uint32_t swiz_cnt) {
-  ASSERT(stage->type_ == kNodeCube);
-  return static_cast<CubeNode *>(stage)->Tiling(m0, k0, n0, swiz_dir, swiz_cnt);
-}
-
-void Schedule::Reorder(TileAxis **axises, size_t num) {
-  auto stage = axises[0]->stage_;
-  stage->Reorder(axises, num);
-}
-
-TileAxis *Schedule::Split(TileAxis *a, uint64_t stride) { return a->stage_->Split(a, stride); }
-
-TileAxis *Schedule::View(TileAxis *a, uint64_t stride) { return a->stage_->View(a, stride); }
-
-TileAxis *Schedule::Fuse(TileAxis *a1, TileAxis *a2) { return a1->stage_->Fuse(a1, a2); }
-
-uint64_t Schedule::GetExtent(TileAxis *a) { return a->extent_; }
-
-void Schedule::Parallel(TileAxis *a, NDDomain *dom, size_t block_num) {
-  ASSERT(dom->type_ == kNodeParallel);
-  static_cast<ParallelNode *>(dom)->Bind(a, block_num);
-}
-
-void Schedule::Pipeline(TileAxis *from, TileAxis *to) {
-  auto set = from->stage_->AddPipeSet(from);
-  to->stage_->AddPipeWait(to, set);
 }
 
 SysConfig &SysConfig::Instance() {

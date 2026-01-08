@@ -123,7 +123,6 @@ std::unordered_map<std::string, int> kernel_type_map = {{"", KernelType::kVector
                                                         {"parallel", KernelType::kParallel},
                                                         {"split", KernelType::kSplit},
                                                         {"eager", KernelType::kEager},
-                                                        {"sch", KernelType::kSchedule},
                                                         {"stages", PyKernelBuilder::kExtStages}};
 
 template <typename T>
@@ -1018,25 +1017,6 @@ int KernelPy::RankId() { return g_mpc.rank_id; }
 
 int KernelPy::RankSize() { return g_mpc.rank_size; }
 
-py::object KernelPy::NewStage(const std::string &name) {
-  KernelType type;
-  if (name == "aiv") {
-    type = KernelType::kVector;
-  } else if (name == "aic") {
-    type = KernelType::kCube;
-  } else {
-    DvmException("invalid stage type");
-    type = KernelType::kKernelTypeEnd;
-  }
-  auto stage = kernel_.NewStage(type);
-  return py::cast(std::make_shared<HandlePy>(stage));
-}
-
-py::object KernelPy::GetSchedule() {
-  Schedule &sch = kernel_.GetSchedule();
-  return py::cast(std::make_shared<SchedulePy>(sch));
-}
-
 void KernelPy::SetDeterm(bool enable) {
   auto &conf = SysConfig::Instance();
   if (enable) {
@@ -1053,14 +1033,6 @@ void KernelPy::SetTuning(bool enable) {
   } else {
     conf.UnsetOnlineTuner().UnsetLazyTuner();
   }
-}
-
-void SchedulePy::Reorder(const py::list &all_axis) {
-  std::vector<TileAxis *> axises;
-  for (size_t i = 0; i < all_axis.size(); ++i) {
-    axises.push_back(FromPy<TileAxis>(all_axis[i]));
-  }
-  sch_.Reorder(axises.data(), axises.size());
 }
 
 class DevicePy {
@@ -1092,7 +1064,6 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("shape", &ShapeRefPy::GetShape, "get shape")
     .def("update", &ShapeRefPy::Update, "update shape");
 
-  (void)py::class_<HandlePy, std::shared_ptr<HandlePy>>(m, "NDHandle");
   (void)py::class_<NDSymInt, std::shared_ptr<NDSymInt>>(m, "NDSymInt")
     .def("update", [](NDSymInt &self, int64_t v) { self.data_ = v; }, py::arg("value"), "Set the  int scalar value");
   (void)py::class_<NDSymFloat, std::shared_ptr<NDSymFloat>>(m, "NDSymFloat")
@@ -1163,8 +1134,6 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def("stage_switch", &KernelPy::StageSwitch, "stage switch")
     .def("stage_load", &KernelPy::StageLoad, "stage load")
     .def("stage_store", &KernelPy::StageStore, "stage store")
-    .def("new_stage", &KernelPy::NewStage, "add stage")
-    .def("schedule", &KernelPy::GetSchedule, "get schedule")
     .def("reset", &KernelPy::Reset, "reset eager")
     .def("input", &KernelPy::Input, "get ouput array")
     .def("output", &KernelPy::Output, "get ouput array")
@@ -1186,21 +1155,6 @@ PYBIND11_MODULE(_dvm_py, m) {
     .def_static("barrier", &KernelPy::Barrier, "barrier process")
     .def_static("rank_id", &KernelPy::RankId, "get current rank id")
     .def_static("rank_size", &KernelPy::RankSize, "get current rank size");
-
-  (void)py::class_<SchedulePy, std::shared_ptr<SchedulePy>>(m, "Schedule")
-    .def("block_domain", &SchedulePy::BlockDomain, "build block domain", py::arg("parent") = py::none())
-    .def("add_stage", &SchedulePy::AddStage, "add stage to domain")
-    .def("normalize", &SchedulePy::Normalize, "normalize domain")
-    .def("tiling", &SchedulePy::Tiling, "auto tiling")
-    .def("tiling_v", &SchedulePy::TilingV, "tiling vector")
-    .def("tiling_c", &SchedulePy::TilingC, "tiling cube")
-    .def("reorder", &SchedulePy::Reorder, "reorder axis")
-    .def("split", &SchedulePy::Split, "split axis")
-    .def("view", &SchedulePy::View, "view axis")
-    .def("fuse", &SchedulePy::Fuse, "fuse axis")
-    .def("extent", &SchedulePy::GetExtent, "get axis extent")
-    .def("parallel", &SchedulePy::Parallel, "parallel axis to domain")
-    .def("pipeline", &SchedulePy::Pipeline, "pipeline of stage");
 
   (void)py::class_<DevicePy, std::shared_ptr<DevicePy>>(m, "Device")
     .def_static("arch", &DevicePy::Arch, "Get system architecture")
