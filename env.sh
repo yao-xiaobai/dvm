@@ -35,12 +35,41 @@ done
 
 
 # ----------------------------
-# Set Pybind11 includes if not already set
+# Locate pybind11 headers or init submodule
 # ----------------------------
-if [[ -z "${PYBIND11_INCLUDES}" ]]; then
-  export PYBIND11_INCLUDES=$(python -m pybind11 --includes 2>/dev/null)
-  if [ $? -ne 0 ]; then
-    echo "WARNING: Failed to get pybind11 includes. Please ensure pybind11 is installed."
+if [[ -z "${PYBIND11_INCLUDE_DIR}" ]]; then
+  PYBIND11_INCLUDE_DIR=$(python -c "import pybind11; print(pybind11.get_include())" 2>/dev/null)
+fi
+
+if [[ -z "${PYBIND11_INCLUDE_DIR}" ]]; then
+  if command -v git >/dev/null 2>&1 && [ -d "${CUR_SCRIPT_PATH}/.git" ]; then
+    if [ ! -d "${CUR_SCRIPT_PATH}/third_party/pybind11" ]; then
+      git submodule update --init --recursive
+    fi
+  fi
+  if [ -d "${CUR_SCRIPT_PATH}/third_party/pybind11/include" ]; then
+    PYBIND11_INCLUDE_DIR="${CUR_SCRIPT_PATH}/third_party/pybind11/include"
+  fi
+fi
+
+if [[ -n "${PYBIND11_INCLUDE_DIR}" ]]; then
+  export PYBIND11_INCLUDE_DIR
+else
+  echo "WARNING: pybind11 headers not found. Install pybind11 or init submodules."
+fi
+
+# ----------------------------
+# Set Python includes if not already set
+# ----------------------------
+if [[ -z "${PYTHON_INCLUDES}" ]]; then
+  PYTHON_INCLUDES=$(python3-config --includes 2>/dev/null)
+  if [[ -z "${PYTHON_INCLUDES}" ]]; then
+    PYTHON_INCLUDES=$(python -c "import sysconfig; print('-I'+sysconfig.get_paths()['include'])" 2>/dev/null)
+  fi
+  if [[ -z "${PYTHON_INCLUDES}" ]]; then
+    echo "WARNING: Failed to get Python includes. Please ensure Python dev headers are installed."
+  else
+    export PYTHON_INCLUDES
   fi
 fi
 
@@ -75,8 +104,6 @@ export PYTHONPATH="${CUR_SCRIPT_PATH}:${CUR_SCRIPT_PATH}/python:${PYTHONPATH}"
 # ----------------------------
 # Simulator mode (explicit flag)
 # ----------------------------
-SIMULATOR_NAMES=("910B1" "910B2" "910B3" "910B4")
-
 if [ -n "${SIMULATOR_NAME}" ]; then
   echo "Enabling simulator mode..."
   export DVM_SOC_NAME="Ascend${SIMULATOR_NAME}"
@@ -108,6 +135,7 @@ echo "Environment summary:"
 echo "---------------------------------"
 echo "ASCEND_PATH: ${ASCEND_PATH:-Not set}"
 echo "SIMULATOR_NAME: ${SIMULATOR_NAME:-Disabled}"
-echo "PYBIND11_INCLUDES: ${PYBIND11_INCLUDES:-Not set}"
+echo "PYBIND11_INCLUDE_DIR: ${PYBIND11_INCLUDE_DIR:-Not set}"
+echo "PYTHON_INCLUDES: ${PYTHON_INCLUDES:-Not set}"
 echo "PYTHONPATH: ${PYTHONPATH}"
 echo "---------------------------------"

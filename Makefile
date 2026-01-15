@@ -1,7 +1,9 @@
 VPATH = ./src:./include
 OBJ = ops.o kernel.o xkernel.o code.o dvm.o pass.o msprof.o system.o tuning.o comm.o py_api.o
 
-CFLGAS = --std=c++17 -Werror -Wall -I./include $(PYBIND11_INCLUDES) -I${ASCEND_PATH}/include -fPIC -fvisibility=hidden
+PYBIND11_INCLUDE_DIR ?= ./third_party/pybind11/include
+
+CFLGAS = --std=c++17 -Werror -Wall -I./include -I$(PYBIND11_INCLUDE_DIR) $(PYTHON_INCLUDES) -I${ASCEND_PATH}/include -fPIC -fvisibility=hidden
 CFLGAS += -Wl,-z,relro,-z,now,-z,noexecstack -fstack-protector-all
 
 CCE_FLGAS_C220 = --std=c++17 -Wno-int-to-pointer-cast\
