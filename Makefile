@@ -1,5 +1,5 @@
 VPATH = ./src:./include
-OBJ = ops.o kernel.o xkernel.o code.o dvm.o pass.o msprof.o system.o tuning.o comm.o dvm_py.o
+OBJ = ops.o kernel.o xkernel.o code.o dvm.o pass.o msprof.o system.o tuning.o comm.o
 
 CFLGAS = --std=c++17 -Werror -Wall -I./include $(PYBIND11_INCLUDES) -I${ASCEND_PATH}/include -fPIC -fvisibility=hidden
 CFLGAS += -Wl,-z,relro,-z,now,-z,noexecstack -fstack-protector-all
@@ -64,12 +64,15 @@ HEADERS = $(OBJ:.o=.h) isa.h
 
 all: _dvm_py.so
 
-_dvm_py.so: pybind_api.o dry_run.o libdvm.a
+_dvm_py.so: pybind_api.o dry_run.o dvm_py.o libdvm.a
 	g++ -shared  $^ $(LD_FLAGS) -o $@
 	cp $@ ./python/dvm
 
 libdvm.a: $(OBJ) vm.o
 	ar crv $@ $^
+
+dvm_py.o: dvm_py.cc include/dvm_py.h $(HEADERS)
+	g++ -c $(CFLGAS) $< -o $@
 
 pybind_api.o: pybind_api.cc pybind_api.h $(HEADERS)
 	g++ -c $(CFLGAS) $< -o $@
