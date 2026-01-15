@@ -91,6 +91,7 @@ if [ ! -f ${TARGET_FILE} ]; then
 fi
 echo "---------------- build end ----------------"
 
+echo "----- test ----"
 # Write git info
 git_branch=`git branch | awk '{print $2}'`
 git_commit_id=`git rev-parse HEAD`
