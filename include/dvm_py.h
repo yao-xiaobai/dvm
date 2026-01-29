@@ -17,6 +17,7 @@
 #ifndef _DVM_PY_API_H_
 #define _DVM_PY_API_H_
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include "pybind11/pybind11.h"
@@ -95,7 +96,7 @@ class KernelPy {
 
   virtual py::object Load(py::object shape, DataType type) = 0;
   virtual py::object ViewLoad(py::object shape, py::object stride, int64_t offset, DataType type) = 0;
-  virtual py::object Store(py::object obj) = 0;
+  virtual py::object Store(py::object obj, std::optional<DataType> type) = 0;
   virtual IntArrayRef *GetShapeRef(py::object shape) = 0;
 
   template <UnaryOpType op_type>
@@ -177,9 +178,9 @@ class KernelPy {
   static void SetTuning(bool enable);
 
  protected:
-  NDObject *PyToObj(py::object obj) { return obj.cast<NDOpPyPtr>()->Get(); }
-  py::object ObjToPy(NDObject *obj) { return py::cast(std::make_shared<NDObjectPy>(obj)); }
-  ScalarRef *PyToScalar(py::object scalar) { return &(scalar.cast<ScalarRefPyPtr>()->data_); }
+  inline NDObject *PyToObj(py::object obj) { return obj.cast<NDOpPyPtr>()->Get(); }
+  inline py::object ObjToPy(NDObject *obj) { return py::cast(std::make_shared<NDObjectPy>(obj)); }
+  inline ScalarRef *PyToScalar(py::object scalar) { return &(scalar.cast<ScalarRefPyPtr>()->data_); }
   Kernel kernel_;
 };
 
@@ -226,7 +227,7 @@ static inline void RegDvmPy(const py::module &m) {
   (void)py::class_<KernelPy, std::shared_ptr<KernelPy>>(m, "KernelBase")
     .def("load", &KernelPy::Load, "load array")
     .def("view_load", &KernelPy::ViewLoad, "load array")
-    .def("store", &KernelPy::Store, "store array")
+    .def("store", &KernelPy::Store, "store array", py::arg("obj"), py::arg("type") = py::none())
     .def("scalar", &KernelPy::MakeScalar, "create scalar", py::arg("dtype") = kDataTypeEnd)
     .def("int_array", &KernelPy::MakeIntArray, "create int array")
     .def("sqrt", &KernelPy::Unary<UnaryOpType::kSqrt>, "emit sqrt")

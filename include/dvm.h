@@ -154,6 +154,11 @@ struct ScalarRef {
     f32 = val;
     return *this;
   }
+  ScalarRef &operator=(double val) {
+    type = kFloat32;
+    f32 = static_cast<float>(val);
+    return *this;
+  }
   ScalarRef &operator=(int32_t val) {
     type = kInt32;
     i32 = val;
