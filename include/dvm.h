@@ -149,6 +149,11 @@ struct IntArrayRef {
 
 struct ScalarRef {
   ScalarRef() = default;
+  ScalarRef(float val) { *this = val; }
+  ScalarRef(int32_t val) { *this = val; }
+  ScalarRef(Float16 val) { *this = val; }
+  ScalarRef(BFloat16 val) { *this = val; }
+  ScalarRef(int64_t val) { *this = val; }
   ScalarRef &operator=(float val) {
     type = kFloat32;
     f32 = val;
