@@ -28,10 +28,9 @@ class RtKernelPy : public KernelPy {
 
   RtKernelPy(const std::string &ker_type, const std::string &run_type, int dev_id);
   ~RtKernelPy();
-
-  py::object Load(py::object shape, DataTypePy type) override;
-  py::object ViewLoad(py::object shape, py::object stride, int64_t offset, DataTypePy type) override;
-  py::object Store(py::object obj) override;
+  py::object Load(py::object shape, DataTypePy type);
+  py::object ViewLoad(py::object shape, py::object stride, int64_t offset, DataTypePy type);
+  py::object Store(py::object obj);
 
   py::object SliceLoad(py::object shape, py::object start, py::object size, DataTypePy type);
   py::object StridedSliceLoad(py::object shape, py::object start, py::object end, py::object step, DataTypePy type);
@@ -47,7 +46,9 @@ class RtKernelPy : public KernelPy {
   py::object ConvertFromBF16(py::object input);
 
   void Reset();
+  ShapeRef *GetLoadShapeRef(py::object shape) override;
   IntArrayRef *GetShapeRef(py::object shape) override;
+  const int64_t *GetOffsetPtr(int64_t offset) override;
   py::object Clone(py::object base, py::object remap);
 
   void Input(py::object obj, py::object val);
@@ -86,26 +87,27 @@ class RtKernelPy : public KernelPy {
     return soc_names[g_system.SocName()];
   }
 
+ protected:
   struct LoadInfo {
-    NDObject *op;
+    NDObject *op{nullptr};
     void *dev{nullptr};
     std::vector<int64_t> shape;
   };
 
   struct StoreInfo {
-    NDObject *op;
+    NDObject *op{nullptr};
     void *host{nullptr};
     void *dev{nullptr};
     size_t size{0};
     bool clear_mem{false};
   };
 
- protected:
   void PrepareIO();
   std::vector<std::vector<int64_t>> shape_vec_;
   std::vector<IntArrayRef *> shape_;
-  std::vector<LoadInfo> loads_;
-  std::vector<StoreInfo> stores_;
+  std::vector<LoadInfo> load_infos_;
+  std::vector<StoreInfo> store_infos_;
+  std::vector<std::vector<int64_t>> offset_vecs_;
   std::vector<std::vector<float>> f32s_;      // store f32 converted from bf16
   std::vector<std::vector<uint16_t>> bf16s_;  // store bf16 converted from f32
 
