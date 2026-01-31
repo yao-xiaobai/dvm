@@ -100,9 +100,30 @@ class KernelPy {
   KernelPy() = default;
   virtual ~KernelPy() {}
 
-  virtual py::object Load(py::object shape, DataTypePy type) = 0;
-  virtual py::object ViewLoad(py::object shape, py::object stride, int64_t offset, DataTypePy type) = 0;
-  virtual py::object Store(py::object obj, DataTypePy type) = 0;
+  virtual py::object Load(py::object shape, DataTypePy type) {
+    ShapeRef *shape_ref = GetLoadShapeRef(shape);
+    auto op = kernel_.Load(nullptr, shape_ref, type);
+    loads_.emplace_back(op);
+    return ObjToPy(op);
+  }
+
+  virtual py::object ViewLoad(py::object shape, py::object stride, int64_t offset, DataTypePy type) {
+    ShapeRef *shape_ref = GetLoadShapeRef(shape);
+    ShapeRef *stride_ref = GetShapeRef(stride);
+    const int64_t *offset_ptr = GetOffsetPtr(offset);
+    auto op = kernel_.Load(nullptr, shape_ref, stride_ref, offset_ptr, type);
+    loads_.emplace_back(op);
+    return ObjToPy(op);
+  }
+
+  virtual py::object Store(py::object obj, DataTypePy type) {
+    auto in_obj = PyToObj(obj);
+    if (type != kDataTypeEnd) {
+      in_obj = kernel_.Cast(in_obj, type);
+    }
+    auto op = kernel_.Store(nullptr, in_obj);
+    return ObjToPy(stores_.emplace_back(op));
+  }
 
   template <UnaryOpType op_type>
   py::object Unary(py::object input) {
@@ -204,16 +225,20 @@ class KernelPy {
   static constexpr int K_SEQ = KernelType::kSequence;
   static constexpr int K_SPLIT = KernelType::kSplit;
   static constexpr int K_EAGER = KernelType::kEager;
-  static constexpr uint32_t F_DYN = KernelFlag::kDynamic;
+ static constexpr uint32_t F_DYN = KernelFlag::kDynamic;
   static constexpr uint32_t F_UWS = KernelFlag::kUnifyWS;
   static constexpr uint32_t F_SPEC = KernelFlag::kSpeculate;
 
  protected:
+  virtual ShapeRef *GetLoadShapeRef(py::object shape) = 0;
   virtual IntArrayRef *GetShapeRef(py::object shape) = 0;
+  virtual const int64_t *GetOffsetPtr(int64_t offset) = 0;
   NDObject *PyToObj(py::object obj) { return obj.cast<NDOpPyPtr>()->Get(); }
   py::object ObjToPy(NDObject *obj) { return py::cast(std::make_shared<NDObjectPy>(obj)); }
   ScalarRef *PyToScalar(py::object scalar) { return &(scalar.cast<ScalarRefPyPtr>()->data_); }
   Kernel kernel_;
+  std::vector<NDObject *> loads_;
+  std::vector<NDObject *> stores_;
 };
 
 constexpr auto bool_py = DataTypePy(kBool);
