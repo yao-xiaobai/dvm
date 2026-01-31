@@ -312,28 +312,13 @@ void System::DoInit() {
   RegKernelWithRT(rt_binary_register, rt_function_register, g_vkernel_bin, g_vkernel_bin_len, func_handles_);
 #endif
 
-  auto prof_handle = dlopen("libprofapi.so", RTLD_LAZY | RTLD_LOCAL);
-  EXCEPTION_IF(prof_handle == nullptr, "Load libprofapi.so failed");
-  msprof_sys_cycle_time_ = reinterpret_cast<uint64_t (*)()>(dlsym(prof_handle, "MsprofSysCycleTime"));
-  EXCEPTION_IF(msprof_sys_cycle_time_ == nullptr, "load msprof_sys_cycle_time symbol failed");
-  msprof_get_hash_id_ =
-    reinterpret_cast<uint64_t (*)(const char *hashInfo, size_t length)>(dlsym(prof_handle, "MsprofGetHashId"));
-  EXCEPTION_IF(msprof_get_hash_id_ == nullptr, "load msprof_get_hash_id symbol failed");
-  msprof_report_api_ =
-    reinterpret_cast<int32_t (*)(uint32_t agingFlag, const MsprofApi *api)>(dlsym(prof_handle, "MsprofReportApi"));
-  EXCEPTION_IF(msprof_report_api_ == nullptr, "load msprof_report_api symbol failed");
-  msprof_report_compact_info_ = reinterpret_cast<int32_t (*)(uint32_t agingFlag, const VOID_PTR data, uint32_t length)>(
-    dlsym(prof_handle, "MsprofReportCompactInfo"));
-  EXCEPTION_IF(msprof_report_compact_info_ == nullptr, "load msprof_report_compact_info symbol failed");
-  msprof_report_additional_info_ =
-    reinterpret_cast<int32_t (*)(uint32_t agingFlag, const VOID_PTR data, uint32_t length)>(
-      dlsym(prof_handle, "MsprofReportAdditionalInfo"));
-  EXCEPTION_IF(msprof_report_additional_info_ == nullptr, "load msprof_report_additional_info symbol failed");
-  auto msprof_register_callback_ = reinterpret_cast<int32_t (*)(uint32_t moduleId, ProfCommandHandle prof_handle)>(
-    dlsym(prof_handle, "MsprofRegisterCallback"));
-  EXCEPTION_IF(msprof_register_callback_ == nullptr, "load msprof_register_callback symbol failed");
+  msprof_sys_cycle_time_ = ::MsprofSysCycleTime;
+  msprof_get_hash_id_ = ::MsprofGetHashId;
+  msprof_report_api_ = ::MsprofReportApi;
+  msprof_report_compact_info_ = ::MsprofReportCompactInfo;
+  msprof_report_additional_info_ = ::MsprofReportAdditionalInfo;
 
-  auto ret = msprof_register_callback_(0, ProfCommandHandler);
+  auto ret = ::MsprofRegisterCallback(0, ProfCommandHandler);
   EXCEPTION_IF(ret != MSPROF_ERROR_NONE, "MsprofRegisterCallBack failed.");
 }
 

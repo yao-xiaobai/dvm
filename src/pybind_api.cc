@@ -396,6 +396,26 @@ IntArrayRef *RtKernelPy::GetShapeRef(py::object shape) {
   return shape_.emplace_back(new IntArrayRef(shape_vec));
 }
 
+ShapeRef *RtKernelPy::GetLoadShapeRef(py::object shape) {
+  auto &info = load_infos_.emplace_back();
+  if (py::isinstance<IntArrayRefPy>(shape)) {
+    auto shape_ptr = shape.cast<std::shared_ptr<IntArrayRefPy>>();
+    auto ref = shape_ptr->Get();
+    info.shape.assign(ref->data, ref->data + ref->size);
+  } else {
+    info.shape = GetVector(shape);
+  }
+  return shape_.emplace_back(new IntArrayRef(info.shape));
+}
+
+const int64_t *RtKernelPy::GetOffsetPtr(int64_t offset) {
+  if (offset == 0) {
+    return nullptr;
+  }
+  offset_vecs_.emplace_back(1, offset);
+  return offset_vecs_.back().data();
+}
+
 py::object RtKernelPy::OneHot(py::object indices, int depth, int axis, py::object on_value, py::object off_value,
                               DataTypePy dtype) {
   auto indices_obj = PyToObj(indices);
@@ -419,31 +439,25 @@ py::object RtKernelPy::OneHot(py::object indices, int depth, int axis, py::objec
 }
 
 py::object RtKernelPy::Load(py::object shape, DataTypePy type) {
-  auto &info = loads_.emplace_back();
-  info.shape = GetVector(shape);
-  auto shape_ref = shape_.emplace_back(new IntArrayRef(info.shape));
-  auto op = kernel_.Load(nullptr, shape_ref, type);
-  info.op = op;
-  return ObjToPy(op);
+  auto obj = KernelPy::Load(shape, type);
+  load_infos_.back().op = loads_.back();
+  return obj;
 }
 
 py::object RtKernelPy::ViewLoad(py::object shape, py::object stride, int64_t offset, DataTypePy type) {
-  auto &info = loads_.emplace_back();
-  info.shape = GetVector(shape);
-  auto shape_ref = shape_.emplace_back(new IntArrayRef(info.shape));
-  auto stride_ref = GetShapeRef(stride);
-  const int64_t *offset_ptr = nullptr;
-  if (offset != 0) {
-    auto &offset_vec = shape_vec_.emplace_back(1, offset);
-    offset_ptr = &offset_vec[0];
-  }
-  auto op = kernel_.Load(nullptr, shape_ref, stride_ref, offset_ptr, type);
-  info.op = op;
-  return ObjToPy(op);
+  auto obj = KernelPy::ViewLoad(shape, stride, offset, type);
+  load_infos_.back().op = loads_.back();
+  return obj;
+}
+
+py::object RtKernelPy::Store(py::object obj, DataTypePy type) {
+  auto obj = KernelPy::Store(obj, type);
+  store_infos_.back().op = stores_.back();
+  return obj;
 }
 
 py::object RtKernelPy::SliceLoad(py::object shape, py::object start, py::object size, DataTypePy type) {
-  auto &info = loads_.emplace_back();
+  auto &info = load_infos_.emplace_back();
   info.shape = GetVector(shape);
   auto shape_ref = shape_.emplace_back(new IntArrayRef(info.shape));
   auto start_ref = GetShapeRef(start);
@@ -455,7 +469,7 @@ py::object RtKernelPy::SliceLoad(py::object shape, py::object start, py::object 
 
 py::object RtKernelPy::StridedSliceLoad(py::object shape, py::object start, py::object end, py::object step,
                                         DataTypePy type) {
-  auto &info = loads_.emplace_back();
+  auto &info = load_infos_.emplace_back();
   info.shape = GetVector(shape);
   auto shape_ref = shape_.emplace_back(new IntArrayRef(info.shape));
   auto start_ref = GetShapeRef(start);
@@ -467,7 +481,7 @@ py::object RtKernelPy::StridedSliceLoad(py::object shape, py::object start, py::
 }
 
 py::object RtKernelPy::MultiLoad(py::object shape, DataTypePy type) {
-  auto &info = loads_.emplace_back();
+  auto &info = load_infos_.emplace_back();
   info.shape = GetVector(shape);
   auto shape_ref = shape_.emplace_back(new IntArrayRef(info.shape));
   auto op = kernel_.MultiLoad(nullptr, shape_ref, type, &g_mpc.comm);
@@ -475,20 +489,10 @@ py::object RtKernelPy::MultiLoad(py::object shape, DataTypePy type) {
   return ObjToPy(op);
 }
 
-py::object RtKernelPy::Store(py::object obj, DataTypePy type) {
-  auto in_obj = PyToObj(obj);
-  if (type != kDataTypeEnd) {
-    in_obj = kernel_.Cast(in_obj, type);
-  }
-  auto op = kernel_.Store(nullptr, in_obj);
-  auto &store = stores_.emplace_back();
-  store.op = op;
-  return ObjToPy(op);
-}
-
 py::object RtKernelPy::PadStore(py::object obj, int64_t pad_size) {
-  auto op = kernel_.PadStore(nullptr, PyToObj(obj), pad_size);
-  auto &store = stores_.emplace_back();
+  auto in_obj = obj.cast<NDOpPyPtr>()->Get();
+  auto op = kernel_.PadStore(nullptr, in_obj, pad_size);
+  auto &store = store_infos_.emplace_back();
   store.op = op;
   return ObjToPy(op);
 }
@@ -553,12 +557,12 @@ void RtKernelPy::CodeGen(py::object pass_names) {
     {"EliminateReshape", pass::EliminateReshape}, {"InsertRemovePad", pass::InsertRemovePad}};
   if (kernel_.GetImpl()->IsSplit()) {
     std::vector<RelocEntry> relocs;
-    relocs.reserve(loads_.size() + stores_.size());
-    for (auto &info : loads_) {
+    relocs.reserve(load_infos_.size() + store_infos_.size());
+    for (auto &info : load_infos_) {
       relocs.emplace_back(info.op, info.dev);
     }
     kernel_.Normalize();
-    for (auto &info : stores_) {
+    for (auto &info : store_infos_) {
       auto op = info.op;
       info.size = ITEM_SIZE[op->type_id_];
       for (size_t i = 0; i < op->shape_ref_->size; i++) {
@@ -626,7 +630,7 @@ py::object RtKernelPy::Perf() {
   RepeatProfiler profiler;
   profiler.Reset();
   for (size_t i = 0; i < TEST_NUM; i++) {
-    ResetStoreMemory(stores_);
+    ResetStoreMemory(store_infos_);
     profiler.RecordStart(nullptr);
     runner_->Run(kernel_, workspace_, false);
     profiler.RecordEnd(nullptr);
@@ -641,7 +645,7 @@ py::object RtKernelPy::Msprof(const std::string &path, int64_t test_num) {
     runner_->Run(kernel_, workspace_, true);
     mgr.ProfStart();
     while (test_num--) {
-      ResetStoreMemory(stores_);
+      ResetStoreMemory(store_infos_);
       kernel_.Launch(nullptr);
     }
   } else {
@@ -651,19 +655,19 @@ py::object RtKernelPy::Msprof(const std::string &path, int64_t test_num) {
     runner_->Run(kernel_, workspace_, true);
     mgr.ProfStart();
     std::vector<RelocEntry> relocs;
-    relocs.reserve(loads_.size() + stores_.size());
+    relocs.reserve(load_infos_.size() + store_infos_.size());
     std::vector<void *> inputs_addr;
     std::vector<void *> outputs_addr;
     std::vector<NDObject *> inputs;
     std::vector<NDObject *> outputs;
-    for (auto &info : loads_) {
+    for (auto &info : load_infos_) {
       relocs.emplace_back(info.op, info.dev);
     }
-    for (auto &info : stores_) {
+    for (auto &info : store_infos_) {
       relocs.emplace_back(info.op, info.dev);
     }
     while (test_num--) {
-      ResetStoreMemory(stores_);
+      ResetStoreMemory(store_infos_);
       ERROR_CHECK(kernel_.Launch(relocs.data(), relocs.size(), workspace_, nullptr));
     }
   }
@@ -675,7 +679,7 @@ py::object RtKernelPy::Msprof(const std::string &path, int64_t test_num) {
 void RtKernelPy::Input(py::object obj, py::object val) {
   if (py::isinstance<NDObjectPy>(obj)) {
     auto op = static_cast<NDAccess *>(PyToObj(obj));
-    auto &info = FindVectorInfo(loads_, op);
+    auto &info = FindVectorInfo(load_infos_, op);
     auto input = py::array(val);
     py::buffer_info buf = input.request();
     runner_->AllocLoad(buf, info);
@@ -698,7 +702,7 @@ void RtKernelPy::Input(py::object obj, py::object val) {
 
 py::object RtKernelPy::Output(py::object store) {
   auto op = PyToObj(store);
-  auto &info = FindVectorInfo(stores_, op);
+  auto &info = FindVectorInfo(store_infos_, op);
   ASSERT(info.dev);
   std::vector<ssize_t> shape;
   std::vector<ssize_t> strides;
@@ -722,15 +726,15 @@ py::object RtKernelPy::Output(py::object store) {
 }
 
 void RtKernelPy::ClearStoreMemory(py::object store) {
-  auto &info = FindVectorInfo(stores_, PyToObj(store));
+  auto &info = FindVectorInfo(store_infos_, PyToObj(store));
   info.clear_mem = true;
 }
 
 void RtKernelPy::PrepareIO() {
-  for (auto &info : loads_) {
+  for (auto &info : load_infos_) {
     static_cast<NDAccess *>(info.op)->addr_.Reloc(info.dev);
   }
-  for (auto &info : stores_) {
+  for (auto &info : store_infos_) {
     auto op = info.op;
     info.size = ITEM_SIZE[op->type_id_];
     for (size_t i = 0; i < op->shape_ref_->size; i++) {
@@ -745,13 +749,14 @@ void RtKernelPy::Reset() {
   runner_->Reset();
   if (kernel_.GetImpl()->KType() == kEager) {
     kernel_.Clear();
-    loads_.clear();
-    stores_.clear();
+    load_infos_.clear();
+    store_infos_.clear();
     for (auto ref : shape_) {
       delete ref;
     }
     shape_.clear();
     shape_vec_.clear();
+    offset_vecs_.clear();
   }
 }
 
@@ -775,8 +780,8 @@ py::object RtKernelPy::Clone(py::object base, py::object remap) {
   };
   _CloneHelper helper;
   RtKernelPy *other = base.cast<RtKernelPyPtr>().get();
-  for (auto &load : other->loads_) {
-    auto &info = loads_.emplace_back();
+  for (auto &load : other->load_infos_) {
+    auto &info = load_infos_.emplace_back();
     info.shape = load.shape;
     auto shape_ref = shape_.emplace_back(new IntArrayRef(info.shape));
     for (auto ref : other->shape_) {
@@ -809,11 +814,11 @@ py::object RtKernelPy::Clone(py::object base, py::object remap) {
     }
   }
   kernel_.Clone(other->kernel_, helper);
-  for (size_t i = 0; i < other->loads_.size(); ++i) {
-    loads_[i].op = helper.GetClone(other->loads_[i].op);
+  for (size_t i = 0; i < other->load_infos_.size(); ++i) {
+    load_infos_[i].op = helper.GetClone(other->load_infos_[i].op);
   }
-  for (auto &store : other->stores_) {
-    auto &clone = stores_.emplace_back();
+  for (auto &store : other->store_infos_) {
+    auto &clone = store_infos_.emplace_back();
     clone.op = helper.GetClone(store.op);
   }
   for (size_t i = 0; i < remap_size; ++i) {
