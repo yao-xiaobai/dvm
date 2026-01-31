@@ -352,3 +352,74 @@ std::cout << k.Das() << std::endl;
 DVM内部对于各类错误使用场景会有不同ASSERT断言处理。但为了实时CodeGen性能，这些断言在Release版本中不会编译使能。所以，如果算子执行异常，一种可能方式是替换DVM的Debug版本。
 
 如果需要使用DVM Debug版本, 请在DVM编译make命令中增加```dbg=1```选项。 比如：: ```make dbg=1 -j8```
+DVM Debug版本编译: ```make dbg=1```
+
+## 6. API列表
+
+### 6.1 Kernel初始化
+
+| API | 说明 |
+| --- | --- |
+| `dvm::Kernel::Kernel()` / `~Kernel()` | 创建/销毁Kernel对象 |
+| `void Reset(KernelType type, uint32_t flags)` | 设置Kernel类型与标志 |
+| `void Clone(const Kernel &base, CloneHelper &helper)` | 从已有Kernel克隆 |
+| `void SetNameHint(const char *name, const char *fullname)` | 设置名称提示 |
+| `void SpecNext()` | 切换到下一推测阶段（kSpeculate） |
+| `void ParallelAdd(KernelType type, uint32_t flags, size_t thread_limit = 0)` | 添加并行子Kernel |
+| `void SequenceAdd(KernelType type, uint32_t flags)` | 添加顺序子Kernel |
+| `void Clear()` | 清理Eager Kernel上下文 |
+
+### 6.2 构图表达
+
+| API | 说明 |
+| --- | --- |
+| `NDObject *Load(void *addr, IntArrayRef *shape, DataType type)` | 连续Load |
+| `NDObject *Load(void *addr, IntArrayRef *shape, IntArrayRef *stride, const int64_t *offset, DataType type)` | 非连续Load |
+| `NDObject *SliceLoad(...)` | [DEPRECATED] Slice Load |
+| `NDObject *StridedSliceLoad(...)` | [DEPRECATED] Strided Slice Load |
+| `NDObject *MultiLoad(...)` | [PRIVATE] 通信Load |
+| `NDObject *Store(void *addr, NDObject *input)` | Store |
+| `NDObject *PadStore(...)` | [PRIVATE] Padding Store |
+| `void SetStoreInplace(NDObject *store)` | 标记Inplace Store |
+| `template <UnaryType op_type> NDObject *Unary(NDObject *input)` | 一元算子 |
+| `template <BinaryType op_type, typename L, typename R> NDObject *Binary(L lhs, R rhs)` | 二元算子 |
+| `template <ReduceType op_type> NDObject *Reduce(NDObject *input, IntArrayRef *dims, bool keepdims)` | Reduce算子 |
+| `NDObject *Select(NDObject *cond, NDObject *lhs, NDObject *rhs)` | Select |
+| `NDObject *Cast(NDObject *input, DataType type)` | Cast |
+| `NDObject *Broadcast(NDObject *input, IntArrayRef *shape)` | Broadcast |
+| `template <typename T> NDObject *Broadcast(T val, IntArrayRef *shape, DataType type)` | 标量Broadcast |
+| `NDObject *Reshape(NDObject *input, IntArrayRef *shape)` | Reshape |
+| `NDObject *Copy(NDObject *input)` | Copy |
+| `template <typename T> NDObject *OneHot(...)` | OneHot |
+| `NDObject *ElemAny(NDObject *input)` | [PRIVATE] ElemAny |
+| `NDObject *MatMul(...)` | MatMul |
+| `NDObject *GroupedMatMul(...)` | GroupedMatMul |
+| `template <ReduceType op_type> NDObject *AllReduce(NDObject *input, const Comm *comm)` | AllReduce |
+| `NDObject *AllGather(NDObject *input, const Comm *comm)` | AllGather |
+| `NDObject *AllGatherV2(NDObject *input, const Comm *comm)` | AllGatherV2 |
+| `NDObject *ReduceScatter(NDObject *input, const Comm *comm)` | ReduceScatter |
+| `NDObject *Unary(int op_type, NDObject *input)` | [DEPRECATED] 旧式Unary |
+| `template <typename L, typename R> NDObject *Binary(int op_type, L lhs, R rhs)` | [DEPRECATED] 旧式Binary |
+| `NDObject *Reduce(int op_type, NDObject *input, IntArrayRef *dims, bool keepdims)` | [DEPRECATED] 旧式Reduce |
+
+### 6.3 编译执行
+
+| API | 说明 |
+| --- | --- |
+| `void Normalize()` | Shape推导 |
+| `void CodeGen(const RelocEntry *relocs, size_t reloc_size, WsAllocator *ws_alloc)` | 编译生成字节码 |
+| `int Launch(void *stream)` | 启动执行 |
+| `size_t PreCodeGen()` | 早期编译，返回workspace大小 |
+| `int Launch(const RelocEntry *relocs, size_t reloc_size, void *workspace, void *stream)` | 早期编译对应Launch |
+| `static IntArrayRef *GetShape(NDObject *op)` | 获取操作Shape |
+| `static DataType GetDType(NDObject *op)` | 获取操作dtype |
+| `size_t CodeGen()` | [DEPRECATED] 旧式PreCodeGen别名 |
+| `void Infer()` | [DEPRECATED] 旧式Normalize别名 |
+| `void ParallelNext()` | [DEPRECATED] 旧式ParallelAdd别名 |
+
+### 6.4 杂项
+
+| API/类型 | 说明 |
+| --- | --- |
+| `const char *Dump() const` | Dump元算子构图 |
+| `const char *Das() const` | Dump字节码反汇编 |
