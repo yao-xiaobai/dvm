@@ -792,7 +792,7 @@ uint64_t NDViewLoad::Emit(VectorKernel &k) {
   uint64_t *var_insn = insn_ + vViewLoad::VAR_OFFSET;
   op.xd = xbuf_;
   op.from = addr_.data;
-  op.offset = offset_ ? static_cast<uint64_t>(*offset_) * ITEM_SIZE[type_id_] : 0;
+  op.offset = GetOffsetBytes();
   op.iter_size = fold_dim[0] * ITEM_SIZE[type_id_];
   // loop space
   int loop_start;
@@ -832,13 +832,13 @@ uint64_t NDViewLoad::Emit(VectorKernel &k) {
 NDObject *NDViewLoad::Clone(CloneHelper &h) {
   auto shape_ref = h.GetClone(shape_ref_);
   auto src_stride_ref = h.GetClone(src_stride_ref_);
-  return new NDViewLoad(addr_.gm, shape_ref, src_stride_ref, offset_, type_id_);
+  return new NDViewLoad(addr_.gm, shape_ref, src_stride_ref, type_id_);
 }
 
 void NDViewLoad::Dump(bool verbose, std::ostringstream &oss) {
   oss << "ViewLoad";
   if (verbose) {
-    int64_t offset = offset_ ? *offset_ : 0;
+    int64_t offset = static_cast<int64_t>(GetOffsetBytes() / ITEM_SIZE[type_id_]);
     oss << "<" << offset << ", " << *src_stride_ref_ << ">";
   }
 }

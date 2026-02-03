@@ -156,18 +156,11 @@ def test_broadcast(shape, new_shape):
 def test_split(shape, split_dim, split_num, split_idx):
     t = Tester()
     a = np.random.normal(0, 1, shape).astype(np.float32)
-    new_shape = [1] * len(shape)
-    split_size = int(shape[split_dim] // split_num)
-    for i in range(len(shape) - 1, -1, -1):
-        new_shape[i] = shape[i] if i != split_dim else split_size
-    stride = [1] * len(shape)
-    for i in range(len(shape) - 1, 0, -1):
-        stride[i - 1] = shape[i] * stride[i]
-    offset = split_idx * split_size * stride[split_dim]
-    print(new_shape, stride, offset)
-    x = t.view_load(new_shape, stride, a, offset)
+    c = np.split(a, split_num, split_dim)[split_idx]
+    stride = [s // c.itemsize for s in c.strides]
+    x = t.view_load(c.shape, stride, c)
     y = t.add(x, 0.1)
-    t.store_expect(y, np.split(a, split_num, split_dim)[split_idx] + 0.1)
+    t.store_expect(y, c + 0.1)
     assert (t.run_check())
 
 
