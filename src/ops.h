@@ -533,8 +533,8 @@ class NDLoad : public NDAccess {
 
 class NDViewLoad : public NDAccess {
  public:
-  NDViewLoad(void *src, IntArrayRef *shape, IntArrayRef *stride, const int64_t *offset, DataType dtype)
-      : NDAccess(src, nullptr, dtype, ObjectType::kViewLoad), src_stride_ref_(stride), offset_(offset) {
+  NDViewLoad(void *src, IntArrayRef *shape, IntArrayRef *stride, DataType dtype)
+      : NDAccess(src, nullptr, dtype, ObjectType::kViewLoad), src_stride_ref_(stride) {
     shape_ref_ = shape;
     nd_.data = &ndd_;
   }
@@ -546,11 +546,11 @@ class NDViewLoad : public NDAccess {
 
   static void AlignProp(NDObject *op, PropRange &range);
   static void FoldProp(NDObject *op, PropRange &range);
-  static void DimChanged(NDObject *op);
+ static void DimChanged(NDObject *op);
 
  protected:
+  virtual uint64_t GetOffsetBytes() const { return 0; }
   IntArrayRef *src_stride_ref_;
-  const int64_t *offset_;
   DimArray src_stride_;
   DimArray tile_;
   int tail_dim_;
