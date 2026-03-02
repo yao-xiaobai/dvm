@@ -855,8 +855,6 @@ extern "C"  __global__ __aicore__ void dvm_mix_aic(uint64_t ffts_addr, uint64_t 
     }
   }
   if (entry & V_ENTRY_FLAG_CUBE_MIX) {
-    // Notice: l0c -> ub directly, ffts is not necessary.
-    set_ffts_base_addr(ffts_addr);
     __gm__ vCubeOp *__restrict__ op = reinterpret_cast<__gm__ vCubeOp*>(body_addr);
     uint64_t flags = op->flags;
     uint64_t tile_num = op->group_num;
