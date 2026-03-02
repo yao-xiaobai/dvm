@@ -145,8 +145,9 @@ const SocConfig soc_configs[] = {
   {"Ascend910_9382", kAscend910_9382, kAiCore_C220, 24, 192 * MB},
   {"Ascend910_9372", kAscend910_9372, kAiCore_C220, 20, 192 * MB},
   {"Ascend910_9361", kAscend910_9361, kAiCore_C220, 20, 96 * MB},
-  {"Ascend910_9589", kAscend910_9589, kAiCore_C310, 32, 128 * MB},
-  {"Ascend910_9599", kAscend910_9599, kAiCore_C310, 36, 128 * MB},
+  {"Ascend950PR_9579", kAscend950PR_9579, kAiCore_C310, 24, 128 * MB},
+  {"Ascend950PR_9589", kAscend950PR_9589, kAiCore_C310, 32, 128 * MB},
+  {"Ascend950PR_9599", kAscend950PR_9599, kAiCore_C310, 36, 128 * MB},
 };
 
 static void RegKernelWithRT(void *reg_binary_func, void *reg_function_func, const unsigned char *bin_data,
@@ -186,7 +187,7 @@ int System::CodeLaunchRT(const System &self, const Code *code, void *extern_ws, 
   typedef rtError_t (*GetFftsFunc)(uint64_t *addr, uint32_t *len);
   typedef rtError_t (*LaunchKernelFunc)(const void *func, uint32_t blockdim, void *args, uint32_t argssize,
                                         rtSmDesc_t *, rtStream_t);
-  if (code->target_ == Code::kTargetMix) {
+  if (code->target_ == Code::kTargetMix && self.arch_ == kAiCore_C220) {
     auto get_ffts = reinterpret_cast<GetFftsFunc>(self.get_ffts_addr_func_);
     uint32_t len = 0;
     auto err = get_ffts(reinterpret_cast<uint64_t *>(code->data_), &len);
@@ -209,7 +210,7 @@ int System::CodeLaunchACL(const System &self, const Code *code, void *extern_ws,
   typedef int (*GetFftsFunc)(void **addr);
   typedef int (*LaunchHostArgFunc)(const void *func_handle, uint32_t blockdim, void *stream, void *cfg, void *hostargs,
                                    size_t argssize, void *placeHolder, size_t placehoderNum);
-  if (code->target_ == Code::kTargetMix) {
+  if (code->target_ == Code::kTargetMix && self.arch_ == kAiCore_C220) {
     auto get_ffts = reinterpret_cast<GetFftsFunc>(self.get_ffts_addr_func_);
     auto err = get_ffts(reinterpret_cast<void **>(code->data_));
     if (err != 0) return err;
