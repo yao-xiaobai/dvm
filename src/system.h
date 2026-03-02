@@ -85,8 +85,9 @@ enum SocType {
   kAscend910_9372,
   kAscend910_9361,
   // C310
-  kAscend910_9589,
-  kAscend910_9599,
+  kAscend950PR_9579,
+  kAscend950PR_9589,
+  kAscend950PR_9599,
   kSocUnknow,
 };
 
