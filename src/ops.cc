@@ -800,7 +800,11 @@ uint64_t NDViewLoad::Emit(VectorKernel &k) {
   uint64_t dst_stride = ndd_.lead_stride() * ITEM_SIZE[type_id_];
   if (tile_start > 1 && fold_stride[0] * fold_dim[0] <= fold_stride[1]) {
     op.src_gap = fold_stride[1] - fold_stride[0] * fold_dim[0];
-    op.dst_gap = (ndd_.lead_stride() * ITEM_SIZE[type_id_] - op.iter_size) >> 5;
+    if (g_system.Arch() == kAiCore_C310) {
+      op.dst_gap = (ndd_.lead_stride() * ITEM_SIZE[type_id_] - op.iter_size) >> 5;
+    } else {
+      op.dst_gap = (ndd_.lead_stride() * ITEM_SIZE[type_id_]) >> 5;
+    }
     op.iter_num = fold_dim[1];
     loop_start = 2;
     dst_stride *= fold_dim[1];
