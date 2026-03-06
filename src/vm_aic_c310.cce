@@ -55,7 +55,7 @@ class MatMul {
   __aicore__ MatMul(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx) {
     gm_a = reinterpret_cast<__gm__ T *>(op->gm_a) + op->offset_a;
     gm_b = reinterpret_cast<__gm__ T *>(op->gm_b) + op->offset_b;
-    gm_c = op->gm_c;
+    gm_c = reinterpret_cast<__gm__ T *>(op->gm_c);
     gm_bias = reinterpret_cast<__gm__ uint8_t*>(op->gm_bias);
     m_real = op->m_real;
     n_real = op->n_real;
@@ -310,10 +310,12 @@ class MatMul {
     );
   }
 
-  __force_inline__ __aicore__ void LoadBt(uint64_t dst, __cbuf__ void *__restrict__ src, uint64_t n_actual) {
+  template <typename G>
+  __force_inline__ __aicore__ void LoadBt(uint64_t dst, __cbuf__ G *__restrict__ src, uint64_t n_actual,
+                                          bool conv_control) {
     copy_cbuf_to_bt(dst,                                       // dst
-                    (__cbuf__ T *)src,                         // src
-                    true,                                      // convControl
+                    src,                                       // src
+                    conv_control,                              // convControl
                     1,                                         // nBurst
                     CeilDiv(n_actual * BiasTypeSize(), 32UL),  // lenBurst
                     0,                                         // srcGap
@@ -402,7 +404,7 @@ class MatMul {
   }
 
   __force_inline__ __aicore__ uint64_t BiasTypeSize() {
-    return (flags & V_CUBE_FLAG_BIAS_FP16) ? sizeof(half) : sizeof(float);
+    return (flags & V_CUBE_FLAG_BIAS_FP32) ? sizeof(float) : sizeof(half);
   }
 
   // Compute global memory offset of matrix A and B based on batch idx of matrix C
@@ -424,7 +426,7 @@ class MatMul {
     offset_b = b_idx * n_align * kb_align;
   }
   union {
-    uint64_t gm_c;
+    __gm__ T *__restrict__ gm_c;
     uint64_t ub_c;
   };
   __gm__ T *__restrict__ gm_a;
@@ -482,7 +484,7 @@ class TileVisitor {
         m.gm_bias += m.n_real * m.BiasTypeSize();
       }
       if (!(m.flags & V_CUBE_FLAG_PINGPONG_STORE)) {
-        m.gm_c += m.m_real * m.n_real * (m.flags & V_CUBE_FLAG_OUT_FP32 ? sizeof(float) : sizeof(M));
+        m.gm_c += m.m_real * m.n_real * (m.flags & V_CUBE_FLAG_OUT_FP32 ? 2 : 1);
       }
       group_info_ += (m.m_loop * m.n_loop) << V_GMM_BLOCK_OFF_OFFSET;
     }
@@ -755,7 +757,11 @@ __aicore_inline__ void CutMKN(__gm__ vCubeOp *__restrict__ op, uint64_t blockidx
         if ((mat.flags & V_CUBE_FLAG_WITH_BIAS) && init_c) {
           wait_flag(PIPE_MTE2, PIPE_MTE1, EVENT_ID5);
           if (nidx != visit.LastN()) {
-            mat.LoadBt(BIAS_ADDR, bias_l1, n_actual);
+            if (mat.flags & V_CUBE_FLAG_BIAS_FP32) {
+              mat.LoadBt(BIAS_ADDR, reinterpret_cast<__cbuf__ float *>(bias_l1), n_actual, false);
+            } else {
+              mat.LoadBt(BIAS_ADDR, reinterpret_cast<__cbuf__ T *>(bias_l1), n_actual, true);
+            }
           }
           set_flag(PIPE_MTE1, PIPE_MTE2, EVENT_ID4);  // bias ready, mte2 can begin move A/B or scale
           set_flag(PIPE_MTE1, PIPE_M, EVENT_ID4);     // bias ready, mmad can begin
