@@ -693,7 +693,7 @@ NDObject *Kernel::Unary(NDObject *input) {
     }
     case kInt32: {
       if constexpr (op_type == UnaryType::kAbs) {
-        if (g_system.Arch() == kAiCore_C220) {
+        if (g_system.Arch() != kAiCore_C310) {
           return Binary<BinaryType::kMaximum>(input, Binary<BinaryType::kMul>(input, -1));
         }
       }
@@ -763,7 +763,7 @@ NDObject *Kernel::Binary(L lhs, R rhs) {
         break;
       }
       case kInt32: {
-        if (g_system.Arch() == kAiCore_C220) {
+        if (g_system.Arch() != kAiCore_C310) {
           if constexpr (op_type == kGreaterEqual) {
             return Binary<BinaryType::kEqual>(Binary<BinaryType::kMaximum>(lhs, rhs), lhs);
           } else if constexpr (op_type == kLess) {
@@ -844,7 +844,7 @@ NDObject *Kernel::Cast(NDObject *input, DataType type) {
   }
   auto input_obj_type = input->GetObjectType();
   if (type == kBool && input_obj_type != kCompare && input_obj_type != kCompareS) {
-    if (input->type_id_ == kBFloat16 && g_system.Arch() == kAiCore_C220) {
+    if (input->type_id_ == kBFloat16 && g_system.Arch() != kAiCore_C310) {
       input = Cast(input, kFloat32);
     }
     input = Binary<BinaryType::kNotEqual>(input, 0);

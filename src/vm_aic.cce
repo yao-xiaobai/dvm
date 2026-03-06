@@ -299,7 +299,7 @@ class MatMul {
     copy_cbuf_to_bt(
       dst,                                      // dst
       src,                                      // src
-      (flags & V_CUBE_FLAG_BIAS_FP16) ? 1 : 0,  // convControl
+      (flags & V_CUBE_FLAG_BIAS_FP32) ? 0 : 1,  // convControl
       1,                                        // nBurst
       CeilDiv(n_actual * BiasTypeSize(), 64UL),   // lenBurst
       0,                                        // srcGap
@@ -405,7 +405,7 @@ class MatMul {
   }
 
   __force_inline__ __aicore__ uint64_t BiasTypeSize() {
-    return (flags & V_CUBE_FLAG_BIAS_FP16) ? sizeof(half) : sizeof(float);
+    return (flags & V_CUBE_FLAG_BIAS_FP32) ? sizeof(float) : sizeof(half);
   }
 
   // Compute global memory offset of matrix A and B based on batch idx of matrix C
