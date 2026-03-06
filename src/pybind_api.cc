@@ -156,6 +156,8 @@ class KernelRunner : public WsAllocator {
   virtual void AllocStore(StoreInfo &store) = 0;
   virtual void Reset() = 0;
   virtual int Run(Kernel &kernel, void *workspace, bool sync) = 0;
+  virtual void *Stream() const { return nullptr; }
+  virtual void DestroyStream() { return; }
 };
 
 class DevRunner : public KernelRunner {
@@ -163,6 +165,7 @@ class DevRunner : public KernelRunner {
   DevRunner(int dev_id) { dev_id_ = dev_id; }
   ~DevRunner() override {
     Reset();
+    DestroyStream();
     aclrtResetDevice(dev_id_);
   }
 
@@ -198,11 +201,25 @@ class DevRunner : public KernelRunner {
 
   int Run(Kernel &kernel, void *workspace, bool sync) override {
     if (kernel.GetImpl()->IsSplit()) {
-      kernel.Launch(nullptr);
+      kernel.Launch(stream_);
     } else {
-      ERROR_CHECK(kernel.Launch(nullptr, 0, workspace, nullptr));
+      ERROR_CHECK(kernel.Launch(nullptr, 0, workspace, stream_));
     }
-    return sync ? aclrtSynchronizeStream(nullptr) : 0;
+    return sync ? aclrtSynchronizeStream(stream_) : 0;
+  }
+
+  void *Stream() const override {
+    if (stream_ == nullptr) {
+      stream_ = g_system.CreateStream();
+    }
+    return stream_;
+  }
+
+  void DestroyStream() override {
+    if (stream_) {
+      aclrtDestroyStream(stream_);
+      stream_ = nullptr;
+    }
   }
 
   void Reset() override {
@@ -219,6 +236,7 @@ class DevRunner : public KernelRunner {
   std::vector<void *> host_mem_;
   std::vector<void *> dev_mem_;
   int dev_id_{0};
+  aclrtStream stream_{nullptr};
 };
 
 void DryLaunch(Code *code, void *workspace, void *stream, uint64_t core_idx, bool is_cube);
@@ -382,6 +400,7 @@ RtKernelPy::~RtKernelPy() {
 #ifdef VK_SIM_MODEL
   RunnerManager::Instance().ResetDevRuner();
 #endif
+  DestroyStream();
   for (auto *ref : shape_) {
     delete ref;
   }
@@ -603,8 +622,7 @@ void RtKernelPy::Run() {
   if (ret != 0) {
     std::cerr << kernel_.GetImpl()->DumpGraph() << std::endl;
     std::cerr << kernel_.GetImpl()->DisAssemble() << std::endl;
-    std::cerr << "******** Kernel Execute Exception: " << ret << " ********" << std::endl;
-    exit(0);
+    EXCEPTION_IF(ret != 0, "Kernel Execute Exception:" + std::to_string(ret))
   }
 }
 
@@ -618,13 +636,14 @@ py::object RtKernelPy::Perf() {
     PrepareIO();
   }
   runner_->Run(kernel_, workspace_, true);
+  void *stream = runner_->Stream();
   RepeatProfiler profiler;
   profiler.Reset();
   for (size_t i = 0; i < TEST_NUM; i++) {
     ResetStoreMemory(stores_);
-    profiler.RecordStart(nullptr);
+    profiler.RecordStart(stream);
     runner_->Run(kernel_, workspace_, false);
-    profiler.RecordEnd(nullptr);
+    profiler.RecordEnd(stream);
   }
   return py::make_tuple(py::float_(profiler.min_us_), py::float_(profiler.max_us_),
                         py::float_(profiler.total_us_ / float(TEST_NUM)));
@@ -632,12 +651,13 @@ py::object RtKernelPy::Perf() {
 
 py::object RtKernelPy::Msprof(const std::string &path, int64_t test_num) {
   ProfileMgr mgr(path);
+  void *stream = runner_->Stream();
   if (kernel_.GetImpl()->IsSplit()) {
     runner_->Run(kernel_, workspace_, true);
     mgr.ProfStart();
     while (test_num--) {
       ResetStoreMemory(stores_);
-      kernel_.Launch(nullptr);
+      kernel_.Launch(stream);
     }
   } else {
     constexpr const char *kTempFusionOp = "DvmOp";
@@ -659,10 +679,10 @@ py::object RtKernelPy::Msprof(const std::string &path, int64_t test_num) {
     }
     while (test_num--) {
       ResetStoreMemory(stores_);
-      ERROR_CHECK(kernel_.Launch(relocs.data(), relocs.size(), workspace_, nullptr));
+      ERROR_CHECK(kernel_.Launch(relocs.data(), relocs.size(), workspace_, stream));
     }
   }
-  aclrtSynchronizeStream(nullptr);
+  aclrtSynchronizeStream((aclrtStream)stream);
   mgr.ProfStop();
   return py::none();
 }
