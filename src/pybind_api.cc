@@ -197,12 +197,16 @@ class DevRunner : public KernelRunner {
   }
 
   int Run(Kernel &kernel, void *workspace, bool sync) override {
+    aclrtStream stream;
+    aclrtCreateStream(&stream);
     if (kernel.GetImpl()->IsSplit()) {
-      kernel.Launch(nullptr);
+      kernel.Launch(stream);
     } else {
-      ERROR_CHECK(kernel.Launch(nullptr, 0, workspace, nullptr));
+      ERROR_CHECK(kernel.Launch(nullptr, 0, workspace, stream));
     }
-    return sync ? aclrtSynchronizeStream(nullptr) : 0;
+    auto ret = sync ? aclrtSynchronizeStream(stream) : 0;;
+    aclrtDestroyStream(&stream)
+    return ret;
   }
 
   void Reset() override {
@@ -603,8 +607,7 @@ void RtKernelPy::Run() {
   if (ret != 0) {
     std::cerr << kernel_.GetImpl()->DumpGraph() << std::endl;
     std::cerr << kernel_.GetImpl()->DisAssemble() << std::endl;
-    std::cerr << "******** Kernel Execute Exception: " << ret << " ********" << std::endl;
-    exit(0);
+    EXCEPTION_IF(ret != 0, "Kernel Execute Exception:" + std::to_string(ret))
   }
 }
 
