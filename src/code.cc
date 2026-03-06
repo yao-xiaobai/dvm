@@ -915,7 +915,10 @@ class DisAssembler {
       oss << ", ";
       DumpVal("gm_bias", reinterpret_cast<void *>(op->gm_bias), oss);
       oss << ", ";
-      DumpVal("bias_type", (op->flags & V_CUBE_FLAG_BIAS_FP16) ? "fp16" : "fp32", oss);
+      auto bias_type = (g_system.Arch() == kAiCore_C310)
+                           ? ((op->flags & V_CUBE_FLAG_BIAS_FP32) ? "fp32" : "fp16")
+                           : ((op->flags & V_CUBE_FLAG_BIAS_FP16) ? "fp16" : "fp32");
+      DumpVal("bias_type", bias_type, oss);
     }
   }
 
