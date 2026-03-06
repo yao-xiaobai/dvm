@@ -646,7 +646,7 @@ class FlexOp : public NDObject {
 
   NDObject *xhs_{nullptr};
   int ws_num_{0};
-  uint64_t wss_[kWsMax];
+  uint64_t wss_[kWsMax] = {0};
 };
 
 template <typename T>
@@ -799,8 +799,10 @@ class CompareScalarOp : public FlexOp {
  public:
   CompareScalarOp(int op_type, NDObject *input, scode_t scalar)
       : FlexOp(input, nullptr, input->type_id_, ObjectType::kCompareS), scalar_(scalar) {
-    ws_num_ = g_system.Arch() == kAiCore_C310 ? 0 : 1;
-    flags_ |= OBJ_FLAG_FLEX_INPL_WS;
+    if (g_system.Arch() != kAiCore_C310) {
+      ws_num_ = 1;
+      flags_ |= OBJ_FLAG_FLEX_INPL_WS;
+    }
     cmp_op_ = op_type;
     shape_ref_ = input->shape_ref_;
   }
@@ -858,8 +860,10 @@ class PowerOp : public FlexOp {
 class CompareOp : public FlexOp {
  public:
   CompareOp(int op_type, NDObject *lhs, NDObject *rhs) : FlexOp(lhs, rhs, lhs->type_id_, ObjectType::kCompare) {
-    ws_num_ = g_system.Arch() == kAiCore_C310 ? 0 : 1;
-    flags_ |= OBJ_FLAG_FLEX_INPL_WS;
+    if (g_system.Arch() != kAiCore_C310) {
+      ws_num_ = 1;
+      flags_ |= OBJ_FLAG_FLEX_INPL_WS;
+    }
     cmp_op_ = op_type;
     shape_ref_ = &norm_.shape_;
   }
