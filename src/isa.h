@@ -34,6 +34,9 @@
 #define bcodeptr_t uint64_t *
 #define __aicore__
 #endif
+#ifndef __force_inline__
+#define __force_inline__ inline __attribute__((always_inline))
+#endif 
 
 #define likely(x) __builtin_expect(!!(x), 1)
 #define unlikely(x) __builtin_expect(!!(x), 0)
