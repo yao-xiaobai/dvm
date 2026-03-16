@@ -101,16 +101,16 @@ g_vkernel_c310_bin: vm_aiv_c310.o vm_aic_c310.o
 endif
 
 vm_aiv_c220.o: vm_aiv.cce isa.h vm_aic_c220.o
-	ccec -c -O2 $(CCE_FLGAS_C220) -D VMAIN_OFFSET=$(VMAIN_OFFSET) --cce-aicore-arch=dav-c220-vec src/vm_aiv.cce -o vm_aiv_c220.o
+	ccec -c -O2 $(CCE_FLGAS_C220) -D__NPU_ARCH__=2201 -D VMAIN_OFFSET=$(VMAIN_OFFSET) --cce-aicore-arch=dav-c220-vec src/vm_aiv.cce -o vm_aiv_c220.o
 
 vm_aic_c220.o: vm_aic.cce isa.h
-	ccec -c -O2 $(CCE_FLGAS_C220) --cce-aicore-arch=dav-c220-cube src/vm_aic.cce -o vm_aic_c220.o
+	ccec -c -O2 $(CCE_FLGAS_C220) -D__NPU_ARCH__=2201 --cce-aicore-arch=dav-c220-cube src/vm_aic.cce -o vm_aic_c220.o
 
 vm_aiv_c310.o: vm_aiv_c310.cce isa.h vm_aic_c310.o
-	ccec -c -O2 $(CCE_FLGAS_C310) -D VMAIN_OFFSET=$(VMAIN_C310_OFFSET) --cce-aicore-arch=$(C310_ARCH_VEC) src/vm_aiv_c310.cce -o vm_aiv_c310.o
+	ccec -c -O2 $(CCE_FLGAS_C310) -D__NPU_ARCH__=3501 -D VMAIN_OFFSET=$(VMAIN_C310_OFFSET) --cce-aicore-arch=$(C310_ARCH_VEC) src/vm_aiv_c310.cce -o vm_aiv_c310.o
 
 vm_aic_c310.o: vm_aic_c310.cce isa.h
-	ccec -c -O2 $(CCE_FLGAS_C310) --cce-aicore-arch=$(C310_ARCH_CUBE) src/vm_aic_c310.cce -o vm_aic_c310.o
+	ccec -c -O2 $(CCE_FLGAS_C310) -D__NPU_ARCH__=3501 --cce-aicore-arch=$(C310_ARCH_CUBE) src/vm_aic_c310.cce -o vm_aic_c310.o
 
 clean:
 	rm -f *.o *.so *.a *bin vm.cc
