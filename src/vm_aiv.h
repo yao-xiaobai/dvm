@@ -16,15 +16,6 @@
 #define _CCE_KERNEL_
 #include "isa.h"
 
-#ifndef __NPU_ARCH__
-#define __NPU_ARCH__ 2201
-#pragma message("__NPU_ARCH__ is not defined, default to 2201")
-#else
-#if __NPU_ARCH__ != 3101 && __NPU_ARCH__ != 2201
-#error "__NPU_ARCH__ is defined but value is unexpected"
-#endif
-#endif
-
 #define PC_BASE 32
 #define VBRCB_NUM 8
 
@@ -106,7 +97,7 @@ __aicore_inline__ uint64_t GetBlock(uint64_t stride, uint64_t type_size) { retur
 
 template <typename T>
 __aicore_inline__ void SetInvalidMask(uint64_t simd_width, uint64_t simd_valid) {
-  uint64_t lmask = 0, uint64_t rmask = 0;
+  uint64_t lmask = 0, rmask = 0;
   if (sizeof(T) == 4) {
     uint64_t simd_mask = 0xffffffffffffffffllu >> (64 - simd_width);
     rmask = simd_mask & (0xffffffffffffffffllu << simd_valid);
@@ -260,7 +251,7 @@ __aicore_inline__ T MakeRedHead(T repeat, T thread_size) {
 __aicore_inline__ void PadRedSync(uint32_t cnt) {
   for (uint32_t i = 0; i < cnt; ++i) {
     ffts_cross_core_sync(PIPE_MTE3, vFftsSyncConfig(0, 0));
-#if __NPU_ARCH__ == 2201
+#if __VM_ARCH__ == 220
     wait_flag_dev(0);
 #else
     wait_flag_dev(PIPE_S, 0);
@@ -461,7 +452,7 @@ __aicore_inline__ uint64_t VisitRed_4(bcodeptr_t pc) {
   return tidx << V_TILE_CUR_IDX_OFFSET | r2 << V_TILE_COUNT_OFFSET | 1ul << V_TILE_SKIP_FLAG_OFFSET;
 }
 
-#if __NPU_ARCH__ == 2201
+#if __VM_ARCH__ == 220
 __aicore_inline__ uint64_t VisitMix(bcodeptr_t pc) {
   vVisitMix op;
   vVisitMix::Decode(pc, op);
@@ -523,7 +514,6 @@ __aicore_inline__ uint64_t VisitMix(bcodeptr_t pc) {
   return tile;
 }
 
-#endif
 #else
 __aicore_inline__ uint64_t VisitMix(bcodeptr_t pc) {
   vVisitMix op;

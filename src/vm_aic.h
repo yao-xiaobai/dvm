@@ -16,14 +16,16 @@
 #define _CCE_KERNEL_
 #include "isa.h"
 
-#ifndef __NPU_ARCH__
-#define __NPU_ARCH__ 2201
-#pragma message("__NPU_ARCH__ is not defined, default to 2201")
-#else
-#if __NPU_ARCH__ != 3101 && __NPU_ARCH__ != 2201
-#error "__NPU_ARCH__ is defined but value is unexpected"
-#endif
-#endif
+constexpr uint64_t L0_PINGPONG_BUFFER_LEN = 16384;
+constexpr uint64_t L1_PINGPONG_BUFFER_LEN = 131072;
+constexpr uint64_t L0_PINGPONG_BUFFER_SIZE = 32768;   // 64KB / 2
+constexpr uint64_t L1_PINGPONG_BUFFER_SIZE = 262144;  // 512KB / 2
+constexpr uint64_t BIAS_ADDR = 0;
+constexpr uint64_t BLOCK_SIZE = 16;
+
+#define V_PINGPONG_FLAG_EVENT 0x1ul
+#define V_PINGPONG_FLAG_STORE 0x2ul
+#define V_PINGPONG_FLAG_GROUP_MSG 0x4ul
 
 #define V_GMM_BLOCK_OFF_OFFSET 32
 #define V_GMM_BLOCK_OFF_BIT 32
@@ -32,6 +34,12 @@
 #define V_GMM_G_SIZE_OFFSET 0
 #define V_GMM_G_SIZE_BITS 8
 
+template <typename T>
+__aicore_inline__ void Swap(T &x, T &y) {
+  T t = x;
+  x = y;
+  y = t;
+}
 template <typename M>
 class TileVisitor {
  public:
@@ -135,7 +143,7 @@ class TileVisitor {
   }
 
   __force_inline__ __aicore__ void VectorSync(M &m) {
-#if __NPU_ARCH__ == 2201
+#if __VM_ARCH__ == 220
     uint64_t pos = pos_;
     if (m.flags & V_CUBE_FLAG_GROUPED_LIST) {
       pos += (BlockIdxOffset() / (m.m_loop * m.n_loop)) << V_MM_POS_C_OFFSET;
