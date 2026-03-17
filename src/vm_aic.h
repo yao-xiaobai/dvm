@@ -40,7 +40,6 @@ __aicore_inline__ void Swap(T &x, T &y) {
   x = y;
   y = t;
 }
-
 template <typename M>
 class TileVisitor {
  public:
