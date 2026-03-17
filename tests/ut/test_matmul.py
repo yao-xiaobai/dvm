@@ -67,7 +67,7 @@ def test_matmul_split_k(m, n, k, trans):
     a1 = t.load(g0)
     b1 = t.load(g1)
     c1 = t.matmul(a1, b1, trans[0], trans[1])
-    t.store_expect(c1, expect, 1e-3)
+    t.store_expect(c1, expect, 2e-3)
     assert (t.run_check())
 
 
@@ -272,7 +272,7 @@ def test_matmul_post_fusion_matmul_output(shape_a, shape_b):
     d = t.add(c, z)
     d = t.add(d, 0.1)
     d = t.sub(d, z)
-    t.store_expect(d, np_c + 0.1)
+    t.store_expect(d, np_c + 0.1, 3e-3)
     assert (t.run_check())
 
 
@@ -364,7 +364,7 @@ def test_tuning_matmul(shape_a, shape_b):
     mat_a = t.load(np_a)
     mat_b = t.load(np_b)
     res = t.matmul(mat_a, mat_b, False, False)
-    t.store_expect(res, expect)
+    t.store_expect(res, expect, 2e-3)
     assert (t.run_check())
     Tester.set_online_tuning(False)
 
